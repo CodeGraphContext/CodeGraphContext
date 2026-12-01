@@ -1287,6 +1287,10 @@ class CodeFinder:
 
     def find_function_call_chain(self, start_function: str, end_function: str, max_depth: int = 5, start_file: Optional[str] = None, end_file: Optional[str] = None, repo_path: Optional[str] = None, limit: Optional[int] = None) -> List[Dict]:
         """Find call chains between two functions"""
+        if start_file:
+            start_file = Path(start_file).resolve().as_posix()
+        if end_file:
+            end_file = Path(end_file).resolve().as_posix()
         repo_path = self._repo_path_prefix(repo_path)
         with self.driver.session() as session:
             # Kùzu/Ladybug lists use one-based indexes; Neo4j/FalkorDB use zero-based indexes.
