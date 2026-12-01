@@ -81,7 +81,8 @@ class CallTraversal:
             f"{repo_filter}"
             "RETURN DISTINCT a, b, r "
             "ORDER BY a.path, a.name, a.line_number, a.occurrence_index, "
-            "b.path, b.name, b.line_number, b.occurrence_index, r.line_number "
+            "b.path, b.name, b.line_number, b.occurrence_index, r.line_number, "
+            "r.args_key, r.full_call_name "
             "LIMIT $limit",
             **params,
         ).data()
