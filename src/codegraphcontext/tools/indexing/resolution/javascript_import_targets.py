@@ -29,7 +29,8 @@ class JavascriptImportTargets:
             candidates += [
                 stem.with_suffix(ext) for ext in (".ts", ".tsx", ".mts", ".cts")
             ]
-        if not stem.suffix:
+        if stem.suffix not in EXTENSIONS:
+            # extensionless, or a dotted stem such as `./user.service`
             candidates += [Path(str(stem) + ext) for ext in EXTENSIONS]
             candidates += [stem / ("index" + ext) for ext in EXTENSIONS]
         hits = [
@@ -133,9 +134,20 @@ class JavascriptImportTargets:
             for i in self.files[path].get("imports", [])
             if (i.get("alias") or i.get("name")) == parts[0]
         ]
+        if not imports and len(parts) == 1 and any(
+            item.get("name") == name
+            for key in ("classes", "interfaces")
+            for item in self.files[path].get(key) or ()
+        ):
+            # A class nested in a namespace, function or `declare` block of this
+            # file: the surface only sees top-level statements.
+            return Found(path, name)
         if len(imports) != 1:
             return Unresolved(name)
         imp = imports[0]
+        if imp.get("name") == imp.get("source"):
+            # CommonJS `require` binding: not resolved; keep the declared name.
+            return Unresolved(name)
         original = parts[1] if imp["name"] == "*" and len(parts) == 2 else imp["name"]
         if len(parts) > 1 and imp["name"] != "*":
             return Unresolved(name)

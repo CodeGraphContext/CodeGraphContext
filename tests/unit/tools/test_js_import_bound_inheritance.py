@@ -124,3 +124,37 @@ def test_other_class_bindings(resolved, child, parent, file, label):
     assert rows[child]["parent_name"] == parent
     assert rows[child]["resolved_parent_file_path"] == (root / file).as_posix()
     assert rows[child]["parent_label"] == label
+
+
+NESTED = {
+    "ns.ts": "namespace Geo { export interface P2 {} export class V implements P2 {} }",
+    "fn.js": "function make() { class Inner {} class Outer extends Inner {} return Outer; }",
+    "base.js": "export class CjsBase {}",
+    "cjs.js": "const CjsBase = require('./base'); class CjsChild extends CjsBase {}",
+    "base.service.ts": "export class BaseService {}",
+    "user.service.ts": "import {BaseService} from './base.service'; class UserService extends BaseService {}",
+}
+
+
+def test_nested_same_file_and_commonjs_bases(tmp_path):
+    data = []
+    for rel, source in NESTED.items():
+        path = tmp_path / rel
+        path.write_text(source, encoding="utf8")
+        lang = "typescript" if rel.endswith(".ts") else "javascript"
+        fd = TreeSitterParser(lang).parse(path)
+        fd["repo_path"] = str(tmp_path)
+        data.append(fd)
+    rows, _ = build_inheritance_and_csharp_files(data, {})
+    rows = {r["child_name"]: r for r in rows}
+    # declarations below the top level still resolve in their own file
+    assert rows["V"]["resolved_parent_file_path"] == (tmp_path / "ns.ts").as_posix()
+    assert rows["Outer"]["resolved_parent_file_path"] == (tmp_path / "fn.js").as_posix()
+    # a dotted module stem still gets its extension
+    assert (
+        rows["UserService"]["resolved_parent_file_path"]
+        == (tmp_path / "base.service.ts").as_posix()
+    )
+    # a `require` binding is not resolved, and keeps its declared name
+    assert rows["CjsChild"]["parent_name"] == "CjsBase"
+    assert rows["CjsChild"]["resolved_parent_file_path"] == "__external__"
