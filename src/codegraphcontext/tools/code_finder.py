@@ -1251,145 +1251,22 @@ class CodeFinder:
         return edges
 
     def find_all_callers(self, function_name: str, path: Optional[str] = None, repo_path: Optional[str] = None, depth: int = 3) -> List[Dict]:
-        """Find direct/indirect callers of a function or class constructor."""
-        if path:
-            path = Path(path).as_posix()
-        repo_path = self._repo_path_prefix(repo_path)
-        depth = _sanitize_depth(depth)
-        repo_filter = "AND caller.path STARTS WITH $repo_path" if repo_path else ""
-        path_filter = "AND target.path = $path" if path else ""
+        from .bounded_calls import CallTraversal, traversal_budget
         with self.driver.session() as session:
-            result = session.run(f"""
-                MATCH p = (caller:Function)-[:CALLS|HEURISTIC_CALLS*1..{depth}]->(target)
-                WHERE (target:Function OR target:Class)
-                  AND target.name = $function_name {path_filter} {repo_filter}
-                RETURN nodes(p) AS path_nodes, relationships(p) AS rels
-                LIMIT 500
-            """, function_name=function_name, path=path, repo_path=repo_path)
-            return self._call_path_edges(result)
+            return CallTraversal(session, self._repo_path_prefix(repo_path), min(500, traversal_budget())).transitive(
+                function_name, Path(path).as_posix() if path else None, True, _sanitize_depth(depth))
 
     def find_all_callees(self, function_name: str, path: Optional[str] = None, repo_path: Optional[str] = None, depth: int = 3) -> List[Dict]:
-        """Find direct/indirect function and class-constructor callees."""
-        if path:
-            path = Path(path).as_posix()
-        repo_path = self._repo_path_prefix(repo_path)
-        depth = _sanitize_depth(depth)
-        repo_filter = "AND callee.path STARTS WITH $repo_path" if repo_path else ""
-        path_filter = "AND caller.path = $path" if path else ""
+        from .bounded_calls import CallTraversal, traversal_budget
         with self.driver.session() as session:
-            result = session.run(f"""
-                MATCH p = (caller:Function {{name: $function_name}})-[:CALLS|HEURISTIC_CALLS*1..{depth}]->(callee)
-                WHERE (callee:Function OR callee:Class) {path_filter} {repo_filter}
-                RETURN nodes(p) AS path_nodes, relationships(p) AS rels
-                LIMIT 500
-            """, function_name=function_name, path=path, repo_path=repo_path)
-            return self._call_path_edges(result)
+            return CallTraversal(session, self._repo_path_prefix(repo_path), min(500, traversal_budget())).transitive(
+                function_name, Path(path).as_posix() if path else None, False, _sanitize_depth(depth))
 
     def find_function_call_chain(self, start_function: str, end_function: str, max_depth: int = 5, start_file: Optional[str] = None, end_file: Optional[str] = None, repo_path: Optional[str] = None, limit: Optional[int] = None) -> List[Dict]:
-        """Find call chains between two functions"""
-        repo_path = self._repo_path_prefix(repo_path)
+        from .bounded_calls import CallTraversal, traversal_budget
         with self.driver.session() as session:
-            # Kùzu/Ladybug lists use one-based indexes; Neo4j/FalkorDB use zero-based indexes.
-            backend = getattr(self.db_manager, "get_backend_type", lambda: "neo4j")()
-            path_end_index = (
-                "size(func_nodes)"
-                if backend in {"kuzudb", "ladybugdb"}
-                else "size(func_nodes)-1"
-            )
-
-            # Build match clauses based on whether files are specified
-            start_props = "{name: $start_function" + (", path: $start_file}" if start_file else "}")
-            end_props = "{name: $end_function" + (", path: $end_file}" if end_file else "}")
-
-            # KùzuDB-compatible: Use anonymous end node and filter
-            repo_filter = "WHERE 1=1 AND (start.path IS NULL OR start.path STARTS WITH $repo_path) AND (end_target.path IS NULL OR end_target.path STARTS WITH $repo_path)" if repo_path else ""
-            limit_clause = "LIMIT $limit" if limit is not None else ""
-            query = f"""
-                MATCH (start:Function {start_props}), (end_target:Function {end_props})
-                {repo_filter}
-                WITH start as start, end_target as end_target
-                MATCH path = (start)-[:CALLS|HEURISTIC_CALLS*1..{max_depth}]->()
-                WITH path as path, end_target as end_target, nodes(path) as func_nodes, relationships(path) as call_rels
-                WITH path as path, func_nodes as func_nodes, call_rels as call_rels, end_target as end_target, func_nodes[{path_end_index}] as path_end
-                WHERE path_end.name = end_target.name AND (end_target.path IS NULL OR path_end.path = end_target.path)
-                RETURN func_nodes as function_nodes, call_rels as call_nodes, size(call_rels) as chain_length
-                ORDER BY chain_length ASC
-                {limit_clause}
-            """
-            
-            # Prepare parameters
-            params = {
-                "start_function": start_function,
-                "end_function": end_function,
-                "start_file": start_file,
-                "end_file": end_file,
-                "repo_path": repo_path
-            }
-            if limit is not None:
-                params["limit"] = limit
-            
-            result = session.run(query, **params)
-
-            # Post-process Node/Rel objects into plain dicts so CLI output stays stable
-            rows = result.data()
-            transformed: List[Dict[str, Any]] = []
-            for row in rows:
-                func_nodes = row.get("function_nodes") or []
-                rel_nodes = row.get("call_nodes") or []
-                chain_len = row.get("chain_length", 0)
-
-                function_chain = []
-                for n in func_nodes:
-                    # Depending on KùzuDB + driver wrapping, list elements can arrive
-                    # either as Node/Rel objects or already-materialized dicts.
-                    if isinstance(n, dict):
-                        props = n
-                    else:
-                        props = None
-                        try:
-                            props = n.get_properties()
-                        except Exception:
-                            props = getattr(n, "properties", None)
-                        if props is None:
-                            props = {}
-                    function_chain.append(
-                        {
-                            "name": props.get("name"),
-                            "path": props.get("path"),
-                            "line_number": props.get("line_number"),
-                            "is_dependency": props.get("is_dependency"),
-                        }
-                    )
-
-                call_details = []
-                for r in rel_nodes:
-                    if isinstance(r, dict):
-                        props = r
-                    else:
-                        props = None
-                        try:
-                            props = r.get_properties()
-                        except Exception:
-                            props = getattr(r, "properties", None)
-                        if props is None:
-                            props = {}
-                    call_details.append(
-                        {
-                            "call_line": props.get("line_number"),
-                            "args": props.get("args"),
-                            "full_call_name": props.get("full_call_name"),
-                        }
-                    )
-
-                transformed.append(
-                    {
-                        "function_chain": function_chain,
-                        "call_details": call_details,
-                        "chain_length": chain_len,
-                    }
-                )
-
-            return transformed
+            return CallTraversal(session, self._repo_path_prefix(repo_path), traversal_budget()).chains(
+                start_function, end_function, _sanitize_depth(max_depth), start_file, end_file, limit or 500)
 
     def find_by_type(self, element_type: str, limit: int = 50) -> List[Dict]:
         """Find all elements of a specific type (Function, Class, File, Module)."""
@@ -1602,7 +1479,8 @@ class CodeFinder:
                 envelope = {
                     "query_type": "find_callers", "target": target, "context": context,
                     "target_file_path": target_file_path, "results": results,
-                    "summary": summary, "truncated": truncated, "result_limit": req_limit
+                    "summary": summary, "truncated": truncated, "result_limit": req_limit,
+                        **getattr(raw_results, "metadata", {})
                 }
                 if target_file_path is None and len(target_paths) > 1:
                     envelope["note"] = (
@@ -1733,6 +1611,7 @@ class CodeFinder:
                 results = self.find_all_callers(target, context, repo_path=repo_path, depth=effective_depth)
                 return {
                     "query_type": "find_all_callers", "target": target, "context": context, "results": results, "depth": effective_depth,
+                    **getattr(results, "metadata", {}),
                     "summary": f"Found {len(results)} direct and indirect callers of '{target}' (depth: {effective_depth})"
                 }
  
@@ -1740,6 +1619,7 @@ class CodeFinder:
                 results = self.find_all_callees(target, context, repo_path=repo_path, depth=effective_depth)
                 return {
                     "query_type": "find_all_callees", "target": target, "context": context, "results": results, "depth": effective_depth,
+                    **getattr(results, "metadata", {}),
                     "summary": f"Found {len(results)} direct and indirect callees of '{target}' (depth: {effective_depth})"
                 }
                 
