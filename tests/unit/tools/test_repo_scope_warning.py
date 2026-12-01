@@ -150,3 +150,36 @@ def test_mcp_server_serialized_envelope_contains_repo_path_warning():
 
     import asyncio
     asyncio.run(_run())
+
+
+def test_mcp_server_does_not_warn_or_leak_graph_for_non_query_tools():
+    """Indexing/watching a new path must not warn, and repo-scope resolution
+    must not change the server task's graph context (#1920)."""
+    async def _run():
+        with patch("codegraphcontext.server.get_database_manager"), \
+             patch("codegraphcontext.server.JobManager"), \
+             patch("codegraphcontext.server.GraphBuilder"), \
+             patch("codegraphcontext.server.CodeWatcher"):
+            server = MCPServer()
+            finder = server.code_finder
+
+            def list_repos(graph_name=None):
+                finder._graph_context.set(graph_name)
+                return [{"name": "shop", "path": "/work/shop"}]
+
+            finder.list_indexed_repositories = MagicMock(side_effect=list_repos)
+            server.add_code_to_graph_tool = lambda **a: {"success": True, "job_id": "j"}
+            server.watch_directory_tool = lambda **a: {"success": True}
+            finder.find_related_code = MagicMock(return_value={"ranked_results": [], "total_matches": 0})
+
+            for tool in ("add_code_to_graph", "watch_directory"):
+                res = await server.handle_tool_call(tool, {"path": "/tmp/new-repo"})
+                assert "repo_path_warning" not in res, tool
+
+            await server.handle_tool_call(
+                "find_code", {"query": "x", "repo_path": "shop", "graph_name": "other"}
+            )
+            assert finder._graph_context.get() is None
+
+    import asyncio
+    asyncio.run(_run())
