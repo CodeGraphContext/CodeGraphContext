@@ -420,6 +420,7 @@ def test_cli_inventory_grouped_from_source():
         "import",
         "load",
         "merge",
+        "migrate",
         # Added alongside bundle signing/encryption (#1060).
         "verify",
         "inspect",
@@ -564,6 +565,8 @@ def test_all_canonical_cli_commands_run_with_kuzudb(kuzudb_env, cli_test_stubs, 
     expected_set.discard(("bundle", "verify"))
     expected_set.discard(("bundle", "inspect"))
     expected_set.discard(("bundle", "diff"))
+    # `bundle migrate` needs a checkpoint and explicit --from/--to backends.
+    expected_set.discard(("bundle", "migrate"))
     assert _matrix_command_set(command_matrix) == expected_set
 
     for args in command_matrix:
