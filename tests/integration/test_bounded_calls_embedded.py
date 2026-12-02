@@ -7,7 +7,7 @@ import sys
 import pytest
 
 SCRIPT = r"""
-import sys
+import sys, os
 from codegraphcontext.core import get_database_manager
 from codegraphcontext.tools.bounded_calls import CallTraversal
 m = get_database_manager(db_path=sys.argv[1])
@@ -64,6 +64,32 @@ try:
         assert any([n['name'] for n in row['function_chain']] == ['top','module','target'] for row in with_file)
         cyclic = CallTraversal(s, '/repo/', 1000).transitive('top', None, False, 10)
         assert len(cyclic) == 63 and not cyclic.metadata['truncated']
+        # Preserve hops through non-Function CALLS endpoints (review regression).
+        for label in ['Object', 'Trait']:
+            name = label.lower() + '_hop'
+            s.run(f'CREATE (:`{label}` {{uid:$name,name:$name,path:$path,line_number:1}})', name=name,path='/repo/'+name)
+            s.run(f'MATCH (a:Function {{name:"top"}}),(h:`{label}` {{name:$name}}),(b:Function {{name:"target"}}) CREATE (a)-[:CALLS {{line_number:8}}]->(h) CREATE (h)-[:CALLS {{line_number:9}}]->(b)',name=name)
+        all_hops = public.find_all_callees('top',repo_path='/repo',depth=3)
+        assert {'object_hop','trait_hop'} <= {row['callee_name'] for row in all_hops}
+        incoming = public.find_all_callers('target',repo_path='/repo',depth=3)
+        assert {'object_hop','trait_hop'} <= {row['caller_name'] for row in incoming}
+        chains_with_hops = public.find_function_call_chain('top','target',2)
+        assert {'object_hop','trait_hop'} <= {row['function_chain'][1]['name'] for row in chains_with_hops}
+        # Actual relationship envelopes must carry metadata through all aliases.
+        old_budget = os.environ.get('CGC_CALL_TRAVERSAL_BUDGET')
+        os.environ['CGC_CALL_TRAVERSAL_BUDGET'] = '1'
+        try:
+            for alias in ['call_chain','path','chain']:
+                answer = public.analyze_code_relationships(alias,'top->target')
+                assert answer['search_truncated'] is True
+                assert 'search budget reached' in answer['summary']
+            cut = public.analyze_code_relationships('find_all_callees','top',depth=3)
+            assert cut['truncated'] and 'complete through depth 0' in cut['summary']
+        finally:
+            if old_budget is None: os.environ.pop('CGC_CALL_TRAVERSAL_BUDGET',None)
+            else: os.environ['CGC_CALL_TRAVERSAL_BUDGET'] = old_budget
+        page = CallTraversal(s, '/repo/', 1000).chains('top','target',2,None,None,1)
+        assert page.metadata['page_truncated'] and not page.metadata['search_truncated']
         foreign = CallTraversal(s, '/other/', 1000).transitive('top', None, False, 5)
         assert not foreign
     print('PASS')

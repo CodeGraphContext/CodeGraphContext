@@ -1228,28 +1228,6 @@ class CodeFinder:
             edges = edges[:limit]
         return {"edges": edges, "total_count": total, "truncated": truncated}
 
-    @staticmethod
-    def _call_path_edges(rows: List[Dict]) -> List[Dict]:
-        """Flatten bounded call paths without backend-specific list indexing."""
-        edges = []
-        seen = set()
-        for row in rows:
-            nodes = row["path_nodes"]
-            names = [getattr(node, "properties", node).get("name") for node in nodes]
-            paths = [getattr(node, "properties", node).get("path") for node in nodes]
-            lines = [getattr(rel, "properties", rel).get("line_number") for rel in row["rels"]]
-            for i, line in enumerate(lines):
-                key = (names[i], paths[i], names[i + 1], paths[i + 1], line)
-                if key in seen:
-                    continue
-                seen.add(key)
-                edges.append(dict(zip(
-                    ("caller_name", "caller_path", "callee_name", "callee_path", "line"), key,
-                )))
-                if len(edges) == 500:
-                    return edges
-        return edges
-
     def find_all_callers(self, function_name: str, path: Optional[str] = None, repo_path: Optional[str] = None, depth: int = 3) -> List[Dict]:
         from .bounded_calls import CallTraversal, traversal_budget
         with self.driver.session() as session:
@@ -1480,7 +1458,6 @@ class CodeFinder:
                     "query_type": "find_callers", "target": target, "context": context,
                     "target_file_path": target_file_path, "results": results,
                     "summary": summary, "truncated": truncated, "result_limit": req_limit,
-                        **getattr(raw_results, "metadata", {})
                 }
                 if target_file_path is None and len(target_paths) > 1:
                     envelope["note"] = (
@@ -1609,18 +1586,26 @@ class CodeFinder:
             
             elif query_type == "find_all_callers":
                 results = self.find_all_callers(target, context, repo_path=repo_path, depth=effective_depth)
+                metadata = getattr(results, "metadata", {})
+                summary = f"Found {len(results)} direct and indirect callers of '{target}' (depth: {effective_depth})"
+                if metadata.get("truncated"):
+                    summary += f" (truncated; complete through depth {metadata.get('depth_completed', 0)})"
                 return {
                     "query_type": "find_all_callers", "target": target, "context": context, "results": results, "depth": effective_depth,
                     **getattr(results, "metadata", {}),
-                    "summary": f"Found {len(results)} direct and indirect callers of '{target}' (depth: {effective_depth})"
+                    "summary": summary
                 }
  
             elif query_type == "find_all_callees":
                 results = self.find_all_callees(target, context, repo_path=repo_path, depth=effective_depth)
+                metadata = getattr(results, "metadata", {})
+                summary = f"Found {len(results)} direct and indirect callees of '{target}' (depth: {effective_depth})"
+                if metadata.get("truncated"):
+                    summary += f" (truncated; complete through depth {metadata.get('depth_completed', 0)})"
                 return {
                     "query_type": "find_all_callees", "target": target, "context": context, "results": results, "depth": effective_depth,
                     **getattr(results, "metadata", {}),
-                    "summary": f"Found {len(results)} direct and indirect callees of '{target}' (depth: {effective_depth})"
+                    "summary": summary
                 }
                 
             elif query_type in ["call_chain", "path", "chain"]:
@@ -1636,9 +1621,15 @@ class CodeFinder:
                     if truncated:
                         summary += " (truncated — more exist)"
 
+                    if getattr(raw_results, "metadata", {}).get("search_truncated"):
+                        summary += " (search budget reached; additional chains may exist)"
+                    if getattr(raw_results, "metadata", {}).get("page_truncated"):
+                        summary += " (result page truncated)"
+
                     return {
                         "query_type": "call_chain", "target": target, "results": results,
-                        "summary": summary, "truncated": truncated, "result_limit": req_limit
+                        "summary": summary, "truncated": truncated or getattr(raw_results, "metadata", {}).get("page_truncated", False), "result_limit": req_limit,
+                        **getattr(raw_results, "metadata", {})
                     }
                 else:
                     return {

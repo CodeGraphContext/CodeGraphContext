@@ -9,3 +9,7 @@ Call-chain responses additionally expose `search_truncated`: true means the boun
 `CGC_CALL_TRAVERSAL_BUDGET` configures the per-direction expansion and chain-enumeration step ceiling (default 10000, positive integer; malformed values use the default). This also bounds queued paths; it does not remove the server query timeout. A larger budget permits more work and memory.
 
 Public transitive queries retain the existing maximum of 500 output edges; their actual `edge_budget` is the smaller of 500 and the configured budget. Call-chain search uses the configured budget, independently of its result-page limit.
+
+A direct `find_function_call_chain(..., limit=None)` call uses a 500-chain result-page cap. `page_truncated` reports that cap separately from `search_truncated`, which reports graph-expansion or enumeration-step budget exhaustion. MCP exposes both flags and the CLI prints a note for either cut. Transitive summaries report the last completed depth when cut.
+
+Expansion derives all CALLS/HEURISTIC_CALLS endpoint labels from the shared embedded schema. Each frontier is anchored through explicit per-label name/path equality matches, allowing existing label indexes to perform seeks on Neo4j instead of scanning every node for each frontier entry. The per-label queries use bounded pages and a deterministic global merge; no backend-specific UNION subquery support is required.

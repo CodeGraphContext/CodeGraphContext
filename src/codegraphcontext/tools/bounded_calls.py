@@ -3,6 +3,47 @@
 from collections import defaultdict, deque
 from collections.abc import Mapping
 import os
+import re
+
+from codegraphcontext.core.embedded_schema import NODE_TABLES, REL_TABLES
+
+# Derive the complete endpoint contract from the shared schema.
+CALL_LABELS = tuple(
+    sorted(
+        {
+            label
+            for rel, ddl, _ in REL_TABLES
+            if rel in {"CALLS", "HEURISTIC_CALLS"}
+            for label in re.findall(r"(?:FROM|TO) `?(\w+)`?", ddl)
+        }
+    )
+)
+CALL_SOURCES = tuple(
+    sorted(
+        {
+            label
+            for rel, ddl, _ in REL_TABLES
+            if rel in {"CALLS", "HEURISTIC_CALLS"}
+            for label in re.findall(r"FROM `?(\w+)`?", ddl)
+        }
+    )
+)
+CALL_TARGETS = tuple(
+    sorted(
+        {
+            label
+            for rel, ddl, _ in REL_TABLES
+            if rel in {"CALLS", "HEURISTIC_CALLS"}
+            for label in re.findall(r"TO `?(\w+)`?", ddl)
+        }
+    )
+)
+_LINE_LABELS = {
+    label for label, ddl in NODE_TABLES if re.search(r"\bline_number\s", ddl)
+}
+_OCCURRENCE_LABELS = {
+    label for label, ddl in NODE_TABLES if re.search(r"\boccurrence_index\s", ddl)
+}
 
 
 class CallRows(list):
@@ -38,23 +79,29 @@ class CallTraversal:
         self.repo = repo_path
         self.budget = budget
         self.nodes = {}
+        self.labels = {}
 
     def seeds(self, name, path=None, classes=False):
-        labels = "(n:Function OR n:Class)" if classes else "n:Function"
-        filters = ("AND n.path = $path " if path else "") + (
-            "AND n.path STARTS WITH $repo " if self.repo else ""
-        )
         params = {"function_name": name, "limit": self.budget + 1}
+        filters = ""
         if path:
+            filters += "AND n.path = $path "
             params["path"] = path
         if self.repo:
+            filters += "AND n.path STARTS WITH $repo "
             params["repo"] = self.repo
-        rows = self.session.run(
-            f"MATCH (n) WHERE {labels} AND n.name = $function_name {filters}"
-            "RETURN n ORDER BY n.path, n.line_number, n.occurrence_index LIMIT $limit",
-            **params,
-        ).data()
-        for r in rows:
+        rows = []
+        for label in (("Function", "Class") if classes else ("Function",)):
+            batch = self.session.run(
+                f"MATCH (n:{label} {{name: $function_name}}) WHERE 1=1 {filters}"
+                "RETURN n ORDER BY n.path, n.line_number, n.occurrence_index LIMIT $limit",
+                **params,
+            ).data()
+            for row in batch:
+                self.labels.setdefault(identity(row["n"]), set()).add(label)
+            rows += batch
+        rows.sort(key=lambda r: repr(identity(r["n"])))
+        for r in rows[: self.budget]:
             self.nodes[identity(r["n"])] = props(r["n"])
         return {identity(r["n"]) for r in rows[: self.budget]}, len(rows) > self.budget
 
@@ -71,22 +118,88 @@ class CallTraversal:
         }
         if self.repo:
             params["repo"] = self.repo
-        rows = self.session.run(
-            "UNWIND $frontier AS k "
-            "MATCH (a)-[r:CALLS|HEURISTIC_CALLS]->(b) "
-            "WHERE (a:Function OR a:Class OR a:File) AND (b:Function OR b:Class OR b:File) "
-            f"AND {anchor}.name = k.name AND {anchor}.path = k.path "
-            f"AND coalesce({anchor}.line_number, -1) = coalesce(k.line, -1) "
-            f"AND coalesce({anchor}.occurrence_index, 0) = k.occurrence "
-            f"{repo_filter}"
-            "RETURN DISTINCT a, b, r "
-            "ORDER BY a.path, a.name, a.line_number, a.occurrence_index, "
-            "b.path, b.name, b.line_number, b.occurrence_index, r.line_number, "
-            "r.args_key, r.full_call_name "
-            "LIMIT $limit",
-            **params,
-        ).data()
-        for r in rows:
+        rows = []
+        for label in (CALL_TARGETS if reverse else CALL_SOURCES):
+            keys = [k for k in frontier if label in self.labels.get(k, CALL_LABELS)]
+            if not keys:
+                continue
+            params["frontier"] = [binding(k) for k in sorted(keys, key=repr)]
+            # A labelled property equality anchor permits indexed seeks on Neo4j;
+            # an unlabelled MATCH plus coalesce caused an all-node scan per key.
+            pattern = (
+                f"(a)-[r:CALLS|HEURISTIC_CALLS]->(b:`{label}` {{name:k.name, path:k.path}})"
+                if reverse
+                else f"(a:`{label}` {{name:k.name, path:k.path}})-[r:CALLS|HEURISTIC_CALLS]->(b)"
+            )
+            line_filter = (
+                f"coalesce({anchor}.line_number, -1) = k.line "
+                if label in _LINE_LABELS
+                else "k.line = -1 "
+            )
+            occurrence_filter = (
+                f"coalesce({anchor}.occurrence_index, 0) = k.occurrence "
+                if label in _OCCURRENCE_LABELS
+                else "k.occurrence = 0 "
+            )
+            # Per-label limits plus a global deterministic merge bound both
+            # transferred rows and retained memory without backend subqueries.
+            a_line = (
+                "coalesce(a.line_number, -1)"
+                if reverse or label in _LINE_LABELS
+                else "-1"
+            )
+            b_line = (
+                "coalesce(b.line_number, -1)"
+                if not reverse or label in _LINE_LABELS
+                else "-1"
+            )
+            a_occ = (
+                "coalesce(a.occurrence_index, 0)"
+                if reverse or label in _OCCURRENCE_LABELS
+                else "0"
+            )
+            b_occ = (
+                "coalesce(b.occurrence_index, 0)"
+                if not reverse or label in _OCCURRENCE_LABELS
+                else "0"
+            )
+            batch = self.session.run(
+                f"UNWIND $frontier AS k MATCH {pattern} WHERE {line_filter}AND {occurrence_filter}"
+                f"{repo_filter}"
+                f"RETURN DISTINCT a, b, r, {a_line} AS al, {b_line} AS bl, {a_occ} AS ao, {b_occ} AS bo "
+                "ORDER BY a.path, a.name, al, ao, b.path, b.name, bl, bo, "
+                "coalesce(r.line_number, -1), coalesce(r.args_key, ''), coalesce(r.full_call_name, '') "
+                "LIMIT $limit",
+                **params,
+            ).data()
+            rows = sorted(
+                rows + batch,
+                key=lambda r: (
+                    props(r["a"]).get("path") or "",
+                    props(r["a"]).get("name") or "",
+                    r["al"],
+                    r["ao"],
+                    props(r["b"]).get("path") or "",
+                    props(r["b"]).get("name") or "",
+                    r["bl"],
+                    r["bo"],
+                    (
+                        props(r["r"]).get("line_number")
+                        if props(r["r"]).get("line_number") is not None
+                        else -1
+                    ),
+                    props(r["r"]).get("args_key") or "",
+                    props(r["r"]).get("full_call_name") or "",
+                ),
+            )[: limit + 1]
+        for r in rows[:limit]:
+            for endpoint in ("a", "b"):
+                node = r[endpoint]
+                known = props(node).get("_label") or getattr(node, "labels", None)
+                if known:
+                    self.labels.setdefault(identity(node), set()).update(
+                        [known] if isinstance(known, str) else known
+                    )
             self.nodes[identity(r["a"])] = props(r["a"])
             self.nodes[identity(r["b"])] = props(r["b"])
         return rows[:limit], len(rows) > limit
@@ -152,6 +265,7 @@ class CallTraversal:
                 adjacency[a].append((b, rel))
         queue = deque(([s], [], frozenset()) for s in sorted(starts, key=repr))
         rows, steps = [], 0
+        page_cut = False
         cut = fc or bc or start_cut or end_cut
         while queue:
             nodes, rels, used = queue.popleft()
@@ -183,15 +297,11 @@ class CallTraversal:
                     }
                 )
                 if len(rows) >= limit:
-                    cut = (
-                        cut
-                        or bool(queue)
-                        or (
-                            len(rels) < depth
-                            and any(
-                                (here, target, repr(sorted(rel.items()))) not in used
-                                for target, rel in adjacency[here]
-                            )
+                    page_cut = bool(queue) or (
+                        len(rels) < depth
+                        and any(
+                            (here, target, repr(sorted(rel.items()))) not in used
+                            for target, rel in adjacency[here]
                         )
                     )
                     break
@@ -206,7 +316,9 @@ class CallTraversal:
                         queue.clear()
                         break
                     queue.append((nodes + [target], rels + [rel], used | {edge}))
-        return CallRows(rows, search_truncated=cut, edge_budget=self.budget)
+        return CallRows(
+            rows, search_truncated=cut, page_truncated=page_cut, edge_budget=self.budget
+        )
 
 
 def traversal_budget():
