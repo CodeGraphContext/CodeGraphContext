@@ -270,10 +270,13 @@ def download_bundle(name: str, output_dir: Optional[str] = None, auto_load: bool
         console.print(f"[bold red]No download URL found for bundle '{name}'[/bold red]")
         raise typer.Exit(code=1)
     
+    from ..utils.path_sandbox import is_safe_download_url, sanitize_bundle_filename
+
     # Determine output path
     bundle_filename = bundle.get('bundle_name', f"{name}.cgc")
     is_base64 = download_url.endswith('.base64') or bundle_filename.endswith('.base64')
-    clean_filename = bundle_filename.replace('.base64', '')
+    raw_filename = bundle_filename.replace('.base64', '')
+    clean_filename = sanitize_bundle_filename(raw_filename)
     
     if output_dir:
         output_path = Path(output_dir) / clean_filename
@@ -291,8 +294,6 @@ def download_bundle(name: str, output_dir: Optional[str] = None, auto_load: bool
                 return str(output_path)
             return False
         output_path.unlink()
-
-    from ..utils.path_sandbox import is_safe_download_url
 
     if not is_safe_download_url(download_url):
         console.print("[bold red]Refusing to download from untrusted URL.[/bold red]")

@@ -119,3 +119,47 @@ def test_registry_no_subcommand_no_error_message():
     result = runner.invoke(app, ["registry"])
     assert "Missing command" not in result.output
     assert "Error" not in result.output
+
+
+def test_registry_download_sanitizes_traversal_bundle_name(tmp_path):
+    """Manifest bundle_name values containing traversal segments must stay inside output_dir."""
+    import importlib
+    import sys
+
+    fake_requests = MagicMock()
+
+    class DummyResponse:
+        status_code = 200
+        headers = {"content-length": "4"}
+        content = b"data"
+
+        def raise_for_status(self):
+            pass
+
+        def iter_content(self, chunk_size=8192):
+            yield b"data"
+
+    fake_requests.get.return_value = DummyResponse()
+    bundle = {
+        "name": "numpy",
+        "full_name": "numpy-main-abc123",
+        "bundle_name": "../../evil.cgc",
+        "download_url": "https://huggingface.co/datasets/CodeGraphContext/numpy.cgc",
+        "generated_at": "2026-05-29T00:00:00Z",
+        "size": "1",
+        "repo": "numpy/numpy",
+        "source": "on-demand",
+    }
+
+    target_dir = tmp_path / "downloads"
+    target_dir.mkdir()
+    with patch.dict(sys.modules, {"requests": fake_requests}):
+        import codegraphcontext.cli.registry_commands as reg_cmds
+        importlib.reload(reg_cmds)
+        with patch.object(reg_cmds, "fetch_available_bundles", return_value=[bundle]), patch.object(reg_cmds.console, "print"):
+            result = reg_cmds.download_bundle("numpy", output_dir=str(target_dir), auto_load=True)
+
+    assert result == str(target_dir / "bundle.cgc")
+    assert (target_dir / "bundle.cgc").read_bytes() == b"data"
+    assert not (tmp_path.parent / "evil.cgc").exists()
+    assert not (tmp_path / "evil.cgc").exists()
