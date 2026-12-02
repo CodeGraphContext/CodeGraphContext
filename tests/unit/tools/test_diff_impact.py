@@ -55,15 +55,17 @@ def test_analyze_diff_impact_maps_symbols_callers_and_tests(tmp_path):
     mock_finder.find_all_callers.return_value = [
         {
             "caller_name": "main",
-            "caller_file_path": (tmp_path / "src/main.py").as_posix(),
-            "caller_line_number": 20,
-            "distance": 1,
+            "caller_path": (tmp_path / "src/main.py").as_posix(),
+            "callee_name": "helper",
+            "callee_path": app_abs,
+            "line": 20,
         },
         {
             "caller_name": "test_helper_works",
-            "caller_file_path": (tmp_path / "tests/test_app.py").as_posix(),
-            "caller_line_number": 5,
-            "distance": 2,
+            "caller_path": (tmp_path / "tests/test_app.py").as_posix(),
+            "callee_name": "main",
+            "callee_path": (tmp_path / "src/main.py").as_posix(),
+            "line": 5,
         },
     ]
 
@@ -81,6 +83,8 @@ def test_analyze_diff_impact_maps_symbols_callers_and_tests(tmp_path):
         "impacted_callers_count": 2,
         "affected_tests_count": 1,
     }
+    assert res["impacted_callers"][0]["caller_file_path"] == (tmp_path / "src/main.py").as_posix()
+    assert res["impacted_callers"][0]["caller_line_number"] == 20
 
 
 def test_analyze_diff_impact_handler_enforces_path_sandbox(tmp_path, monkeypatch):

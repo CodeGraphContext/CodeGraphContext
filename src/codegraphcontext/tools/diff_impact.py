@@ -191,8 +191,8 @@ def analyze_diff_impact(
                     )
                     for caller in callers:
                         cname = caller.get("caller_name") or caller.get("caller_function") or ""
-                        cpath = caller.get("caller_file_path") or ""
-                        cline = caller.get("caller_line_number")
+                        cpath = caller.get("caller_path") or caller.get("caller_file_path") or ""
+                        cline = caller.get("line") if caller.get("line") is not None else caller.get("caller_line_number")
                         key = (cname, cpath, cline)
                         if key not in seen_callers:
                             seen_callers[key] = {
