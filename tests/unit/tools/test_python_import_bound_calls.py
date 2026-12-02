@@ -18,6 +18,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import pytest
 
 from codegraphcontext.tools.indexing.resolution.calls import build_function_call_groups
+from codegraphcontext.tools.indexing.resolution.inheritance import build_inheritance_and_csharp_files
 
 
 def _fn(name, line, end, context=None, class_context=None, args=()):
@@ -31,8 +32,8 @@ def _cls(name, line, end):
     return {"name": name, "line_number": line, "end_line": end, "bases": [], "context": None, "lang": "python"}
 
 
-def _var(name, line, context=None):
-    return {"name": name, "line_number": line, "value": "1", "context": context, "class_context": None,
+def _var(name, line, context=None, value="1"):
+    return {"name": name, "line_number": line, "value": value, "context": context, "class_context": None,
             "lang": "python"}
 
 
@@ -96,6 +97,73 @@ FILES: Dict[str, Tuple[list, list, list, list, list]] = {
     "app/use_ext.py": (
         [_fn("ext", 4, 5)], [], [], [_from_import("thirdparty.tools", "nothing_here")],
         [_call("nothing_here", 5, "ext", 4)]),
+    # the imported name is rebound at module level (`wrapped = deco(wrapped)`): the
+    # import names a Variable, the call reaches the def / class it wraps
+    "app/wrapped.py": ([_fn("wrapped", 3, 4)], [_cls("Wrapped", 6, 7)],
+                       [_var("wrapped", 9, value="deco(wrapped)"),
+                        _var("Wrapped", 10, value="register(kind=1)(Wrapped)")], [], []),
+    "app/aaa_wrapped.py": ([_fn("wrapped", 1, 2)], [_cls("Wrapped", 3, 4)], [], [], []),
+    "app/use_wrapped.py": (
+        [_fn("deco_fn", 4, 5), _fn("deco_cls", 7, 8)], [dict(_cls("SubWrapped", 10, 11), bases=["Wrapped"])], [],
+        [_from_import("app.wrapped", "wrapped"), _from_import("app.wrapped", "Wrapped", 2)],
+        [_call("wrapped", 5, "deco_fn", 4), _call("Wrapped", 8, "deco_cls", 7)]),
+    # a decorator call written over several lines (the parser records the whole value)
+    "app/wrapped_ml.py": ([_fn("multi", 1, 2)], [], [_var("multi", 4, value="deco(\n    multi,\n    flag=True,\n)")],
+                          [], []),
+    "app/use_wrapped_ml.py": (
+        [_fn("deco_ml", 4, 5)], [], [], [_from_import("app.wrapped_ml", "multi")],
+        [_call("multi", 5, "deco_ml", 4)]),
+    # a module-level assignment that replaces the def with something else
+    # (`replaced = other`, or the name only in a string: `named = registry("named")`):
+    # the def is stale, no edge to it (as INHERITS for `Base = Other`)
+    "app/replaced.py": ([_fn("other", 1, 2), _fn("replaced", 3, 4), _fn("named", 6, 7)], [],
+                        [_var("replaced", 5, value="other"), _var("named", 8, value='registry("named")')],
+                        [], []),
+    "app/use_replaced.py": (
+        [_fn("stale", 4, 5), _fn("stale_str", 7, 8)], [], [],
+        [_from_import("app.replaced", "replaced"), _from_import("app.replaced", "named", 2)],
+        [_call("replaced", 5, "stale", 4), _call("named", 8, "stale_str", 7)]),
+    # names brought in by `from m import *` (absolute, relative), and a module-level
+    # def that shadows the star-imported name
+    "app/use_star.py": (
+        [_fn("star", 4, 5)], [], [], [], [_call("helper", 5, "star", 4)]),
+    "app/models/use_star_rel.py": (
+        [_fn("star_rel", 4, 5)], [], [], [], [_call("User", 5, "star_rel", 4)]),
+    "app/star_shadow.py": (
+        [_fn("helper", 3, 4), _fn("shadowed", 6, 7)], [], [], [], [_call("helper", 7, "shadowed", 6)]),
+    # ... and a module-level assignment that rebinds it (`helper = make()`)
+    "app/star_rebound.py": (
+        [_fn("rebound", 4, 5)], [], [_var("helper", 2, value="make()")], [], [_call("helper", 5, "rebound", 4)]),
+    # `from app.models import *`: the package __init__ re-exports User from .user
+    "app/use_star_pkg.py": (
+        [_fn("star_pkg", 4, 5)], [], [], [], [_call("User", 5, "star_pkg", 4)]),
+    # star imports that supply no single def / class keep the general resolution:
+    # two `*` modules define the name, one `*` module is outside the repository, the
+    # `*` module binds it only as a variable, or only as a nested def / a method
+    "app/use_star_two.py": (
+        [_fn("star_two", 4, 5)], [], [], [], [_call("helper", 5, "star_two", 4)]),
+    "app/use_star_ext.py": (
+        [_fn("star_ext", 4, 5)], [], [], [], [_call("helper", 5, "star_ext", 4)]),
+    "app/star_var.py": ([], [], [_var("vhelper", 1, value="make_helper()")], [], []),
+    "app/aaa_vhelper.py": ([_fn("vhelper", 1, 2)], [], [], [], []),
+    "app/use_star_var.py": (
+        [_fn("star_var", 4, 5)], [], [], [], [_call("vhelper", 5, "star_var", 4)]),
+    "app/use_star_nested.py": (
+        [_fn("star_nested", 4, 6)], [], [], [],
+        [_call("choose", 5, "star_nested", 4), _call("allow", 6, "star_nested", 4)]),
+}
+
+# rel path -> the modules of its `from m import *` statements (``py_star_imports``)
+STARS: Dict[str, List[str]] = {
+    "app/use_star.py": ["app.util_a"],
+    "app/models/use_star_rel.py": [".user"],
+    "app/star_shadow.py": ["app.util_a"],
+    "app/star_rebound.py": ["app.util_a"],
+    "app/use_star_pkg.py": ["app.models"],
+    "app/use_star_two.py": ["app.util_a", "app.aaa_first"],
+    "app/use_star_ext.py": ["thirdparty.tools"],
+    "app/use_star_var.py": ["app.star_var"],
+    "app/use_star_nested.py": ["app.aaa_views", "app.aaa_log"],
 }
 
 
@@ -108,7 +176,7 @@ def _file_data(root: Path, order: List[str]) -> Tuple[List[Dict[str, Any]], Dict
         data.append({
             "path": path, "repo_path": str(root), "lang": "python",
             "functions": functions, "classes": classes, "variables": variables,
-            "imports": imports, "function_calls": calls, "py_star_imports": [],
+            "imports": imports, "function_calls": calls, "py_star_imports": STARS.get(rel, []),
         })
         # as pre_scan_python: every class / def of the file, nested ones and methods too
         for item in classes + functions:
@@ -184,3 +252,71 @@ def test_external_module_keeps_general_resolution(resolved):
     edges, diagnostics = resolved
     assert "ext" not in {d["caller_name"] for d in diagnostics if d["reason"] == "python_import_target_unresolved"}
     assert edges.get(("ext", 5))
+
+
+def test_module_level_rebind_resolves_to_the_wrapped_definition(resolved):
+    edges, diagnostics = resolved
+    assert edges[("deco_fn", 5)] == [("wrapped", "app/wrapped.py", 3, 6)]
+    assert edges[("deco_cls", 8)] == [("Wrapped", "app/wrapped.py", 6, 6)]
+    assert not {"deco_fn", "deco_cls"} & {
+        d["caller_name"] for d in diagnostics if d["reason"] == "python_import_target_unresolved"}
+
+
+def test_multi_line_wrapping_rebind_resolves_to_the_wrapped_definition(resolved):
+    edges, _ = resolved
+    assert edges[("deco_ml", 5)] == [("multi", "app/wrapped_ml.py", 1, 6)]
+
+
+def test_wrapping_rebind_is_an_inherits_parent_too(tmp_path):
+    # `Wrapped = register(kind=1)(Wrapped)`: INHERITS follows the same rule as CALLS
+    root = tmp_path / "proj"
+    root.mkdir()
+    data, imports_map = _file_data(root, sorted(FILES))
+    rows, _cs = build_inheritance_and_csharp_files(data, imports_map)
+    row = next(r for r in rows if r["child_name"] == "SubWrapped")
+    assert Path(row["resolved_parent_file_path"]).relative_to(root.resolve()).as_posix() == "app/wrapped.py"
+    assert (row["parent_name"], row.get("parent_label"), row.get("parent_line")) == ("Wrapped", "Class", 6)
+
+
+def test_star_import_resolves_through_the_star_module(resolved):
+    edges, _ = resolved
+    assert edges[("star", 5)] == [("helper", "app/util_a.py", 1, 6)]
+    assert edges[("star_rel", 5)] == [("User", "app/models/user.py", 1, 6)]
+
+
+def test_module_level_definition_shadows_a_star_import(resolved):
+    edges, _ = resolved
+    assert edges[("shadowed", 7)] == [("helper", "app/star_shadow.py", 3, 2)]
+
+
+@pytest.mark.parametrize("caller,line", [("stale", 5), ("stale_str", 8)])
+def test_module_level_replacement_does_not_reach_the_stale_def(resolved, caller, line):
+    edges, diagnostics = resolved
+    assert (caller, line) not in edges
+    assert caller in {d["caller_name"] for d in diagnostics if d["reason"] == "python_import_target_unresolved"}
+
+
+def test_module_level_rebind_of_a_star_imported_name_keeps_general_resolution(resolved):
+    # `from app.util_a import *` then `helper = make()`: the star target is not the binding
+    edges, diagnostics = resolved
+    assert "rebound" not in {d["caller_name"] for d in diagnostics if d["reason"] == "python_import_target_unresolved"}
+    assert ("helper", "app/util_a.py", 1, 6) not in edges.get(("rebound", 5), [])
+
+
+def test_star_import_of_a_package_reexport_reaches_the_class(resolved):
+    edges, _ = resolved
+    assert edges[("star_pkg", 5)] == [("User", "app/models/user.py", 1, 6)]
+
+
+@pytest.mark.parametrize("caller,line", [
+    ("star_two", 5),     # two `*` modules define the name
+    ("star_ext", 5),     # the `*` module is outside the repository
+    ("star_var", 5),     # the `*` module binds the name only as a variable
+    ("star_nested", 5),  # ... only as a nested def
+    ("star_nested", 6),  # ... only as a method
+])
+def test_star_import_without_one_definition_keeps_general_resolution(resolved, caller, line):
+    edges, diagnostics = resolved
+    assert caller not in {d["caller_name"] for d in diagnostics if d["reason"] == "python_import_target_unresolved"}
+    assert edges.get((caller, line))
+    assert all(tier != 6 for _name, _target, _line, tier in edges[(caller, line)])
