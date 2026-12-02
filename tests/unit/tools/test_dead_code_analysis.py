@@ -124,3 +124,36 @@ def test_cli_help_does_not_claim_classes_are_analyzed():
 
     doc = inspect.getdoc(cli_main.analyze_dead_code) or ""
     assert "classes" not in doc.lower(), "help still claims classes are analyzed"
+
+
+def test_find_dead_code_parameterizes_exclude_decorated_with():
+    """Decorator exclusions must be passed as Cypher parameters, not interpolated."""
+    from unittest.mock import MagicMock
+
+    mock_session = MagicMock()
+    mock_result = MagicMock()
+    mock_result.data.return_value = []
+    mock_session.run.return_value = mock_result
+
+    mock_driver = MagicMock()
+    mock_driver.session.return_value.__enter__.return_value = mock_session
+    mock_driver.session.return_value.__exit__.return_value = False
+
+    mock_db_manager = MagicMock()
+    mock_db_manager.get_driver.return_value = mock_driver
+    mock_db_manager.get_backend_type.return_value = "neo4j"
+
+    finder = CodeFinder(mock_db_manager)
+    patterns = ["route", "app.get('x')", "foo\\bar'baz"]
+    finder.find_dead_code(exclude_decorated_with=patterns, include_low_confidence=True)
+
+    assert mock_session.run.call_count == 2
+    for call in mock_session.run.call_args_list:
+        cypher = call.args[0]
+        kwargs = call.kwargs
+        assert "app.get" not in cypher
+        assert "foo\\bar" not in cypher
+        for idx, pattern in enumerate(patterns):
+            param_name = f"exclude_decorator_{idx}"
+            assert f"${param_name}" in cypher
+            assert kwargs[param_name] == pattern

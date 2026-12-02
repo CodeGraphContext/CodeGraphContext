@@ -1052,14 +1052,20 @@ class CodeFinder:
             exclude_decorated_with = []
 
         with self.driver.session() as session:
+            params: Dict[str, Any] = {}
+            if repo_path:
+                params["repo_path"] = repo_path
             repo_filter = "AND func.path STARTS WITH $repo_path" if repo_path else ""
             decorator_filter = ""
             if exclude_decorated_with:
-                any_conditions = " AND ".join(
-                    f"NOT ANY(d IN func.decorators WHERE d CONTAINS '{p.replace(chr(39), chr(39)+chr(39))}')"
-                    for p in exclude_decorated_with
-                )
-                decorator_filter = f"AND {any_conditions}"
+                any_conditions = []
+                for idx, pattern in enumerate(exclude_decorated_with):
+                    param_name = f"exclude_decorator_{idx}"
+                    params[param_name] = pattern
+                    any_conditions.append(
+                        f"NOT ANY(d IN func.decorators WHERE d CONTAINS ${param_name})"
+                    )
+                decorator_filter = f"AND {' AND '.join(any_conditions)}"
             func_ignore = cypher_path_not_under_ignore_dirs("func.path")
             caller_ignore = cypher_path_not_under_ignore_dirs("caller.path")
             
@@ -1099,10 +1105,6 @@ class CodeFinder:
                     file.name as file_name
                 ORDER BY func.path, func.line_number
             """
-
-            params = {}
-            if repo_path:
-                params["repo_path"] = repo_path
 
             result = session.run(query, **params)
             rows = result.data()
