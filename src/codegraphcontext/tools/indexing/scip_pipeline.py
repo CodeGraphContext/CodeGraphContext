@@ -256,6 +256,8 @@ def _run_scip_phases(
                                 file_data[key] = new_file_data[key]
 
                             file_data["imports"] = ts_data.get("imports", [])
+                            # `from m import *` has no import record, only this field.
+                            file_data["py_star_imports"] = ts_data.get("py_star_imports", [])
                             file_data["variables"] = ts_data.get("variables", [])
                             if ts_data.get("function_calls"):
                                 file_data["function_calls"] = ts_data["function_calls"]
