@@ -77,21 +77,32 @@ def get_mcp_transport_security_config() -> tuple[list[str], list[str]]:
     )
 
 
+def _matches_port_wildcard(value: str, allowed: list[str]) -> bool:
+    if value in allowed:
+        return True
+    for pattern in allowed:
+        if not pattern.endswith(":*"):
+            continue
+        prefix = pattern[:-1]
+        if not value.startswith(prefix):
+            continue
+        port = value[len(prefix) :]
+        if port.isascii() and port.isdigit() and 1 <= int(port) <= 65535:
+            return True
+    return False
+
+
 def _host_matches(host: Optional[str], allowed: list[str]) -> bool:
     if not host:
         return False
-    if host in allowed:
-        return True
-    return any(pattern.endswith(":*") and host.startswith(pattern[:-2] + ":") for pattern in allowed)
+    return _matches_port_wildcard(host, allowed)
 
 
 def _origin_matches(origin: Optional[str], allowed: list[str]) -> bool:
     # Origin can legitimately be absent (same-origin / non-browser clients).
     if not origin:
         return True
-    if origin in allowed:
-        return True
-    return any(pattern.endswith(":*") and origin.startswith(pattern[:-2] + ":") for pattern in allowed)
+    return _matches_port_wildcard(origin, allowed)
 
 
 def get_configured_api_key() -> Optional[str]:
