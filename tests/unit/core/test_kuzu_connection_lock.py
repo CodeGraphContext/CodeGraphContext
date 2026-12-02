@@ -243,6 +243,46 @@ class TestRLockReentrance:
 
         assert call_count[0] >= 2
 
+    def test_unwind_fallback_does_not_corrupt_other_identifiers(self):
+        """
+        When row_var is a suffix of another identifier (e.g. `r` in `caller.path`),
+        the UNWIND fallback must only rewrite standalone `r.prop` references.
+        """
+        lock = threading.RLock()
+        executed_queries = []
+
+        conn = MagicMock()
+
+        def fake_execute(query, params):
+            executed_queries.append((query, params))
+            if len(executed_queries) == 1:
+                raise Exception("unordered_map::at")
+            return MagicMock()
+
+        conn.execute.side_effect = fake_execute
+
+        session, _, _ = _make_session(conn=conn, lock=lock)
+
+        query = (
+            "UNWIND $batch AS r "
+            "MATCH (caller:Function {path: r.caller_path}) "
+            "MATCH (callee:Function {name: r.callee_name}) "
+            "WHERE caller.path = r.caller_path "
+            "MERGE (caller)-[:CALLS]->(callee)"
+        )
+        batch = [{"caller_path": "/a.py", "callee_name": "foo"}]
+
+        session.run(query, batch=batch)
+
+        assert len(executed_queries) == 2
+        rewritten_query, rewritten_params = executed_queries[1]
+        assert "caller.path" in rewritten_query
+        assert "calle$r_path" not in rewritten_query
+        assert "$r_caller_path" in rewritten_query
+        assert "$r_callee_name" in rewritten_query
+        assert rewritten_params["r_caller_path"] == "/a.py"
+        assert rewritten_params["r_callee_name"] == "foo"
+
 
 # ---------------------------------------------------------------------------
 # 6. "already exists" changes: debug_log instead of silent return
