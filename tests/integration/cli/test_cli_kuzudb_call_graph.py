@@ -128,6 +128,8 @@ def kuzu_cli_workspace(tmp_path, monkeypatch):
     monkeypatch.setenv("DEFAULT_DATABASE", "kuzudb")
     monkeypatch.setenv("CGC_RUNTIME_DB_TYPE", "kuzudb")
     monkeypatch.setenv("CGC_RUNTIME_DB_PATH", str(db_path))
+    monkeypatch.setenv("CGC_SELECTED_DATABASE", "kuzudb")
+    monkeypatch.setenv("CGC_DB_SELECTION_SOURCE", "test")
 
     files = _seed_call_graph(db_path, repo)
     monkeypatch.chdir(repo)
