@@ -67,6 +67,7 @@ from typing import Dict, Any
 from codegraphcontext.utils.debug_log import warning_logger
 from codegraphcontext.utils.tree_sitter_manager import execute_query
 from .typescript import TypescriptTreeSitterParser
+from .js_module_scope import module_scope_names
 
 class TypescriptJSXTreeSitterParser(TypescriptTreeSitterParser):
     """
@@ -108,6 +109,7 @@ class TypescriptJSXTreeSitterParser(TypescriptTreeSitterParser):
             "variables": variables,
             "imports": imports,
             "function_calls": function_calls,
+            "module_scope_names": module_scope_names(root_node),
             "components": components,
             "is_dependency": is_dependency,
             "lang": self.language_name,

@@ -4,6 +4,7 @@ from typing import Dict
 from codegraphcontext.utils.debug_log import debug_log, info_logger, error_logger, warning_logger, debug_logger
 from codegraphcontext.utils.tree_sitter_manager import execute_query
 from .js_dynamic_imports import extract_dynamic_import_call
+from .js_module_scope import module_scope_names
 
 TS_QUERIES = {
     "functions": """
@@ -216,6 +217,7 @@ class TypescriptTreeSitterParser:
                 "variables": variables,
                 "imports": imports,
                 "function_calls": function_calls,
+                "module_scope_names": module_scope_names(root_node),
                 "is_dependency": is_dependency,
                 "lang": self.language_name,
             }

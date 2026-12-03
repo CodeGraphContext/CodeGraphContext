@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from ....cli.config_manager import get_config_value
 from ...type_utils import strip_type_modifiers
 from ....utils.debug_log import info_logger
+from .js_runtime_globals import JS_RUNTIME_GLOBALS, js_module_bound_names
 # the path helpers live in the Python import-target layer (standard library only)
 from .python_import_targets import (
     UNBOUND,
@@ -1714,6 +1715,22 @@ def resolve_function_call(
     }
 
 
+_JS_CALLEE = re.compile(r"\s*(?:new\s+)?([A-Za-z_$][\w$]*)\s*(?:<|\(|\?\.\(|`|$)")
+
+
+def _js_bare_callee(full_name: Optional[str], name: str) -> bool:
+    """True when a JS/TS call record calls *name* itself, not a member of something.
+
+    ``full_name`` is the call expression's text (``new Promise(fn)``,
+    ``setTimeout(cb, 10)``, ``new Map<string, T>()``), so the callee is read up to
+    its type arguments or argument list; ``window.setTimeout(...)`` is not bare.
+    """
+    if not full_name:
+        return True
+    match = _JS_CALLEE.match(full_name)
+    return bool(match) and match.group(1) == name
+
+
 def _calls_the_name_itself(full_name: Optional[str], name: str) -> bool:
     """The call expression calls *name* directly (``fn(…)``, ``fn``, ``await fn(…)``),
     not a member of something else that happens to share the name (``Math.min(…)``)."""
@@ -2363,6 +2380,13 @@ def build_function_call_groups(
 
         caller_lang = file_data.get("lang", "")
         effective_imports_map = _get_lang_imports(caller_lang) if caller_lang else imports_map
+        # Names a JS/TS file binds for all of its code; a bare call to a runtime
+        # global outside this set reaches the global, not a repository namesake.
+        js_bound_names = (
+            js_module_bound_names(file_data) | set(local_imports)
+            if detect_lang_from_path(caller_file_path) in ("javascript", "typescript")
+            else None
+        )
         caller_package = file_package(file_data)
 
         local_variable_types: Dict[Tuple[str, Any], str] = {}
@@ -3142,6 +3166,28 @@ def build_function_call_groups(
                             "comment": "Dynamic import",
                         })
                 continue
+
+            if js_bound_names is not None:
+                global_name = call_to_resolve.get("name")
+                if (
+                    global_name in JS_RUNTIME_GLOBALS
+                    and global_name not in js_bound_names
+                    and _js_bare_callee(call_to_resolve.get("full_name"), global_name)
+                ):
+                    # `new Promise(...)`, `setTimeout(...)`, `parseInt(...)` with no
+                    # import or module-level declaration of the name in this file: the
+                    # runtime global. A function nested in another file's (or this
+                    # file's) IIFE, or a method that shares the name, is not it (#1940).
+                    if diagnostics is not None:
+                        diagnostics.append({
+                            "reason": "js_runtime_global",
+                            "caller_name": context_name,
+                            "caller_file_path": caller_file_path,
+                            "line_number": call_line,
+                            "full_call_name": call_to_resolve.get("full_name", global_name),
+                            "call_kind": call_to_resolve.get("call_kind", "call"),
+                        })
+                    continue
 
             python_import_target = None
             if caller_lang == "python":
