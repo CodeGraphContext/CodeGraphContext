@@ -127,6 +127,28 @@ precedence over all provider keys. Use only the WorldRouter key and unset
 `LITELLM_MODEL` to select it. AI queries send the question, graph schema and query
 results to the selected provider to generate and explain read-only Cypher queries.
 
+### Natural-language graph queries with Morse
+
+The AI query feature can also use [Morse](https://trymorse.ai/inference?src=gh-codegraphcontext),
+a private, OpenAI-compatible inference API whose catalog includes uncensored
+open-weight models alongside standard ones. Set your key before starting the server:
+
+```bash
+export MORSE_API_KEY="your-morse-key"
+cgc visualize
+```
+
+The default endpoint is `https://inference.trymorse.ai/v1` and the default model is
+`z-ai/glm-5.3-flash-uncensored`. To pin another model, set `MORSE_MODEL` to any id
+listed by `GET https://inference.trymorse.ai/v1/models`, for example
+`MORSE_MODEL=deepseek/deepseek-v4.1-flash`. Set `MORSE_API_BASE` to override the endpoint.
+
+Gemini, OpenAI, Atlas Cloud, Cheaper Inference, API Route, Standard Compute,
+Runcrate and WorldRouter keep their priority over Morse. An explicit `LITELLM_MODEL` takes precedence
+over all provider keys. Use only the Morse key and unset `LITELLM_MODEL` to select it.
+AI queries send the question, graph schema and query results to the selected
+provider to generate and explain read-only Cypher queries.
+
 ---
 
 ## 3. Neo4j Browser Visualizations (Neo4j Backend Only)
