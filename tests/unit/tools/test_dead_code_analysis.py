@@ -126,8 +126,8 @@ def test_cli_help_does_not_claim_classes_are_analyzed():
     assert "classes" not in doc.lower(), "help still claims classes are analyzed"
 
 
-def test_find_dead_code_parameterizes_exclude_decorated_with():
-    """Decorator exclusions must be passed as Cypher parameters, not interpolated."""
+def test_find_dead_code_escapes_exclude_decorated_with_for_cypher():
+    """Decorator exclusions must use Cypher escaping (\\\\ and \\'), not SQL '' or $params."""
     from unittest.mock import MagicMock
 
     mock_session = MagicMock()
@@ -144,16 +144,13 @@ def test_find_dead_code_parameterizes_exclude_decorated_with():
     mock_db_manager.get_backend_type.return_value = "neo4j"
 
     finder = CodeFinder(mock_db_manager)
-    patterns = ["route", "app.get('x')", "foo\\bar'baz"]
+    patterns = ["route", "app.get('x')", "x\\y"]
     finder.find_dead_code(exclude_decorated_with=patterns, include_low_confidence=True)
 
     assert mock_session.run.call_count == 2
     for call in mock_session.run.call_args_list:
         cypher = call.args[0]
-        kwargs = call.kwargs
-        assert "app.get" not in cypher
-        assert "foo\\bar" not in cypher
-        for idx, pattern in enumerate(patterns):
-            param_name = f"exclude_decorator_{idx}"
-            assert f"${param_name}" in cypher
-            assert kwargs[param_name] == pattern
+        assert "$exclude_decorator_" not in cypher
+        assert "d CONTAINS 'route'" in cypher
+        assert "d CONTAINS 'app.get(\\'x\\')'" in cypher
+        assert "d CONTAINS 'x\\\\y'" in cypher

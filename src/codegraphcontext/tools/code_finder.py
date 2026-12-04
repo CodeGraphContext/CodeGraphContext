@@ -35,6 +35,16 @@ def _sanitize_edit_distance(value) -> int:
         return 2
 
 
+def _cypher_str(value: str) -> str:
+    """Escape a string for safe embedding in a Cypher single-quoted literal."""
+    return (
+        value.replace("\\", "\\\\")
+        .replace("'", "\\'")
+        .replace("\n", "\\n")
+        .replace("\r", "\\r")
+    )
+
+
 def _lucene_query(text: str, edit_distance: Optional[int] = None, field: str = '') -> str:
     """Build Lucene syntax from literal code text, escaping before fuzzy suffixes."""
     if not any(char.isalnum() for char in text):
@@ -1058,14 +1068,14 @@ class CodeFinder:
             repo_filter = "AND func.path STARTS WITH $repo_path" if repo_path else ""
             decorator_filter = ""
             if exclude_decorated_with:
-                any_conditions = []
-                for idx, pattern in enumerate(exclude_decorated_with):
-                    param_name = f"exclude_decorator_{idx}"
-                    params[param_name] = pattern
-                    any_conditions.append(
-                        f"NOT ANY(d IN func.decorators WHERE d CONTAINS ${param_name})"
-                    )
-                decorator_filter = f"AND {' AND '.join(any_conditions)}"
+                # Keep string literals rather than $params inside ANY(...):
+                # KùzuDB and LadybugDB crash in parsed_parameter_expression.h
+                # when binding parameters inside list predicates.
+                any_conditions = " AND ".join(
+                    f"NOT ANY(d IN func.decorators WHERE d CONTAINS '{_cypher_str(p)}')"
+                    for p in exclude_decorated_with
+                )
+                decorator_filter = f"AND {any_conditions}"
             func_ignore = cypher_path_not_under_ignore_dirs("func.path")
             caller_ignore = cypher_path_not_under_ignore_dirs("caller.path")
             
