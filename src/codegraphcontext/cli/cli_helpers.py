@@ -4,6 +4,7 @@ import json
 import uuid
 import urllib.parse
 from collections import Counter
+from contextvars import ContextVar
 from pathlib import Path
 import time
 import os
@@ -45,6 +46,7 @@ from .config_manager import (
 )
 
 console = Console()
+_read_only_cli = ContextVar("cgc_read_only_cli", default=False)
 
 
 def _fail_services_init() -> None:
@@ -167,6 +169,7 @@ def _print_index_execution_summary(graph_builder: GraphBuilder) -> None:
 def _initialize_services(
     cli_context_flag: Optional[str] = None,
     cwd: Optional[Path] = None,
+    *, read_only: bool = False,
 ) -> tuple[Any, Any, Any, ResolvedContext]:
     """
     Initializes and returns core service managers based on the resolved context.
@@ -203,6 +206,10 @@ def _initialize_services(
         # Pass the exact DB path resolved from the context, or the runtime override
         runtime_path = os.getenv("CGC_RUNTIME_DB_PATH")
         db_manager = get_database_manager(db_path=runtime_path or ctx.db_path)
+        if getattr(db_manager, "get_backend_type", lambda: "")() == "relate":
+            # Pure reads must not contend with a gateway/watcher's writer lock.
+            # A new CLI invocation opens a fresh native read-only snapshot.
+            db_manager.read_only = read_only or _read_only_cli.get()
     except ValueError as e:
         console.print(f"[bold red]Database Configuration Error:[/bold red] {e}")
         _fail_services_init()

@@ -41,12 +41,16 @@ Native parser grammars can require a first-use download. Prepare them before an 
 
 ## 3. Configuring the Default Backend
 
+For the optional Relate backend, first install `pip install 'codegraphcontext[relate]'`.
+See the [Relate guide](../guides/relate.md) for persistent stores and process ownership.
+
 Set your preferred default database backend in the global configuration:
 
 ```bash
 cgc config db falkordb          # FalkorDB Lite (default on Unix when falkordblite is installed)
 cgc config db kuzudb          # KuzuDB (where a compatible driver is available)
 cgc config db ladybugdb       # LadybugDB
+cgc config db relate          # Relate (requires the optional relate extra)
 cgc config db falkordb-remote # Remote FalkorDB server
 cgc config db neo4j           # Neo4j
 cgc config db nornic          # Nornic (Neo4j-compatible)

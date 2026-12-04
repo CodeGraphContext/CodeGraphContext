@@ -525,6 +525,8 @@ def _load_credentials(cli_context_flag: Optional[str] = None):
         console.print(f"[cyan]Using database: kuzudb (source: {db_source})[/cyan]")
     elif default_db == "ladybugdb":
         console.print(f"[cyan]Using database: ladybugdb (source: {db_source})[/cyan]")
+    elif default_db == "relate":
+        console.print(f"[cyan]Using database: relate (source: {db_source})[/cyan]")
     elif default_db == "falkordb-remote":
         host = os.environ.get("FALKORDB_HOST")
         if host:
@@ -588,7 +590,7 @@ def config_reset():
         console.print("[yellow]Reset cancelled[/yellow]")
 
 @config_app.command("db")
-def config_db(backend: str = typer.Argument(..., help="Database backend: 'neo4j', 'falkordb', 'falkordb-remote', 'kuzudb', 'nornic', or 'ladybugdb'")):
+def config_db(backend: str = typer.Argument(..., help=config_manager.DATABASE_CLI_HELP)):
     """
     Quickly switch the default database backend.
     
@@ -600,9 +602,9 @@ def config_db(backend: str = typer.Argument(..., help="Database backend: 'neo4j'
         cgc config db kuzudb
     """
     backend = backend.lower()
-    if backend not in ['falkordb', 'falkordb-remote', 'neo4j', 'kuzudb', 'nornic', 'ladybugdb']:
+    if backend not in config_manager.SUPPORTED_DATABASES:
         console.print(f"[bold red]Invalid backend: {backend}[/bold red]")
-        console.print("Must be 'falkordb', 'falkordb-remote', 'neo4j', 'kuzudb', 'nornic', or 'ladybugdb'")
+        console.print("Must be one of: " + ", ".join(config_manager.SUPPORTED_DATABASES))
         raise typer.Exit(code=1)
     
     updated = config_manager.set_config_value("DEFAULT_DATABASE", backend)
@@ -781,7 +783,7 @@ def bundle_export(
     if not isinstance(encrypt_password, (str, type(None))):
         encrypt_password = None
 
-    services = _initialize_services(context)
+    services = _initialize_services(context, read_only=True)
     if not all(services[:3]):
         raise typer.Exit(code=1)
     db_manager, _, code_finder = services[:3]
@@ -1552,6 +1554,15 @@ def doctor():
                     console.print(f"   [red]✗[/red] Neo4j connection failed (source: {db_source})")
                     console.print(f"       Reason: {error_msg}")
                     all_checks_passed = False
+        elif default_db == "relate":
+            from codegraphcontext.core.database_relate import RelateDBManager
+
+            connected, error_msg = RelateDBManager.test_connection()
+            if connected:
+                console.print("   [green]✓[/green] Relate native engine connection successful")
+            else:
+                console.print(f"   [red]✗[/red] {error_msg}")
+                all_checks_passed = False
         elif default_db == "kuzudb":
             from importlib.util import find_spec
 
@@ -3652,6 +3663,12 @@ def main(
     Main entry point for the cgc CLI application.
     If no subcommand is provided, it displays a welcome message with instructions.
     """
+    from .cli_helpers import _read_only_cli
+
+    read_commands = {"find", "analyze", "query", "cypher", "stats", "list", "ls",
+                     "report", "diagram", "visualize", "v", "export"}
+    read_token = _read_only_cli.set(ctx.invoked_subcommand in read_commands)
+    ctx.call_on_close(lambda: _read_only_cli.reset(read_token))
     if db_path:
         os.environ["CGC_RUNTIME_DB_PATH"] = db_path
     if database:

@@ -98,6 +98,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+relate = [
+    "relate-db>=1.5.0,<1.6",
+]
 parsing = [
     "tree-sitter>=0.24.0,<0.26.0",
     # See the pin note under [project].dependencies.

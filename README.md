@@ -177,7 +177,7 @@ flowchart LR
 -   **Interactive Setup:** A user-friendly command-line wizard for easy setup.
 -   **Dual Mode:** Works as a standalone **CLI toolkit** for developers and as an **MCP server** for AI agents.
 -   **Multi-Language Support:** Parsers for the [languages and formats listed below](#supported-programming-languages), with coverage that varies by language.
--   **Flexible Database Backend:** FalkorDB Lite (Default), KuzuDB, LadybugDB, FalkorDB Remote, Nornic DB, or Neo4j (all platforms via Docker/native).
+-   **Flexible Database Backend:** FalkorDB Lite (Default), KuzuDB, LadybugDB, optional Relate, FalkorDB Remote, Nornic DB, or Neo4j.
 
 
 ---
@@ -239,6 +239,11 @@ properties are not yet recorded.
 ---
 
 ## Database Options
+
+**Relate (optional):** Install `pip install 'codegraphcontext[relate]'`, then use
+`cgc --database relate --db-path ./code-graph index ./src` for a persistent,
+in-process Cypher graph. See the [Relate guide](docs/docs/guides/relate.md) and
+[small change-impact demo](examples/relate_impact/README.md).
 
 CodeGraphContext supports multiple graph database backends to suit your environment:
 

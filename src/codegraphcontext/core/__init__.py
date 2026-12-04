@@ -198,7 +198,7 @@ def _is_nornic_configured() -> bool:
         os.getenv('NORNIC_PASSWORD')
     ])
 
-def get_database_manager(db_path: Optional[str] = None) -> Union['DatabaseManager', 'FalkorDBManager', 'FalkorDBRemoteManager', 'KuzuDBManager', 'NornicDBManager', 'LadybugDBManager']:
+def get_database_manager(db_path: Optional[str] = None) -> Union['DatabaseManager', 'FalkorDBManager', 'FalkorDBRemoteManager', 'KuzuDBManager', 'NornicDBManager', 'LadybugDBManager', 'RelateDBManager']:
     """
     Factory function to get the appropriate database manager based on configuration.
 
@@ -214,7 +214,11 @@ def get_database_manager(db_path: Optional[str] = None) -> Union['DatabaseManage
 
     if db_type:
         db_type = db_type.lower()
-        if db_type == 'kuzudb':
+        if db_type == 'relate':
+            from .database_relate import RelateDBManager
+            info_logger(f"Using Relate (explicit) at {db_path or 'default path'}")
+            return RelateDBManager(db_path=db_path)
+        elif db_type == 'kuzudb':
             if not _is_kuzudb_available():
                 mgr = _try_fallback_backends(
                     db_path,
@@ -292,7 +296,7 @@ def get_database_manager(db_path: Optional[str] = None) -> Union['DatabaseManage
             info_logger(f"Using LadybugDB (explicit) at {db_path or 'default path'}")
             return LadybugDBManager(db_path=db_path)
         else:
-            raise ValueError(f"Unknown database type: '{db_type}'. Use 'kuzudb', 'ladybugdb', 'falkordb', 'falkordb-remote', 'neo4j', or 'nornic'.")
+            raise ValueError(f"Unknown database type: '{db_type}'. Use 'kuzudb', 'ladybugdb', 'relate', 'falkordb', 'falkordb-remote', 'neo4j', or 'nornic'.")
 
     # Implicit: remote FalkorDB when FALKORDB_HOST is set (explicit infra signal)
     if _is_falkordb_remote_configured():
@@ -363,6 +367,7 @@ _LAZY_IMPORTS = {
     'FalkorDBRemoteManager': '.database_falkordb_remote',
     'KuzuDBManager': '.database_kuzu',
     'LadybugDBManager': '.database_ladybug',
+    'RelateDBManager': '.database_relate',
     'NornicDBManager': '.database_nornic',
 }
 
@@ -379,6 +384,7 @@ __all__ = [
     'FalkorDBRemoteManager',
     'KuzuDBManager',
     'LadybugDBManager',
+    'RelateDBManager',
     'NornicDBManager',
     'get_database_manager',
 ]

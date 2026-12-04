@@ -38,6 +38,7 @@ nav:
   - User Guides:
     - Indexing Codebases: guides/indexing.md
     - Configuration Contexts: guides/contexts.md
+    - Relate Backend: guides/relate.md
     - Portable CGC Bundles: guides/bundles.md
     - Migrate Between Backends: guides/migrate-between-backends.md
     - Interactive Visualization: guides/visualization.md
