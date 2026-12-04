@@ -99,16 +99,18 @@ def query_cases(symbols):
                 (
                     "direct_callers",
                     symbol,
-                    "MATCH (caller:Function)-[:CALLS]->(target:Function {name:$name}) "
-                    "RETURN caller.name AS name,caller.path AS path,caller.line_number AS line "
+                    "MATCH (caller:Function)-[call_edge:CALLS]->(target:Function {name:$name}) "
+                    "RETURN caller.name AS name,caller.path AS path,caller.line_number AS line,"
+                    "call_edge.line_number AS call_line "
                     "ORDER BY path,line,name",
                     params,
                 ),
                 (
                     "direct_callees",
                     symbol,
-                    "MATCH (source:Function {name:$name})-[:CALLS]->(callee:Function) "
-                    "RETURN callee.name AS name,callee.path AS path,callee.line_number AS line "
+                    "MATCH (source:Function {name:$name})-[call_edge:CALLS]->(callee:Function) "
+                    "RETURN callee.name AS name,callee.path AS path,callee.line_number AS line,"
+                    "call_edge.line_number AS call_line "
                     "ORDER BY path,line,name",
                     params,
                 ),
@@ -135,7 +137,7 @@ def query_cases(symbols):
             (
                 "imports_top100",
                 "repository",
-                "MATCH (f:File)-[:IMPORTS]->(m) RETURN f.path AS path,m.name AS name ORDER BY path,name LIMIT 100",
+                "MATCH (f:File)-[:IMPORTS]->(m) RETURN DISTINCT f.path AS path,m.name AS name ORDER BY path,name LIMIT 100",
                 {},
             ),
         ]
@@ -305,20 +307,28 @@ def provenance(args):
 def summarize(output, results):
     complete = [r for r in results if r["status"] == "completed"]
     reference = complete[0] if complete else None
+    reference_queries = (
+        {(q["category"], q["symbol"]): (q["rows"], q["sha256"]) for q in reference["queries"]} if reference else {}
+    )
     lines = [
         "# CGC database timings",
         "",
         "Same source tree; serial isolated workers. Pipeline timings include GraphBuilder schema work; native store/schema opening is recorded separately.",
         "",
-        "| Backend | Runs passed | Open + schema + index median (s) | Pipeline median (s) | Graph parity | Query median p50 (ms) |",
-        "| --- | ---: | ---: | ---: | --- | ---: |",
+        "| Backend | Runs passed | Open + schema + index median (s) | Pipeline median (s) | Graph parity | Query parity | Query median p50 (ms) |",
+        "| --- | ---: | ---: | ---: | --- | --- | ---: |",
     ]
     for backend in dict.fromkeys(r["backend"] for r in results):
         runs = [r for r in results if r["backend"] == backend]
         passed = [r for r in runs if r["status"] == "completed"]
         parity = bool(passed) and all(r["graph"] == reference["graph"] for r in passed)
+        query_parity = bool(passed) and all(
+            {(q["category"], q["symbol"]): (q["rows"], q["sha256"]) for q in r["queries"]} == reference_queries
+            for r in passed
+        )
         for r in runs:
             r["graph_parity"] = parity if r["status"] == "completed" else None
+            r["query_parity"] = query_parity if r["status"] == "completed" else None
         indexing = f"{statistics.median(r['index_seconds'] for r in passed):.3f}" if passed else "—"
         initial_indexing = (
             f"{statistics.median(r['startup_seconds'] + r['index_seconds'] for r in passed):.3f}" if passed else "—"
@@ -326,7 +336,7 @@ def summarize(output, results):
         query_values = [q["p50_ms"] for r in passed for q in r["queries"]]
         querying = f"{statistics.median(query_values):.3f}" if query_values else "—"
         lines.append(
-            f"| {backend} | {len(passed)}/{len(runs)} | {initial_indexing} | {indexing} | {'match' if parity else 'failed / unavailable'} | {querying} |"
+            f"| {backend} | {len(passed)}/{len(runs)} | {initial_indexing} | {indexing} | {'match' if parity else 'failed / unavailable'} | {'match' if query_parity else 'different / unavailable'} | {querying} |"
         )
     lines.extend(
         [
@@ -449,7 +459,7 @@ def main():
             results.append(result)
             summarize(args.output, results)
             print(f"  {result['status']}; indexing {result.get('index_seconds', 'unavailable')} s", flush=True)
-    return 0 if all(r["status"] == "completed" and r["graph_parity"] for r in results) else 1
+    return 0 if all(r["status"] == "completed" and r["graph_parity"] and r["query_parity"] for r in results) else 1
 
 
 if __name__ == "__main__":

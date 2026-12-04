@@ -5,6 +5,9 @@ source tree. All seven backend identifiers are supported: `relate`, `falkordb`,
 `kuzudb`, `ladybugdb`, `falkordb-remote`, `neo4j` and `nornic`. The suite refuses
 backend substitution, checks indexing errors, and compares node/relationship
 identity hashes. Each native backend runs in a separate interpreter.
+The suite also requires identical query row counts and result hashes. Direct
+caller/callee queries project the call-site line so parallel call edges retain
+their multiplicity on every engine; the imports workload lists distinct pairs.
 
 ## Run the embedded engines
 

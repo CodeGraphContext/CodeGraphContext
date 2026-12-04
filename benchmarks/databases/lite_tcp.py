@@ -29,7 +29,7 @@ class TCPManager:
         import redislite.client
         from codegraphcontext.core.database_falkordb import FalkorDBDriverWrapper
 
-        self.path.mkdir(parents=True)
+        self.path.mkdir(parents=True, exist_ok=True)
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as bound:
             bound.bind(("127.0.0.1", 0))
             port = bound.getsockname()[1]
