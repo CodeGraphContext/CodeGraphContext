@@ -17,6 +17,7 @@ Below is the standard directory structure under global and local scopes:
         db/
             falkordb/           <-- Global-mode FalkorDB Lite storage (default on Unix)
             kuzudb/             <-- Global-mode KuzuDB storage directory
+            ladybugdb/          <-- Global-mode LadybugDB storage directory
     contexts/
         ProjectA/
             db/
@@ -31,9 +32,9 @@ Below is the standard directory structure under global and local scopes:
 When executing a CLI command (e.g., `cgc index`) or starting an MCP session, CGC resolves the target database location in this priority order:
 
 1. **Context Override Flag**: If `--context <name>` or `-c <name>` is provided, CGC routes all writes and queries to the specified named context.
-2. **Local Repository Scope**: If the current directory contains a `.codegraphcontext/` folder, CGC operates in per-repo mode.
+2. **Local Repository Scope**: When the configured mode is `per-repo`, CGC resolves or creates the local `.codegraphcontext/` folder. Its presence alone does not override `global` or `named` mode.
 3. **Global Config Setting**: CGC reads the active mode (`global`, `per-repo`, or `named`) and default context name specified in `~/.codegraphcontext/config.yaml`.
-4. **Default Fallback**: On Linux/macOS with Python 3.12+, connects to FalkorDB Lite at `~/.codegraphcontext/global/db/falkordb/`; otherwise KuzuDB at `~/.codegraphcontext/global/db/kuzudb/`.
+4. **Default Fallback**: Uses the configured global backend and its context path, subject to [backend availability and fallback](../concepts/backends.md#selection-and-fallback-order). Runtime database/path overrides take precedence during service initialization.
 
 ---
 
@@ -51,7 +52,7 @@ cgc context list
 cgc context mode global
 ```
 
-When indexing multiple repositories, their nodes are ingested into the same graph structure, which enables cross-project relationship tracing:
+When indexing multiple repositories, their nodes are ingested into the same graph structure, so queries can inspect them together; cross-project call resolution still depends on indexed imports and language coverage:
 
 ```bash
 cd ~/projects/service-api
@@ -79,7 +80,7 @@ When indexing inside a project, a local database folder is created within the re
 ```bash
 cd ~/projects/service-api
 cgc index .
-# Creates: ~/projects/service-api/.codegraphcontext/db/kuzudb/
+# Storage: ~/projects/service-api/.codegraphcontext/db/<selected-backend>/
 ```
 
 Graphs are completely isolated, and commands run within a repository only inspect the local database.
@@ -122,7 +123,7 @@ cgc stats
 Create a context and optionally specify its target database driver and storage path:
 ```bash
 cgc context create mobile-app --database kuzudb   # Or use shorthand aliases: --db, -db, -d
-cgc context create mobile-app --db-path /mnt/fast/cgc
+cgc context create fast-app --db-path /mnt/fast/cgc
 ```
 
 ### List Contexts

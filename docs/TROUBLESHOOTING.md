@@ -83,9 +83,12 @@ commands still require the running process's interface, or stopping it first
 configuration problem; `cgc doctor` won't help.
 
 ### LadybugDB: "Buffer manager exception: unable to allocate memory" (or a crash)
-The buffer pool is too small for the workload — ladybug 0.20.x needs more
-pool than 0.19.x for the same graph. Raise `CGC_EMBEDDED_BUFFER_POOL_MB`
-(2048 is a good floor); the unset default adapts to available memory.
+The native pool or total process memory may be insufficient for the workload.
+CGC currently constrains Ladybug to `>=0.19,<0.20` and defaults
+`CGC_EMBEDDED_BUFFER_POOL_MB` to `4096` MiB. Set `0` only to delegate
+to the library default. The pool is not a total RSS cap; recursive queries can
+allocate more memory. Record the actual engine, pool, graph shape, and query.
+See [memory and ownership notes](docs/reference/mcp-operating-notes.md#memory-response-limits-and-ownership).
 
 ### Which backend am I actually using?
 `cgc config show` prints the resolved backend and its source. FalkorDB is

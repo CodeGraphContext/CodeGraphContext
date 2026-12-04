@@ -1,77 +1,61 @@
-# Ingesting Database & Cache Schemas
+# Ingesting Database and Cache Schemas
 
-CodeGraphContext (CGC) goes beyond parsing code syntax—it allows developers to ingest database and cache schemas. By linking code functions to database columns or cache keys, CGC maps dependencies from the API layer down to the storage tables.
+CGC can ingest live schema metadata into the same graph as source code. These connectors are **datasources**, separate from the graph database used to store CGC's index.
 
----
+## Drivers and supported sources
 
-## 1. Supported Datasources
+| Source | Driver | Extracted metadata |
+| --- | --- | --- |
+| MySQL / Aurora MySQL | `pymysql` or supported MySQL connector | Tables and columns |
+| Cassandra | `cassandra-driver` | Keyspace tables and columns |
+| Redis | `redis` (included in the core installation) | Sampled key patterns and key types |
 
-CGC provides ingestion connectors for three primary database models:
-
-1. **Aurora MySQL / Relational Schemas**: Ingests tables, columns, primary/foreign keys, and SQL constraints.
-2. **Apache Cassandra / Column-Family Schemas**: Ingests keyspaces, column families (tables), columns, and cluster keys.
-3. **Redis / NoSQL Cache Stores**: Ingests logical key namespace patterns and cache structure types.
-
----
-
-## 2. Ingesting Schemas via CLI
-
-Use the `cgc datasource` command group to configure and ingest datasource metadata.
-
-### A. Ingesting MySQL Schemas
-Connect to a MySQL database to extract table metadata and column datatypes:
+Install optional SQL/Cassandra drivers with:
 
 ```bash
-cgc datasource mysql --host 127.0.0.1 --port 3306 --user app_user --password secure_pass --database main_db
+pip install "codegraphcontext[datasources]"
 ```
 
-This populates the active context with `DbTable` and `DbColumn` nodes, linking tables to columns via `CONTAINS` edges.
-
-### B. Ingesting Cassandra Schemas
-Connect to a Cassandra cluster to extract keyspace schemas:
+## Ingest a schema
 
 ```bash
-cgc datasource cassandra --host 127.0.0.1 --port 9042 --keyspace production_keyspace
+cgc datasource mysql --host 127.0.0.1 --port 3306 --user app_user --password YOUR_PASSWORD --database main_db
+cgc datasource cassandra --host 127.0.0.1 --port 9042 --keyspace app_keyspace
+cgc datasource redis --host 127.0.0.1 --port 6379 --db 0 --max-keys 10000
 ```
 
-This populates the context with keyspace tables and columns.
+Replace the placeholders with the intended connection settings. Optional `--name` and `--env` identify the datasource. Use `--context` to choose a named CGC graph workspace. MySQL and Cassandra accept `--ssl-verify` and `--ssl-ca-certs`; consult the subcommand's `--help` for authentication and TLS options. The Redis command exposes a bounded scan through `--max-keys`.
 
-### C. Ingesting Redis Key Patterns
-Analyze active Redis databases to extract key schemas:
+The ingesters write `Datasource`, `DbTable`, `DbColumn`, and `RedisKeyPattern` nodes. Tables link to columns using **`HAS_COLUMN`**; tables and patterns link to `Datasource` using **`STORED_IN`**. Useful properties include `DbTable.fqn`, `DbColumn.type`, `DbColumn.is_primary_key`, and `RedisKeyPattern.key_type`.
 
-```bash
-cgc datasource redis --host 127.0.0.1 --port 6379 --db 0
-```
+## Code-to-storage coverage
 
-This command runs key scans, resolves namespaces (e.g., `user:*:profile` or `session:*`), and populates `RedisKeyPattern` nodes.
+Source indexing has separate extraction passes for supported Java ORM annotations, SQL/query constructs, MyBatis XML mappers, and Spring Data derived queries. These can write:
 
----
+- `MAPS_TO`: Class → DbTable.
+- `READS` / `WRITES`: Function → DbTable.
 
-## 3. Resolving Code-to-Database Relationships
+Coverage depends on the source construct and whether its target can be resolved. Ingesting schemas does not automatically provide general SQL dataflow, Redis command tracing, foreign-key traversal, or a mapping from every function to every column. `find_datasource_nodes` queries the stored graph; it is not a live connection check.
 
-After ingesting both your codebase (via `cgc index`) and your database schemas (via `cgc datasource`), CGC runs static query analysis.
+## Inspect the result
 
-It parses SQL query strings and Redis command invocations inside your code functions (e.g., `SELECT user_id FROM users` or `redis.get(f"user:{user_id}:profile")`) and resolves target nodes.
-
-### Resulting Edges:
-- **`READS`**: Ingested when a function queries database tables, reads columns, or fetches Redis key patterns.
-- **`WRITES`**: Ingested when a function writes data to tables (INSERT, UPDATE, DELETE) or modifies cache keys.
-
----
-
-## 4. Querying Datasource Relationships
-
-Once the unified graph is created, you can query relationships using Cypher:
-
-### Example A: Trace Functions Modifying a Table
 ```cypher
-MATCH (fn:Function)-[:WRITES]->(table:DbTable {name: 'orders'})
-RETURN fn.name, fn.path
+MATCH (t:DbTable)-[:HAS_COLUMN]->(c:DbColumn)
+RETURN t.fqn, c.name, c.type
+LIMIT 50
 ```
 
-### Example B: Identify Functions Interfacing with Cache Patterns
 ```cypher
-MATCH (fn:Function)-[:READS]->(cache:RedisKeyPattern)
-WHERE cache.pattern CONTAINS 'session'
-RETURN fn.name, cache.pattern
+MATCH (fn:Function)-[:WRITES]->(table:DbTable)
+WHERE table.name = 'orders'
+RETURN fn.name, fn.path, fn.line_number, table.fqn
+LIMIT 20
 ```
+
+```cypher
+MATCH (pattern:RedisKeyPattern)-[:STORED_IN]->(ds:Datasource)
+RETURN ds.name, pattern.pattern, pattern.key_type
+LIMIT 20
+```
+
+Verify the returned nodes and edges against the source schema and code. See the [graph model](../concepts/graph-model.md) for the stored property contract.

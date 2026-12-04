@@ -57,10 +57,13 @@ needs preserved database/WAL evidence and engine diagnostics; do not make
 automatic deletion/reindex the only recovery path. A passing retry does not
 explain an earlier intermittent failure.
 
-Job cancellation, Python task cancellation, database transaction cancellation
-and process termination are different mechanisms. End-to-end cooperative
-cancellation and query timeout guarantees are not established for every path.
-Graceful shutdown can wait for indexing to finish; it is not forced cancellation.
+The core `JobManager.cancel_job(job_id)` API requests cooperative cancellation
+of full Tree-sitter/SCIP jobs. It does not add an MCP tool or HTTP cancellation
+endpoint. A running native parse, write, embedding batch, or SCIP subprocess
+finishes before the job becomes quiescent; already committed changes remain.
+Python task/future cancellation, database timeouts, and process termination are
+different mechanisms. See the [cancellation contract](https://github.com/CodeGraphContext/CodeGraphContext/blob/main/docs/INDEXING_CANCELLATION.md).
+Graceful shutdown can wait for work; it is not forced cancellation.
 
 ## Paths, secrets and graph identity
 

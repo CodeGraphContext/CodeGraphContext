@@ -1,109 +1,59 @@
 # System Architecture
 
-CodeGraphContext (CGC) is structured as a multi-tier code intelligence pipeline. It acts as the bridge between source code parsers, local/remote graph databases, and client developer tools or AI agents.
-
----
-
-## High-Level Architectural Layout
-
-CGC consists of three primary layers: **Ingestion**, **Persistence**, and **Interface**.
+CGC translates source code into a persistent property graph, then exposes the same graph to terminal users and AI clients. The Python ingestion engine, hosted website, and browser parser are separate components.
 
 ```mermaid
-graph TD
-    subgraph Ingestion Layer
-        src[Raw Source Files] --> parsers[Tree-sitter / SCIP Parsers]
-        parsers --> builder[Graph Builder & Entity Resolver]
-    end
-
-    subgraph Persistence Layer
-        builder --> db_api[Database Abstraction API]
-        db_api --> embedded[Embedded: KuzuDB / LadybugDB / FalkorDB Lite]
-        db_api --> server[Server: Neo4j / FalkorDB Remote]
-    end
-
-    subgraph Interface Layer
-        embedded --> cli[CGC CLI Client]
-        server --> cli
-        embedded --> mcp[MCP Server Gateway]
-        server --> mcp
-        mcp --> agents[AI Assistant Clients: Cursor, Claude, VS Code]
-    end
+flowchart TD
+    source["Source files"] --> ingest["Tree-sitter or SCIP ingestion"]
+    ingest --> writer["Graph writers and reference resolution"]
+    writer --> graph["Selected graph backend"]
+    graph --> cli["CLI queries and reports"]
+    graph --> mcp["MCP tools"]
+    graph --> viz["Local visualization server"]
+    mcp --> stdio["Local stdio clients"]
+    mcp --> http["HTTP gateway clients"]
 ```
 
----
+## Ingestion
 
-## 1. The Ingestion Layer
+`tools/graph_builder.py` coordinates discovery, parsing, and linking. Its implementation is split across `tools/indexing/`:
 
-The Ingestion Layer is responsible for reading raw codebase directories, parsing code tokens, and constructing the structural property graph.
+- **Discovery** applies default exclusions, ignore files, and scope settings.
+- **Tree-sitter parsers** extract syntax declarations and call/import evidence through language modules.
+- **SCIP integration** invokes external indexers for eligible languages, then supplements their symbol data with structural information.
+- **Persistence and resolution** write entities, imports, inheritance, calls, and supported framework/build/datasource relationships.
+- **Job management** tracks asynchronous MCP/HTTP indexing in memory. CLI indexing waits for completion. Job records do not survive a server restart.
 
-- **File Discovery & Filtering**: Scans the directory tree. Respects standard `.gitignore` settings and custom `.cgcignore` configurations.
-- **Polyglot Parsers**: Utilizes Tree-sitter libraries to generate Concrete Syntax Trees (CSTs) for supported programming languages (Python, Java, JavaScript, TypeScript, Go, C++, etc.).
-- **Symbol Linker (SCIP)**: Optionally processes SCIP index data to resolve cross-file references and imported dependency symbols.
-- **Reference Resolution**: Resolves target call signatures. If `Function A` in `file_1.py` calls `Function B` in `file_2.py`, this linker creates a directed `CALLS` edge between their respective function nodes.
-- **Asynchronous Ingestion Workers**: Processes large codebases concurrently via multi-threaded background workers managed by a internal job controller queue.
+Writes happen in batches and phases. A failed or cancelled job can leave committed graph data; indexing is not a single transaction for the entire repository. See [how ingestion works](how-it-works.md) and the [graph model](graph-model.md).
 
----
+## Storage
 
-## 2. The Persistence Layer
+The backend factory in `core/__init__.py` chooses a database manager. Adapters expose compatible manager, driver, and session methods used by the writers and query engine.
 
-The Persistence Layer abstracts database operations so that the engine can interface with multiple graph database systems using a single unified API.
+| Local engines | Server connections |
+| --- | --- |
+| FalkorDB Lite (`falkordb`) | FalkorDB Remote (`falkordb-remote`) |
+| KuzuDB (`kuzudb`) | Neo4j (`neo4j`) |
+| LadybugDB (`ladybugdb`) | Nornic DB (`nornic`) |
 
-- **Database Abstraction API**: A client layer exposing methods to write batch transactions (`write_nodes`, `write_edges`) and query graph relationships via Cypher or native bindings.
-- **Embedded Engines**:
-  - **FalkorDB Lite (Default on Unix)**: Embedded in-memory graph engine when `falkordblite` is installed (Linux/macOS, Python 3.12+).
-  - **KuzuDB (Cross-platform fallback)**: In-process C++ graph engine used automatically on Windows or when FalkorDB Lite is unavailable.
-  - **LadybugDB**: SQL-based embedded graph engine designed for concurrent read/write transactions.
-- **Networked Server Engines**:
-  - **FalkorDB Remote**: Remote client linking to FalkorDB instances.
-  - **Neo4j**: Enterprise-scale storage supporting distributed clustering and the Neo4j web browser console.
+LadybugDB and KuzuDB are native property graph engines queried with Cypher. FalkorDB Lite is managed through a local worker. Server adapters use configured network connections. Query dialects, native dependencies, and ownership constraints differ; a shared interface does not establish full feature parity. See [Database Backends](backends.md).
 
----
+[Contexts](../guides/contexts.md) select the workspace, backend, storage path, and context ignore file. Repository filters select data inside a store; they do not open another database.
 
-## 3. The Interface Layer
+## Interfaces
 
-The Interface Layer exposes the query engine to developer workflows and automated pipelines.
+| Component | Entry point | Responsibility |
+| --- | --- | --- |
+| CLI | `cgc` / `codegraphcontext` | Indexing, searches, analysis, reports, bundles, and configuration |
+| MCP server | `cgc mcp start` | Stdio protocol for a client-owned local process |
+| HTTP gateway | `cgc api start` | REST tool bridge and MCP Streamable HTTP; deprecated SSE transport remains available |
+| Local viewer | `cgc visualize` | Separate FastAPI server with graph endpoints and packaged React assets |
+| Hosted website | [cgc.codes](https://cgc.codes/) | Landing pages, browser playground, registry, and hosted bundle requests |
 
-- **CLI (`cgc`)**: Compiled Python script offering utilities to index directories, show statistics (`cgc stats`), execute analysis commands (`cgc analyze`), export/import context bundles, and verify backend readiness (`cgc doctor`).
-- **FastAPI HTTP Gateway**: Exposes a REST API (`cgc api start`) to query the code graph over standard HTTP and serve the interactive React visualizer.
-- **Model Context Protocol (MCP) Server**: Exposes 21 standard JSON-RPC tools for tool-calling agents.
+MCP and REST reuse the Python tool schemas and handlers. The [catalog](../reference/mcp-catalog.md) is generated from the registry on each documentation build. The local viewer and HTTP gateway are separate processes and do not automatically share an embedded database connection. Supported `list`/`stats` CLI reads can delegate to a matching local gateway; general write delegation is not provided.
 
----
+## Website parsing and hosted generation
 
-## Core Data Flows
+The website's browser worker uses `web-tree-sitter` WASM grammars and its own graph construction. It does not run the Python resolver or external SCIP toolchain. Its grammar set and file-intake filters differ from the Python parser registry.
 
-### A. Repository Ingest and Index Pipeline
-
-```mermaid
-sequenceDiagram
-    participant User as Developer / Watcher
-    participant CLI as CGC CLI / Watcher
-    participant Ingest as Ingestion Pipeline
-    participant DB as Graph Database
-
-    User->>CLI: cgc index [path]
-    CLI->>Ingest: Discover and Filter Files (.cgcignore)
-    Ingest->>Ingest: Parse Code Syntax Trees (Tree-sitter)
-    Ingest->>Ingest: Resolve Call Chains & Inheritances
-    Ingest->>DB: Open Transaction
-    Ingest->>DB: Ingest Nodes (Files, Classes, Functions)
-    Ingest->>DB: Ingest Edges (CONTAINS, CALLS, IMPORTS)
-    Ingest->>DB: Commit Transaction
-    DB-->>CLI: Return Ingestion Stats
-    CLI-->>User: Display Success Summary
-```
-
-### B. MCP Query Pipeline
-
-```mermaid
-sequenceDiagram
-    participant LLM as AI Assistant (e.g., Claude)
-    participant MCP as CGC MCP Server
-    participant DB as Graph Database
-
-    LLM->>MCP: Call Tool: analyze_code_relationships(caller_chain)
-    MCP->>MCP: Translate parameters to Cypher Query
-    MCP->>DB: Execute Cypher Statement
-    DB-->>MCP: Return Node & Edge Data
-    MCP->>MCP: Format Result Snippets and Code Locations
-    MCP-->>LLM: Return Tool Output payload
-```
+Hosted server indexing submits a public repository to the bundle-generation service. That workflow runs Python indexing and publishes a downloadable `.cgc` artifact. Browser parsing, server indexing, and loading a precomputed bundle have different execution and data flows. See [Website Playground](../guides/playground.md).

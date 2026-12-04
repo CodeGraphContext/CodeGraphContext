@@ -6,18 +6,16 @@ import SectionDivider from "./SectionDivider";
 
 export default function SocialMentionsTimeline() {
   const links = [
-    { name: "Website", url: "https://codegraphcontext.vercel.app/", icon: <FaGlobe />, color: "hsl(263 70% 65%)", button: "Check our website" },
+    { name: "Website", url: "https://cgc.codes/", icon: <FaGlobe />, color: "hsl(263 70% 65%)", button: "Check our website" },
     { name: "Youtube", url: "https://www.youtube.com/watch?v=KYYSdxhg1xU", icon: <FaYoutube />, color: "#FF0000", button: "Watch on YouTube" },
     { name: "Blog", url: "https://medium.com/@shashankshekharsingh1205/building-codegraphcontext-my-end-term-journey-in-summer-of-bitcoin-2025-422c9a4dc87e", icon: <FaMedium />, color: "#02B875", button: "Read the blog" },
     { name: "Twitter", url: "https://x.com/braidpool/status/1968683721625637203", icon: <FaTwitter />, color: "#1DA1F2", button: "View on Twitter/X" },
     { name: "PulseMCP", url: "https://www.pulsemcp.com/servers/codegraphcontext", icon: <FaBullhorn />, color: "#6366F1", button: "See on PulseMCP" },
     { name: "MCPMarket", url: "https://mcpmarket.com/server/codegraphcontext", icon: <FaBook />, color: "#6366F1", button: "View on MCPMarket" },
-    { name: "Playbooks", url: "https://playbooks.com/mcp/codegraphcontext", icon: <FaBook />, color: "#6366F1", button: "Open Playbook" },
-    { name: "MCPHunt", url: "https://mcp-hunt.com/mcp/server/codegraphcontext", icon: <FaRegNewspaper />, color: "#6366F1", button: "See on MCPHunt" },
     { name: "StackerNews", url: "https://stacker.news/items/1227191", icon: <FaStackOverflow />, color: "#F48024", button: "See on StackerNews" },
-    { name: "Glama.ai", url: "https://glama.ai/mcp/servers/@CodeGraphContext/CodeGraphContext/blob/a346d340d8f705ce93626b4b322dd0e2823ba46b/src/codegraphcontext/core/jobs.py", icon: <FaGlobe />, color: "hsl(180 100% 70%)", button: "See on Glama.ai" },
+    { name: "Glama.ai", url: "https://glama.ai/mcp/servers/CodeGraphContext/CodeGraphContext", icon: <FaGlobe />, color: "hsl(180 100% 70%)", button: "See on Glama.ai" },
     { name: "Github", url: "https://github.com/punkpeye/awesome-mcp-servers?tab=readme-ov-file#coding-agents", icon: <FaGithub />, color: "#ffffff", button: "See on GitHub" },
-    { name: "Mcpservers.org", url: "https://mcpservers.org/servers/CodeGraphContext/codegraphcontext", icon: <FaGlobe />, color: "hsl(263 70% 65%)", button: "See on Mcpservers.org" },
+    { name: "Mcpservers.org", url: "https://mcpservers.org/servers/shashankss1205/codegraphcontext", icon: <FaGlobe />, color: "hsl(263 70% 65%)", button: "See on Mcpservers.org" },
     { name: "Skyworks", url: "https://skywork.ai/skypage/en/codegraph-smart-code-companion/1978349276941164544", icon: <SiVercel />, color: "#ffffff", button: "See on Skyworks" },
     { name: "Reddit", url: "https://www.reddit.com/r/mcp/comments/1o22gc5/i_built_codegraphcontext_an_mcp_server_that/", icon: <FaReddit />, color: "#FF5700", button: "See Reddit post" },
   ];

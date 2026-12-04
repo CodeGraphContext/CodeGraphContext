@@ -58,9 +58,9 @@ const CommandBlock = ({ children }: { children: string }) => {
 };
 
 const setupOptions = [
-  { icon: Terminal, title: "Docker (Recommended)", description: "Automated Neo4j setup using Docker containers." },
-  { icon: Play, title: "Linux Binary", description: "Direct installation on Debian-based systems." },
-  { icon: Settings, title: "Hosted Database", description: "Connect to Neo4j AuraDB or an existing instance." }
+  { icon: Terminal, title: "FalkorDB Lite", description: "Typical default on Linux/macOS with Python 3.12+ and a usable native installation." },
+  { icon: Play, title: "KuzuDB / LadybugDB", description: "Local native alternatives. Driver availability depends on Python and platform." },
+  { icon: Settings, title: "Graph servers", description: "Connect to FalkorDB Remote, Neo4j, or Nornic using configured connection settings." }
 ];
 
 const InstallationSection = () => {
@@ -76,7 +76,7 @@ const InstallationSection = () => {
             Get Started in Minutes
           </h2>
           <p className="text-sm font-mono text-gray-500 uppercase tracking-widest max-w-2xl mx-auto">
-            Install CodeGraphContext globally and configure it for your workflow.
+            Install CodeGraphContext with Python 3.10+ and choose your workflow.
           </p>
         </div>
         
@@ -87,9 +87,9 @@ const InstallationSection = () => {
               <div className="bg-background rounded-full w-12 h-12 flex items-center justify-center text-xl font-bold text-white">1</div>
             </div>
             
-            <h3 className="text-lg font-black uppercase tracking-widest text-white mb-4 mt-4">Global Installation</h3>
+            <h3 className="text-lg font-black uppercase tracking-widest text-white mb-4 mt-4">Install the CLI</h3>
             <p className="text-xs font-mono text-gray-400 mb-8 max-w-xl mx-auto uppercase tracking-wide">
-              Install the package globally via pip to access the <code className="bg-purple-600 text-white px-1.5 py-0.5 rounded text-xs font-bold">cgc</code> command everywhere.
+              Install in an active Python environment to access the <code className="bg-purple-600 text-white px-1.5 py-0.5 rounded text-xs font-bold">cgc</code> command. For an isolated CLI installation, use pipx.
             </p>
             
             <div className="max-w-2xl mx-auto">
@@ -109,7 +109,7 @@ const InstallationSection = () => {
                   </div>
                   <div className="text-left">
                     <h4 className="text-sm font-black uppercase tracking-widest text-white">Database Setup Options</h4>
-                    <p className="text-[10px] font-mono uppercase tracking-widest text-gray-500 hidden sm:block">FalkorDB Lite is default (Unix). Click to view Neo4j options.</p>
+                    <p className="text-[10px] font-mono uppercase tracking-widest text-gray-500 hidden sm:block">Local engines and graph servers. Click to compare supported backends.</p>
                   </div>
                 </div>
                 {dbOpen ? <ChevronUp className="w-5 h-5 text-muted-foreground" /> : <ChevronDown className="w-5 h-5 text-muted-foreground" />}
@@ -127,6 +127,10 @@ const InstallationSection = () => {
                     </div>
                   ))}
                 </div>
+                <p className="text-xs text-gray-400 mt-5">
+                  Choose a default with <code>cgc config db &lt;backend&gt;</code> and inspect your installation with <code>cgc doctor</code>.{' '}
+                  <a href="https://codegraphcontext.github.io/concepts/backends/" className="underline text-cyan-300">Backend availability and fallback rules</a>
+                </p>
               </CollapsibleContent>
             </GlassCard>
           </Collapsible>
@@ -170,13 +174,13 @@ const InstallationSection = () => {
                     <CommandBlock>$ cgc list</CommandBlock>
                   </div>
                   <div className="space-y-3 sm:col-span-2">
-                    <div className="text-[10px] font-black text-white uppercase tracking-widest">Analyze dependencies</div>
+                    <div className="text-[10px] font-black text-white uppercase tracking-widest">Find callers</div>
                     <CommandBlock>$ cgc analyze callers my_function</CommandBlock>
                   </div>
                 </div>
                 
                 <div className="text-center">
-                  <a href="https://codegraphcontext.github.io/cli/" target="_blank" rel="noopener noreferrer">
+                  <a href="https://codegraphcontext.github.io/reference/cli/" target="_blank" rel="noopener noreferrer">
                     <MagneticButton className="bg-purple-600 hover:bg-purple-500 text-white shadow-[0_0_15px_rgba(168,85,247,0.4)] rounded-full px-8 py-3 border border-white/10 font-black text-xs uppercase tracking-widest transition-colors">
                       View Full CLI Guide
                     </MagneticButton>
@@ -217,10 +221,10 @@ const InstallationSection = () => {
                       <div className="flex-1 space-y-3">
                         <h4 className="text-xs font-black uppercase tracking-widest text-white flex items-center gap-3">
                           <span className="sm:hidden w-6 h-6 rounded-full bg-purple-600 text-white flex items-center justify-center text-[10px]">3</span>
-                          Start Server
+                          Server Launch Command
                         </h4>
                         <CommandBlock>$ cgc mcp start</CommandBlock>
-                        <p className="text-[10px] font-mono text-gray-500 uppercase tracking-widest">Launches the background server. Your AI assistant is now ready to query the graph!</p>
+                        <p className="text-[10px] font-mono text-gray-500 uppercase tracking-widest">Your MCP client normally launches this stdio process. Use the command directly to inspect startup; it runs in the foreground.</p>
                       </div>
                     </div>
                   </div>

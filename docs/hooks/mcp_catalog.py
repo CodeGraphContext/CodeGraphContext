@@ -41,8 +41,62 @@ def generate(docs_dir):
     return output
 
 
+def generate_config_defaults(docs_dir):
+    """Document declared settings without loading user configuration or drivers."""
+    config = runpy.run_path(str(ROOT / "src/codegraphcontext/cli/config_manager.py"))
+    home = str(Path.home())
+    lines = [
+        "# Generated configuration defaults", "",
+        f"Source package version: **{project_version()}**.", "",
+        "Generated from `DEFAULT_CONFIG` and `CONFIG_VALIDATORS` in `cli/config_manager.py`. "
+        "These are declared defaults, not your effective configuration. "
+        "Run `cgc config show` to inspect overrides and see the "
+        "[configuration guide](config.md) for backend fallback and runtime-only environment settings.", "",
+        "| Key | Declared default | Enumerated values |",
+        "| --- | --- | --- |",
+    ]
+    for key, value in config["DEFAULT_CONFIG"].items():
+        default = str(value).replace(home, "~")
+        if default.startswith("~"):
+            default = default.replace("\\", "/")
+        choices = ", ".join(config["CONFIG_VALIDATORS"].get(key, []))
+        cells = [key, default or "(empty)", choices or "—"]
+        lines.append("| " + " | ".join("`" + cell.replace("|", "\\|") + "`" for cell in cells) + " |")
+    output = Path(docs_dir) / "reference/config-defaults.md"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return output
+
+
 def on_pre_build(config, **kwargs):
     generate(config["docs_dir"])
+    generate_config_defaults(config["docs_dir"])
+    generate_cookbook(config["docs_dir"])
+
+
+def generate_cookbook(docs_dir):
+    """Use the website's reviewed examples for the published cookbook too."""
+    examples = json.loads((ROOT / "website/src/data/mcp-examples.json").read_text(encoding="utf-8"))
+    lines = [
+        "# MCP Cookbook", "",
+        "These examples share their source with the website cookbook. Replace source paths and "
+        "symbol names with values from your indexed repository. Discover `tools/list`, index the "
+        "repository, and wait for its indexing job to complete before querying.", "",
+        "Each snippet contains a tool `name` and `arguments`. MCP clients supply the protocol "
+        "envelope; the [HTTP tool bridge](reference/api.md) accepts this object as its request body. "
+        "See [MCP workflows](reference/mcp.md) for result interpretation and "
+        "[input schemas](reference/mcp-catalog.md) for the full contract.", "",
+    ]
+    titles = {"basic": "Navigation and discovery", "analysis": "Code analysis", "cypher": "Read-only Cypher"}
+    for group, entries in examples.items():
+        lines.extend([f"## {titles[group]}", ""])
+        for entry in entries:
+            payload = {"name": entry["tool"], "arguments": entry["args"]}
+            lines.extend([f"### {entry['title']}", "", entry["description"], "", "```json",
+                          json.dumps(payload, indent=2, ensure_ascii=False), "```", ""])
+    output = Path(docs_dir) / "cookbook.md"
+    output.write_text("\n".join(lines), encoding="utf-8")
+    return output
 
 
 if __name__ == "__main__":

@@ -9,7 +9,7 @@ const features = [
   {
     icon: GitBranch,
     title: "Code Indexing",
-    description: "Analyzes code and builds a comprehensive knowledge graph of its components, relationships, and dependencies.",
+    description: "Extracts supported symbols, imports, and calls into a graph you can inspect through the CLI, MCP, or HTTP API.",
     color: "graph-node-1"
   },
   {
@@ -21,13 +21,13 @@ const features = [
   {
     icon: Zap,
     title: "Live Updates",
-    description: "Watches local files for changes and automatically updates the graph in real-time as you code.",
+    description: "A running CLI or MCP watcher reprocesses changed files and updates their graph relationships.",
     color: "graph-node-3"
   },
   {
     icon: Terminal,
     title: "Interactive Setup",
-    description: "User-friendly command-line wizard for easy setup. FalkorDB Lite is default (Unix and WSL), with Neo4j available via Docker or native installation.",
+    description: "Configure an MCP client and choose a local engine or graph server: FalkorDB Lite/Remote, KuzuDB, LadybugDB, Neo4j, or Nornic.",
     color: "graph-node-1"
   }
 ];

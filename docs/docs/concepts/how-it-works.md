@@ -1,81 +1,52 @@
 # How Ingestion Works
 
-This guide explains how CodeGraphContext (CGC) parses source files, maps structural relationships, updates indices incrementally, and serves queries.
-
----
-
-## The Ingest Pipeline Flow
+CGC discovers source files, extracts declarations, writes nodes, and resolves relationships. The CLI runs indexing to completion; MCP and HTTP indexing requests return a job ID that must be polled.
 
 ```mermaid
-graph TD
-    A[Start: cgc index / watch] --> B[File Discovery & Hashing]
-    B --> C{Has File Hash Changed?}
-    C -->|No| D[Skip File Ingestion]
-    C -->|Yes| E[Execute Tree-sitter Parser]
-    E --> F[Extract AST Entities & Declarations]
-    F --> G[Parse Imports & Scope References]
-    G --> H[Resolve Symbols & Direct Call Targets]
-    H --> I[Open Database Transaction]
-    I --> J[Commit Graph Nodes & Edges]
-    J --> K[Update local .codegraphcontext/ state]
+flowchart TD
+    discover["Discover and filter files"] --> choose{"SCIP enabled and eligible?"}
+    choose -->|No| parse["Tree-sitter extraction"]
+    choose -->|Yes| scip["External SCIP indexer and structural supplement"]
+    parse --> write["Write nodes and imports"]
+    scip --> write
+    write --> link["Resolve inheritance, calls, and framework links"]
+    link --> summary["Execution summary and phase timings"]
 ```
 
----
+## Discovery and parsing
 
-## 1. Syntax Parsing & AST Extraction
+`cgc index [PATH]` accepts a directory or file. Discovery applies default directory exclusions, `.gitignore`, `.cgcignore`, file-size limits, and enabled scope settings. The [indexing guide](../guides/indexing.md) explains the controls.
 
-CGC scans source code using AST parser engines:
+Tree-sitter builds syntax trees. Language modules in `tools/languages/` use queries and tree traversal to extract functions, types, imports, variables, annotations, and call sites. The [supported language list](../contributing_languages.md#supported-languages-and-formats) follows the Python parser registry. Each language has different extraction and resolution coverage.
 
-### Tree-sitter Grammar Parsing
-By default, CGC uses **Tree-sitter** parsers. Tree-sitter generates concrete syntax trees (CSTs) for files:
-- CGC registers grammar definitions for 22 target programming languages.
-- Language-specific Tree-sitter query files (e.g., `queries/python/tags.scm`) scan the AST to isolate definitions: functions, method names, class structures, parameters, variables, and decorators.
-- It records source coordinates (start line, start column, end line, end column) and docstrings.
+`SCIP_INDEXER=true` enables external compiler-backed indexers for eligible languages listed in `SCIP_LANGUAGES`. CGC invokes those tools and combines SCIP references with structural extraction. The language toolchain and project configuration must be available. Missing C/C++ compilation databases trigger the documented Tree-sitter fallback. Run `cgc setup-scip` to inspect indexer availability and installation hints.
 
-### SCIP Ingestion (Opt-in)
-For large or complex codebases, you can feed a pre-built **SCIP (Sourcegraph Code Intelligence Protocol)** index file into CGC:
-- SCIP provides highly accurate cross-module definition-to-reference mappings compiled by compiler front-ends.
-- CGC merges Tree-sitter structural declarations with SCIP symbol resolution definitions, which improves cross-file reference accuracy.
+## Persistence and linking
 
----
+CGC writes declarations before resolving their relationships. Import, inheritance, call-resolution, and framework passes then connect the available entities. Writes are batched according to the backend; a complete index is not one atomic transaction across the entire graph.
 
-## 2. Cross-File Reference Resolution
+Resolved names and locations are static evidence. Dynamic dispatch, missing dependencies, generated source, or ambiguous names can leave missing or inferred edges. SCIP can improve eligible reference resolution, but does not make every relationship exact. See the [graph model](graph-model.md) for actual stored property names.
 
-Once declarations are parsed into memory, the engine links dependencies and calls:
+Full indexing reports counts and phase timings. `cgc index --force` deletes the existing repository index and rebuilds it; use it when an explicit full rebuild is intended. Persistent cross-run parse caching is not implemented by `CACHE_ENABLED`; watcher parse reuse is process-local.
 
-- **Containment Linking**: Generates `CONTAINS` relationships mapping a `File` to its child `Class` nodes, and `Class` nodes to their `Function` methods.
-- **Import Resolution**: Resolves imports (e.g., `from app.models import User`) to connect file nodes to module namespaces.
-- **Call Targets Linker**: When a function contains an invocation name, the resolver searches the symbol index to locate matching target function nodes. If a match is verified, a directed `CALLS` edge is committed.
-- **Inheritance Traversal**: Resolves base class relationships, creating directed `INHERITS` or `IMPLEMENTS` edges between class nodes.
+## Keeping a graph current
 
----
-
-## 3. Incremental Watching & Synchronization
-
-Re-parsing an entire codebase on every change is slow. CGC handles file writes incrementally:
-
-- **State File Tracking**: CGC stores a database registry tracking every indexed file's path, modification timestamp, and SHA-256 content hash.
-- **Filesystem Watcher**: The `cgc watch` command initializes a background watcher using the `watchdog` library.
-- **Incremental Updates**:
-  1. The watchdog detects a file modification event.
-  2. The indexing scheduler recalculates the modified file's SHA-256 hash.
-  3. If the hash differs, CGC opens a database write transaction.
-  4. It removes the file's old node declarations and relationship edges.
-  5. It parses the new file content, resolves its symbols, and commits the updated nodes and edges.
-  6. The transaction is committed, ensuring the database remains in sync.
-
----
-
-## 4. Serving Queries via Cypher
-
-CGC translates CLI requests and MCP tool invocations into **Cypher Queries** that run against the active database.
-
-For instance, calling `cgc analyze callers calculate_total` translates into a Cypher query:
-
-```cypher
-MATCH (caller:Function)-[:CALLS]->(callee:Function)
-WHERE callee.name = 'calculate_total'
-RETURN caller.name, caller.path, caller.start_line
+```bash
+cgc update /path/to/project
+cgc watch /path/to/project --sync-on-start
 ```
 
-By querying the database engine via Cypher, CGC traverses relationships in milliseconds, bypassing the need to search raw source code files in real-time.
+The watcher uses `watchdog`, debounces events, and reprocesses affected files and relationships. It monitors creation, modification, deletion, and moves. `--sync-on-start` reconciles an already-indexed repository before monitoring; it is off by default. An unindexed repository receives an initial scan.
+
+`cgc watch` owns its process and runs in the foreground. Press **Ctrl+C in that terminal** to stop. MCP watchers are managed through `watch_directory`, `list_watched_paths`, and `unwatch_directory` on the owning server. On Docker bind mounts or network filesystems, use `cgc watch --poll` when native filesystem events are unavailable.
+
+Do not open the same embedded store from independent watcher, CLI, and gateway owners. See [process ownership](../reference/mcp-operating-notes.md#memory-response-limits-and-ownership).
+
+## Querying the result
+
+```bash
+cgc analyze callers calculate_total
+cgc query "MATCH (f:Function) RETURN f.name, f.path, f.line_number LIMIT 10"
+```
+
+CLI and MCP queries share the stored graph. Results reflect the last completed indexing work and the current repository scope. Query cost depends on the graph, backend, depth, and result size; no fixed latency follows from using a graph database.

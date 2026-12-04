@@ -25,3 +25,16 @@ def test_schema_generator_preserves_nested_constraints_and_markdown_cells():
     assert "| value | yes | string |" in text
     assert "a \\| b" in text
     assert '"enum": [' in text and '"required": [' in text
+
+
+def test_configuration_catalog_covers_declared_defaults_without_host_paths(tmp_path):
+    from codegraphcontext.cli.config_manager import DEFAULT_CONFIG, CONFIG_VALIDATORS
+
+    root = Path(__file__).resolve().parents[3]
+    hook = runpy.run_path(str(root / "docs/hooks/mcp_catalog.py"))
+    text = hook["generate_config_defaults"](tmp_path).read_text()
+    rows = [line for line in text.splitlines() if line.startswith("| `")]
+    assert {line.split("`")[1] for line in rows} == set(DEFAULT_CONFIG)
+    assert str(Path.home()) not in text
+    assert "~/.codegraphcontext/global/db/falkordb" in text
+    assert ", ".join(CONFIG_VALIDATORS["DEFAULT_DATABASE"]) in text

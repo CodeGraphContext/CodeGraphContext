@@ -1,483 +1,121 @@
-# Portable CGC Bundles & Registries
+# Portable CGC Bundles and Registries
 
-CodeGraphContext (CGC) supports **Portable Graph Bundles** (`.cgc` files)—serialized snapshots of an indexed codebase. Bundles allow teams to distribute pre-parsed code structures so that other developers or CI runners can load them without re-parsing the original source code.
+A `.cgc` bundle is a portable snapshot of indexed graph data. Importing it reconstructs nodes and relationships without parsing the source again. Loading time and compatibility depend on bundle size, format, CGC version, and target backend.
 
-## 🎯 What are .cgc Bundles?
-
-`.cgc` (CodeGraphContext Bundle) files are **portable, pre-indexed graph snapshots** that can be distributed and loaded instantly without re-indexing. Think of them as "npm packages for code knowledge graphs."
-
-### Key Benefits
-
-- ⚡ **Instant Loading** - Load in seconds instead of minutes/hours of indexing
-- 🎯 **Pre-analyzed** - All code relationships already computed
-- 🔍 **Query Ready** - Start using with AI assistants immediately
-- 📦 **Portable** - Works across any CodeGraphContext installation
-- 🌐 **Shareable** - Distribute pre-indexed knowledge easily
-
----
-
-## 📦 Bundle Structure
-
-A `.cgc` file is a ZIP archive containing:
-
-```
-numpy.cgc
-├── metadata.json       # Repository and indexing metadata
-├── schema.json         # Graph schema definition
-├── nodes.jsonl         # All nodes (one JSON per line)
-├── edges.jsonl         # All relationships (one JSON per line)
-├── stats.json          # Graph statistics
-└── README.md           # Human-readable description
-```
-
-### File Formats
-
-#### metadata.json
-```json
-{
-  "cgc_version": "0.5.0",
-  "exported_at": "2026-01-13T22:00:00",
-  "repo": "numpy/numpy",
-  "commit": "a1b2c3d4",
-  "languages": ["python", "c"],
-  "format_version": "1.0"
-}
-```
-
-#### nodes.jsonl (excerpt)
-```jsonl
-{"_id": "4:abc123", "_labels": ["Function"], "name": "array", "path": "/numpy/core/array.py", "line_number": 42}
-{"_id": "4:def456", "_labels": ["Class"], "name": "ndarray", "path": "/numpy/core/multiarray.py", "line_number": 100}
-```
-
-#### edges.jsonl (excerpt)
-```jsonl
-{"from": "4:abc123", "to": "4:def456", "type": "CALLS", "properties": {}}
-{"from": "4:xyz789", "to": "4:def456", "type": "INHERITS", "properties": {}}
-```
-
----
-
-## 🚀 Quick Start
-
-To copy an entire indexed graph into a different database, see
-[Migrate Between Backends](migrate-between-backends.md). The explicit migration
-command retains an export checkpoint and refuses a populated target.
-
-### Creating Bundles
+## Export and inspect
 
 ```bash
-# Export current indexed repository
+# Export one repository, or omit --repo to export the active graph
 cgc bundle export my-project.cgc --repo /path/to/project
-
-# Export all indexed repositories
-cgc bundle export all-repos.cgc
-
-# Export without statistics (faster)
-cgc bundle export quick.cgc --repo /path/to/project --no-stats
-
-# Shortcut
-cgc export my-project.cgc --repo /path/to/project
+cgc bundle inspect my-project.cgc
+cgc bundle inspect my-project.cgc --json
+cgc bundle verify my-project.cgc
 ```
 
-### Loading Bundles
+`cgc export` is a shortcut for `cgc bundle export`. Export supports `--no-stats`, `--exclude-labels`, and `--context`. Use the full `bundle export` command for signing and encryption options.
+
+An unencrypted bundle is a ZIP archive containing `metadata.json`, `schema.json`, `nodes.jsonl`, `edges.jsonl`, and descriptive/statistical files where included. Metadata records the format and source package version. Node properties use the [stored graph model](../concepts/graph-model.md); edges reference exported node IDs. Treat IDs as graph identities, not stable semantic identifiers across arbitrary source edits.
+
+Use `bundle inspect` rather than assuming every envelope is an ordinary ZIP: password-encrypted bundles require decryption first. `bundle verify` checks structure, checksums, and any supplied signing key. It does not prove source correctness or publisher identity without a trusted key.
+
+## Import a local bundle
 
 ```bash
-# Load a bundle (adds to existing graph)
-cgc bundle import numpy.cgc
-
-# Load and clear existing data (interactive confirmation)
-cgc bundle import numpy.cgc --clear
-
-# Non-interactive / CI: skip confirmation when clearing
-cgc bundle import numpy.cgc --clear --yes
-cgc bundle load numpy --clear -y
-
-# Shortcut
-cgc load numpy.cgc
+cgc bundle import my-project.cgc
+# Equivalent local-file shortcut:
+cgc load ./my-project.cgc
 ```
 
-### Using Pre-indexed Bundles
+Import adds to the active graph by default. To replace its existing graph data, explicitly request a clear:
 
 ```bash
-# Download from GitHub Releases
-wget https://github.com/CodeGraphContext/CodeGraphContext/releases/download/bundles-20260113/numpy-1.26.4-a1b2c3d.cgc
-
-# Load it
-cgc load numpy-1.26.4-a1b2c3d.cgc
-
-# Start querying immediately
-cgc find name linalg
-cgc analyze deps numpy.linalg
+cgc bundle import my-project.cgc --clear
+# For intentional replacement in non-interactive automation:
+cgc bundle import my-project.cgc --clear --yes
 ```
 
----
+`--clear` deletes existing graph data before import; it is broader than replacing one copy of a bundle. Confirm the context and keep a backup. A failed import can leave partial data. Verify repository paths and representative queries after import, especially on another machine or backend.
 
-## 📚 Available Pre-indexed Bundles
+To move an entire graph into an empty backend while retaining a checkpoint, use [Migrate Between Backends](migrate-between-backends.md). Engine data files themselves are not interchangeable.
 
-We provide weekly-updated bundles for popular repositories:
-
-### Tier 1 - Python Core Libraries
-
-| Repository | Description | Size | Download |
-|------------|-------------|------|----------|
-| **numpy** | Scientific computing | ~50MB | [Latest](https://github.com/CodeGraphContext/CodeGraphContext/releases/latest) |
-| **pandas** | Data analysis | ~80MB | [Latest](https://github.com/CodeGraphContext/CodeGraphContext/releases/latest) |
-| **fastapi** | Modern web framework | ~15MB | [Latest](https://github.com/CodeGraphContext/CodeGraphContext/releases/latest) |
-| **requests** | HTTP library | ~10MB | [Latest](https://github.com/CodeGraphContext/CodeGraphContext/releases/latest) |
-| **flask** | Web framework | ~12MB | [Latest](https://github.com/CodeGraphContext/CodeGraphContext/releases/latest) |
-
-### Coming Soon
-
-- **scikit-learn** - Machine learning
-- **django** - Web framework
-- **pytorch** - Deep learning (subset)
-- **kubernetes** - Container orchestration (Go)
-- **redis** - In-memory database
-
----
-
-## 🔧 Advanced Usage
-
-### Bundle Versioning
-
-Bundles follow this naming convention:
-```
-<repo-name>-<version>-<commit>.cgc
-```
-
-Examples:
-- `numpy-1.26.4-a1b2c3d.cgc`
-- `pandas-2.1.0-xyz789.cgc`
-- `fastapi-0.109.0-abc123.cgc`
-
-### Combining Bundles
+## Registry discovery and loading
 
 ```bash
-# Load multiple bundles into the same graph
-cgc load numpy.cgc
-cgc load pandas.cgc
-cgc load scikit-learn.cgc
-
-# Now query across all three
-cgc find name fit --type function
-```
-
-### Exporting Specific Repositories
-
-```bash
-# Index multiple repos
-cgc index /path/to/numpy
-cgc index /path/to/pandas
-
-# Export each separately
-cgc export numpy.cgc --repo /path/to/numpy
-cgc export pandas.cgc --repo /path/to/pandas
-
-# Or export everything
-cgc export all-my-projects.cgc
-```
-
----
-
-## 🏗️ Creating Your Own Bundle Registry
-
-### 1. Index Your Repositories
-
-```bash
-# Clone and index
-git clone https://github.com/your-org/your-repo
-cd your-repo
-cgc index .
-```
-
-### 2. Export to Bundle
-
-```bash
-# Get commit info
-COMMIT=$(git rev-parse --short HEAD)
-TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "main")
-
-# Export with version info
-cgc export "your-repo-${TAG}-${COMMIT}.cgc" --repo .
-```
-
-### 3. Distribute
-
-#### Option A: GitHub Releases
-
-```bash
-# Create a release
-gh release create bundles-$(date +%Y%m%d) \
-  your-repo-*.cgc \
-  --title "Pre-indexed Bundles - $(date +%Y-%m-%d)" \
-  --notes "Pre-indexed code graphs for instant loading"
-```
-
-#### Option B: Object Storage (S3, R2, GCS)
-
-```bash
-# Upload to S3
-aws s3 cp your-repo-*.cgc s3://your-bucket/bundles/
-
-# Make public or use signed URLs
-aws s3 presign s3://your-bucket/bundles/your-repo-*.cgc
-```
-
-#### Option C: Hugging Face Datasets
-
-```bash
-# Install huggingface_hub
-pip install huggingface_hub
-
-# Upload
-huggingface-cli upload your-org/cgc-bundles your-repo-*.cgc
-```
-
----
-
-## 3. The Public Bundle Registry
-
-CGC hosts a remote repository of pre-indexed graph bundles for popular libraries and frameworks, allowing developers to query third-party code structures.
-
-### Searching the Registry
-Search for public graph packages matching a specific keyword (e.g., `flask`):
-
-```bash
+cgc registry list --unique
 cgc registry search flask
-```
-
-### Loading Registry Bundles
-To download and load a package from the registry directly into your local database:
-
-```bash
+cgc registry download flask --output ./bundles
 cgc bundle load flask
 ```
 
-If the package is not found locally, the engine contacts the remote registry API, downloads the matching version, and runs the import process automatically.
+Use names returned by the current registry. `cgc bundle load` (or `cgc load`) accepts a registry name or local file. It downloads a registry bundle when needed, then imports it. `cgc registry download --load` combines download and import.
 
-### Registry Command Suite
-- **List All Available Registry Packages**:
-  ```bash
-  cgc registry list
-  ```
-- **Request On-Demand Generation**: If a specific library is missing, submit a request for the registry build server to generate a bundle from a public GitHub repository URL:
-  ```bash
-  cgc registry request https://github.com/pallets/click --wait
-  ```
+Browse the [public registry](https://cgc.codes/#bundle-registry) for available bundles. Availability, age, source commit, and download size come from the registry metadata; no fixed list or refresh schedule is guaranteed.
 
----
-
-## 🔍 Bundle Inspection
-
-### View Bundle Contents
+Request generation for a missing public GitHub repository:
 
 ```bash
-# Extract and view
-unzip -l numpy.cgc
-
-# View metadata
-unzip -p numpy.cgc metadata.json | jq
-
-# View statistics
-unzip -p numpy.cgc stats.json | jq
-
-# Read README
-unzip -p numpy.cgc README.md
+cgc registry request https://github.com/pallets/flask
 ```
 
-### Validate Bundle
+Generation depends on the hosted service and its build queue. The CLI's `--wait` option is reserved and does not implement completion polling; check the returned service information and registry instead. A submitted request is not a completed bundle.
+
+## Signing and encryption
+
+The full bundle commands support HMAC signing and password encryption. Configure the keys through the environment, then use:
 
 ```bash
-# Check bundle integrity
-cgc bundle validate numpy.cgc  # (future feature)
+# Reads CGC_BUNDLE_SIGN_KEY and CGC_BUNDLE_PASSWORD when set
+cgc bundle export private.cgc --repo /path/to/project
+
+# Reads CGC_BUNDLE_VERIFY_KEY and CGC_BUNDLE_PASSWORD when set
+cgc bundle verify private.cgc
+cgc bundle inspect private.cgc
+cgc bundle import private.cgc
 ```
 
----
+`CGC_BUNDLE_VERIFY_KEY` must match the export signing key. Equivalent options are `--sign-key`/`--encrypt-password` on export and `--verify-key`/`--password` on verification, inspection, and import. Run the command's `--help` for details. HMAC verification relies on a shared trusted secret; it is not a public-key signature system.
 
-## 🎓 Use Cases
+Bundles contain stored source and property values. `INDEX_SOURCE` and `REDACT_SECRETS` are separate settings. If preparing a shareable graph, set the intended indexing policy, rebuild the intended repository, and inspect the resulting bundle before distributing it. Redaction is heuristic and does not remove values from previously indexed data retroactively.
 
-### 1. AI Assistant Context
+## Diff and merge
 
 ```bash
-# AI can now query structure instantly
-# "Show me all functions that use numpy.linalg"
+cgc bundle diff before.cgc after.cgc
+cgc bundle diff before.cgc after.cgc --json
+cgc bundle merge api.cgc web.cgc --output combined.cgc
 ```
 
-### 2. Code Analysis Pipelines
+Diff compares exported node and edge identities; moving a declaration can appear as a removal and addition. Merge combines bundle records and deduplicates graph identities. It does not resolve semantic conflicts between two versions of a source repository. Compare separate snapshots before importing them into one shared graph.
 
-```bash
-# CI/CD: Load pre-indexed dependencies
-cgc load fastapi.cgc
-cgc load sqlalchemy.cgc
-
-# Analyze your code against them
-cgc index ./my-api
-cgc analyze deps my_api
-```
-
-### 3. Educational Resources
-
-```bash
-# Students can explore famous codebases
-cgc load django.cgc
-cgc find name authenticate
-cgc analyze chain authenticate
-```
-
-### 4. Research & Documentation
-
-```bash
-# Researchers can analyze code evolution
-cgc load numpy-1.25.0.cgc
-cgc load numpy-1.26.0.cgc
-
-# Compare structures (future feature)
-cgc diff numpy-1.25.0.cgc numpy-1.26.0.cgc
-```
-
----
-
-## 🔐 Security Considerations
-
-### Bundle Verification
-
-Always verify bundles from untrusted sources:
-
-```bash
-# Check metadata
-unzip -p bundle.cgc metadata.json
-
-# Verify source repository
-# Ensure commit hash matches official repo
-```
-
-### Sandboxing
-
-Bundles only contain graph data, not executable code. However:
-- Review metadata before loading
-- Use `--clear` cautiously (it deletes existing data)
-- Keep backups of your graph database
-
-### Secrets in Bundles
-
-Bundles include node properties from the indexed source code, which may contain **string literals and variable values** such as API keys, tokens, passwords, and database connection strings that were hardcoded in the source.
-
-**Before sharing a bundle:**
-
-1. Enable `REDACT_SECRETS=true` in your CGC config before indexing to automatically redact likely secrets:
-   ```bash
-   cgc config set REDACT_SECRETS true
-   cgc index /path/to/repo
-   cgc bundle export my-project.cgc
-   ```
-2. Inspect the bundle contents (`unzip -p bundle.cgc nodes.jsonl`) for any remaining sensitive values.
-3. CGC logs a warning at index time when potential secrets are detected, listing the affected nodes and properties.
-
----
-
-## 🛠️ Troubleshooting
-
-### Bundle Import Fails
-
-```bash
-# Check bundle integrity
-unzip -t bundle.cgc
-
-# Verify format version
-unzip -p bundle.cgc metadata.json | jq .cgc_version
-
-# Try with --clear flag
-cgc load bundle.cgc --clear
-```
-
-### Large Bundle Performance
-
-```bash
-# For very large bundles, increase batch size
-# (future configuration option)
-export CGC_IMPORT_BATCH_SIZE=5000
-cgc load large-bundle.cgc
-```
-
-### Version Mismatch
-
-```bash
-# Check your CGC version
-cgc --version
-
-# Update if needed
-pip install --upgrade codegraphcontext
-
-# Check bundle version
-unzip -p bundle.cgc metadata.json | jq .cgc_version
-```
-
----
-
-## 📖 API Reference
-
-### Python API
+## Python API
 
 ```python
+from pathlib import Path
+from codegraphcontext.core import get_database_manager
 from codegraphcontext.core.cgc_bundle import CGCBundle
-from codegraphcontext.core.database import DatabaseManager
 
-# Initialize
-db_manager = DatabaseManager()
-bundle = CGCBundle(db_manager)
-
-# Export
-success, message = bundle.export_to_bundle(
-    output_path=Path("my-bundle.cgc"),
-    repo_path=Path("/path/to/repo"),
-    include_stats=True
-)
-
-# Import
-success, message = bundle.import_from_bundle(
-    bundle_path=Path("my-bundle.cgc"),
-    clear_existing=False
-)
+# Assumes the desired CGC configuration is already loaded into this process.
+manager = get_database_manager()
+try:
+    bundle = CGCBundle(manager)
+    success, message = bundle.export_to_bundle(
+        Path("my-project.cgc"),
+        repo_path=Path("/path/to/project"),
+        include_stats=True,
+    )
+    if not success:
+        raise RuntimeError(message)
+finally:
+    manager.close_driver()
 ```
 
----
+Use the CLI for normal context/configuration resolution. The Python factory itself does not run the CLI credential-loading chain.
 
-## 🗺️ Roadmap
+## Troubleshooting
 
-### v0.2.0 - Bundle Registry
-- [ ] Central bundle registry
-- [ ] `cgc registry search` command
-- [ ] Automatic download from registry
-- [ ] Bundle versioning and updates
+- **Verification fails:** retain the original bundle and inspect the reported checksum, format, signing-key, or password error. Download a fresh copy from its known source if appropriate.
+- **Import fails:** check the actual backend, supported format, source/target paths, permissions, and available memory. Do not automatically retry with `--clear`.
+- **Registry name is missing:** run `cgc registry search` and use a returned identifier, or request generation. Website fallback examples do not prove a bundle is available.
+- **Imported source cannot be opened:** inspect stored repository/file paths and local source availability. A graph snapshot does not install the original checkout.
 
-### v0.3.0 - Advanced Features
-- [ ] Delta bundles (incremental updates)
-- [ ] Bundle compression options
-- [ ] Encrypted bundles
-- [ ] Bundle signing and verification
-
-### v0.4.0 - Collaboration
-- [ ] Bundle merging
-- [ ] Conflict resolution
-- [ ] Multi-repository bundles
-- [ ] Bundle diff and comparison
-
----
-
-## 🤝 Contributing
-
-### Creating Bundles for Popular Repos
-
-We welcome contributions of pre-indexed bundles! See [CONTRIBUTING.md](../contributing.md) for guidelines.
-
-### Improving Bundle Format
-
-The bundle format is versioned and extensible. Propose improvements via GitHub issues.
-
----
-
-## 📄 License
-
-Bundle format specification: MIT License
-Pre-indexed bundles: Subject to source repository licenses
+For the complete option set, run `cgc bundle --help` and the relevant subcommand's `--help`.

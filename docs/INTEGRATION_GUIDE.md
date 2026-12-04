@@ -1,16 +1,14 @@
-# Integrating CodeGraphContext with ChatGPT and Claude
+# Integrating the CGC HTTP Gateway
 
-The new **CGC Gateway** (HTTP API) allows you to use CodeGraphContext as a set of tools for ChatGPT and Claude. This is superior to a CLI tool because it follows standard web protocols that these models already support.
+The gateway exposes CGC's Python tools through REST and MCP Streamable HTTP. Local stdio clients use `cgc mcp start` instead. The gateway is separate from the website's hosted services and `cgc visualize`.
 
-## 1. Start the API Gateway
-
-Run the following command in your terminal:
+## Start the gateway
 
 ```bash
-cgc api start --port 8000
+cgc api start --host 127.0.0.1 --port 8000
 ```
 
-This starts a FastAPI server at `http://localhost:8000`. You can verify it's running by visiting `http://localhost:8000/docs` in your browser.
+Open `http://127.0.0.1:8000/docs` for the REST schema. `CGC_API_KEY` enables API-key authentication through a Bearer or `X-API-Key` header; with an empty key the tool endpoints are unauthenticated. Configure it for both server and client when using authenticated access. MCP Origin/Host checks have separate runtime settings. See the [HTTP API reference](docs/reference/api.md).
 
 ### Local CLI reads while the gateway owns an embedded database
 
@@ -56,61 +54,28 @@ direct CLI behavior. Mutation commands such as `update`, `index`, and `delete`
 also keep the existing single-owner policy: use the running server's interface
 or stop it before opening the embedded database from another process.
 
-## 2. Integration with ChatGPT
+## Remote MCP clients
 
-There are two ways to use CodeGraphContext with ChatGPT:
+Use the complete `/api/v1/mcp` endpoint with a client that supports MCP Streamable HTTP. The older `/api/v1/mcp/sse` and `/api/v1/mcp/messages` pair remains for deprecated SSE integrations. A bare gateway URL or REST tool-call object is not a complete MCP connection.
 
-### Option A: Native MCP Server (Recommended)
-ChatGPT now supports the **Model Context Protocol (MCP)** natively. This allows the AI to discover all tools automatically without you needing to provide an OpenAPI schema.
+A hosted client needs a reachable endpoint and an authentication method it supports. Verify the installed client's current requirements; client availability, remote MCP support, and API-key support are not established by a successful local gateway build. Avoid assuming a particular ChatGPT or Claude UI path works for every account/version.
 
-1.  **Expose your local server**:
-    ```bash
-    ngrok http 8000
-    ```
-    Copy the `https` URL (e.g., `https://random-id.ngrok-free.app`).
+## REST tool bridge
 
-2.  **Add MCP Server in ChatGPT**:
-    - Go to **Settings** -> **Connected accounts** -> **Connectors** (or "MCP Servers").
-    - Click **Add MCP Server**.
-    - **Name**: CodeGraphContext
-    - **MCP Server URL**: `https://your-id.ngrok-free.app/api/v1/mcp`
-    - **Authentication**: No Auth
-    - Click **Create**.
-
-> [!TIP]
-> If you get a **405 Method Not Allowed** error, ensure you are using the full path `/api/v1/mcp` in the URL field.
->
-> The older `/api/v1/mcp/sse` URL (HTTP+SSE transport) still works for existing
-> configurations but is deprecated; new setups should use `/api/v1/mcp`
-> (Streamable HTTP).
-
-### Option B: Custom GPT Actions (Legacy/Alternative)
-If you prefer to create a custom GPT with a specific focus:
-
-1.  **Create a GPT Action**:
-    - Go to GPT settings -> **Actions** -> **Create new action**.
-    - For **Schema**, use the spec from `https://your-id.ngrok-free.app/openapi.json`.
-
-## 3. Integration with Claude (API)
-
-If you are building an application using the Claude API, you can now call CGC tools via standard HTTP requests.
-
-Example (Python):
 ```python
+import os
 import requests
 
+key = os.environ.get("CGC_API_KEY")
+headers = {"Authorization": f"Bearer {key}"} if key else {}
 response = requests.post(
-    "http://localhost:8000/api/v1/tools/call",
-    json={
-        "name": "find_code",
-        "arguments": {"query": "class MyClass"}
-    }
+    "http://127.0.0.1:8000/api/v1/tools/call",
+    headers=headers,
+    json={"name": "find_code", "arguments": {"query": "MyClass"}},
+    timeout=60,
 )
+response.raise_for_status()
 print(response.json())
 ```
 
-## 4. Why this is better than a CLI tool
-
-- **Persistence**: The server keeps the database connection open and ready.
-- **Standards-Compliant**: Uses OpenAPI (Swagger), which is the "native language" of AI tool-calling.
-- **Flexible**: Can be used by the `website` frontend, ChatGPT, Claude, or custom scripts.
+Inspect the result's status and tool payload. Indexing returns an asynchronous job: poll `check_job_status` until completion before querying. See [MCP workflows](docs/reference/mcp.md), the [cookbook](https://codegraphcontext.github.io/cookbook/), and [generated tool schemas](https://codegraphcontext.github.io/reference/mcp-catalog/).

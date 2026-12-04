@@ -77,7 +77,7 @@ or pointing an MCP context at it:
 cgc bundle inspect ./graph-migration.cgc
 cgc --database ladybugdb --db-path /data/cgc/ladybugdb list
 cgc --database ladybugdb --db-path /data/cgc/ladybugdb stats
-cgc --database ladybugdb --db-path /data/cgc/ladybugdb cypher \
+cgc --database ladybugdb --db-path /data/cgc/ladybugdb query \
   'MATCH ()-[r]->() RETURN count(r) AS relationships'
 ```
 

@@ -26,7 +26,7 @@ CGC acts as the translation layer between source code parsing engines, graph dat
 graph TD
     src[Source Code] --> parse[Tree-sitter & SCIP Ingestion]
     parse --> builder[Graph Builder & Linker]
-    builder --> db[Graph Storage: KuzuDB, FalkorDB, Neo4j]
+    builder --> db[Selected graph backend]
     db --> cli[CGC CLI Client]
     db --> mcp[MCP Server Gateway]
     mcp --> ai[AI Assistant Interfaces]
@@ -43,3 +43,7 @@ To get started with CodeGraphContext, follow the structured sections below:
 3. **[User Guides](guides/indexing.md)**: Learn indexing strategies, workspaces contexts, bundles distribution, custom visualizers, and database schema mappings.
 4. **[Reference Manual](reference/cli.md)**: CLI commands, [HTTP API](reference/api.md), MCP tool schemas, and configuration variables.
 5. **[Community Portal](contributing.md)**: Guidelines for contributing code, extending languages support, and the project roadmap.
+
+## Project links
+
+[Website and playground](https://cgc.codes/) · [GitHub](https://github.com/CodeGraphContext/CodeGraphContext) · [MCP cookbook](cookbook.md) · [PyPI](https://pypi.org/project/codegraphcontext/)
