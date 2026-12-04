@@ -87,6 +87,7 @@ def migrate_graph(
     except OSError as exc:
         raise MigrationError(f"Cannot create migration bundle {bundle_path}: {exc}") from exc
     try:
+        _run_stage("precheck", target, bundle_path, sys.executable)
         _run_stage("export", source, bundle_path, source_python or sys.executable)
     except BaseException:
         bundle_path.unlink(missing_ok=True)
@@ -96,8 +97,7 @@ def migrate_graph(
         _run_stage("import", target, bundle_path, sys.executable)
     except MigrationError as exc:
         raise MigrationError(
-            f"{exc}\nExport retained at {bundle_path}. The target may contain a partial import; "
-            "inspect it before retrying with a fresh, empty target."
+            f"{exc}\nExport retained at {bundle_path}. Inspect the target before retrying with a fresh, empty target."
         ) from exc
     return f"Migrated {source.backend} to {target.backend}. Export retained at {bundle_path}."
 
@@ -111,15 +111,19 @@ def _run_worker(stage: str, backend: str, bundle_path: Path, db_path: str) -> No
         actual_backend = manager.get_backend_type()
         if actual_backend != backend:
             raise MigrationError(f"Requested {backend}, but the factory selected {actual_backend}; refusing fallback.")
+        if stage in ("precheck", "import"):
+            # Recheck before writing in case the target changed during export.
+            with manager.get_driver().session() as session:
+                record = session.run("MATCH (n) RETURN count(n) AS count").single()
+                if record is None or record["count"] != 0:
+                    raise MigrationError("Migration requires a confirmed empty target database.")
+            if stage == "precheck":
+                return
+
         bundle = CGCBundle(manager)
         if stage == "export":
             success, message = bundle.export_to_bundle(bundle_path, include_stats=False)
         elif stage == "import":
-            # An absent/unreadable count is not evidence of an empty target.
-            with manager.get_driver().session() as session:
-                record = session.run("MATCH (n) RETURN count(n) AS count").single()
-                if record is None or record["count"] != 0:
-                    raise MigrationError("Target database is not confirmed empty; refusing to import.")
             success, message = bundle.import_from_bundle(bundle_path, clear_existing=False)
         else:
             raise MigrationError(f"Unknown migration stage: {stage}")

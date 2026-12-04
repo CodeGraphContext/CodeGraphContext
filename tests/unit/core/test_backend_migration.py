@@ -33,9 +33,13 @@ def test_export_and_import_are_isolated_and_keep_checkpoint(monkeypatch, tmp_pat
     checkpoint = tmp_path / "checkpoint.cgc"
     migration.migrate_graph(*locations, checkpoint, source_python="/older/python")
 
-    assert [command[0] for command, _ in calls] == ["/older/python", sys.executable]
-    assert [command[3] for command, _ in calls] == ["export", "import"]
-    assert [env["CGC_RUNTIME_DB_TYPE"] for _, env in calls] == ["kuzudb", "ladybugdb"]
+    assert [
+        (command[3], command[0], env["CGC_RUNTIME_DB_TYPE"]) for command, env in calls
+    ] == [
+        ("precheck", sys.executable, "ladybugdb"),
+        ("export", "/older/python", "kuzudb"),
+        ("import", sys.executable, "ladybugdb"),
+    ]
     assert all("CGC_RUNTIME_DB_PATH" not in env for _, env in calls)
     assert checkpoint.read_bytes() == b"exported graph"
     assert locations[0].path.exists()
@@ -80,9 +84,13 @@ def test_remote_endpoint_rejects_misleading_local_path(tmp_path):
         DatabaseLocation("neo4j", tmp_path).normalized()
 
 
-@pytest.mark.parametrize("failed_stage", ["export", "import"])
+@pytest.mark.parametrize("failed_stage, expected_stages", [
+    ("precheck", ["precheck"]),
+    ("export", ["precheck", "export"]),
+    ("import", ["precheck", "export", "import"]),
+])
 def test_failed_stage_stops_migration_and_preserves_only_complete_export(
-    monkeypatch, tmp_path, locations, failed_stage
+    monkeypatch, tmp_path, locations, failed_stage, expected_stages
 ):
     stages = []
 
@@ -90,13 +98,14 @@ def test_failed_stage_stops_migration_and_preserves_only_complete_export(
         stages.append(stage)
         if stage == failed_stage:
             raise MigrationError("driver unavailable")
-        checkpoint.write_text("complete export")
+        if stage == "export":
+            checkpoint.write_text("complete export")
 
     monkeypatch.setattr(migration, "_run_stage", run)
     checkpoint = tmp_path / "checkpoint.cgc"
     with pytest.raises(MigrationError, match="driver unavailable"):
         migration.migrate_graph(*locations, checkpoint)
-    assert stages == (["export"] if failed_stage == "export" else ["export", "import"])
+    assert stages == expected_stages
     assert checkpoint.exists() is (failed_stage == "import")
 
 
@@ -114,12 +123,13 @@ def worker(monkeypatch):
 
 
 @pytest.mark.parametrize("record", [None, {}, {"count": None}, {"count": 1}, {"count": "0"}])
-def test_worker_refuses_populated_or_uncertain_target(worker, record, tmp_path):
+@pytest.mark.parametrize("stage", ["precheck", "import"])
+def test_worker_refuses_populated_or_uncertain_target(worker, record, stage, tmp_path):
     manager, importer = worker
     session = manager.get_driver.return_value.session.return_value.__enter__.return_value
     session.run.return_value.single.return_value = record
     with pytest.raises((MigrationError, KeyError)):
-        migration._run_worker("import", "neo4j", tmp_path / "graph.cgc", "")
+        migration._run_worker(stage, "neo4j", tmp_path / "graph.cgc", "")
     importer.assert_not_called()
     manager.close_driver.assert_called_once()
 
