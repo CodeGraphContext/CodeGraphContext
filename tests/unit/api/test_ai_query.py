@@ -19,6 +19,7 @@ def test_ai_query_no_api_keys(monkeypatch):
 
     monkeypatch.delenv("RUNCRATE_API_KEY", raising=False)
     monkeypatch.delenv("WORLDROUTER_API_KEY", raising=False)
+    monkeypatch.delenv("REQUESTY_API_KEY", raising=False)
     
     # Mock db_manager
     mock_db = MagicMock()
