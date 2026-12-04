@@ -163,6 +163,43 @@ def test_missing_state_and_unsafe_parent_fall_back(owner, monkeypatch):
     assert owner.record is None
 
 
+def _fake_accounts(monkeypatch, members):
+    import grp
+    import pwd
+
+    gid = config_manager.CONFIG_DIR.stat().st_gid
+    user = SimpleNamespace(pw_name="me", pw_gid=gid)
+    monkeypatch.setattr(pwd, "getpwuid", lambda uid: user)
+    monkeypatch.setattr(grp, "getgrgid", lambda g: SimpleNamespace(gr_mem=list(members)))
+
+
+@pytest.mark.parametrize("members", [[], ["me"]])
+def test_umask_0002_parent_in_user_private_group_is_trusted(owner, monkeypatch, members):
+    """Ubuntu/Debian/Fedora default umask 0002 makes the config dir 0775."""
+    _fake_accounts(monkeypatch, members)
+    config_manager.CONFIG_DIR.chmod(0o775)
+    owner.publish(owner.server)
+    assert owner.record is not None
+    assert owner.path.exists()
+    with discovery._state_dir() as fd:
+        assert discovery._read_record(fd, owner.record["identity"])["pid"] == os.getpid()
+
+
+@pytest.mark.parametrize("mode, members", [(0o775, ["me", "someone-else"]), (0o777, [])])
+def test_parent_writable_by_others_is_rejected(owner, monkeypatch, caplog, mode, members):
+    _fake_accounts(monkeypatch, members)
+    owner.path.unlink()
+    config_manager.CONFIG_DIR.chmod(mode)
+    network = MagicMock(side_effect=AssertionError("Unsafe parent reached network"))
+    monkeypatch.setattr(discovery.http.client, "HTTPConnection", network)
+    with caplog.at_level("WARNING", logger=discovery.__name__):
+        owner.publish(owner.server)
+    assert owner.record is None
+    assert "discovery disabled" in caplog.text
+    assert discovery.try_gateway_read(owner.server.resolved_context, "list") is None
+    network.assert_not_called()
+
+
 def test_foreign_owned_state_is_not_trusted(owner, monkeypatch):
     real_fstat = os.fstat
 

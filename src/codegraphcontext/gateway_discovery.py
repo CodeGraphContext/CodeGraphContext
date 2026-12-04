@@ -14,6 +14,7 @@ import hashlib
 import hmac
 import http.client
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -71,6 +72,31 @@ def _private_file(info):
     return stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) == 0o600
 
 
+def _private_group(gid):
+    """True for a user-private group: the user's primary group with no other members.
+
+    Debian, Ubuntu and Fedora give each user such a group and default to umask
+    0002, so ~/.codegraphcontext is created group-writable (0775). Group write
+    is harmless there because the group holds only this user — the same rule
+    Debian's OpenSSH applies to StrictModes.
+    """
+    import grp
+    import pwd
+
+    try:
+        user = pwd.getpwuid(os.getuid())
+        group = grp.getgrgid(gid)
+    except KeyError:
+        return False
+    return gid == user.pw_gid and set(group.gr_mem) <= {user.pw_name}
+
+
+def _safe_parent(info):
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o002:
+        return False
+    return not info.st_mode & 0o020 or _private_group(info.st_gid)
+
+
 @contextmanager
 def _state_dir(create=False):
     """Use a directory descriptor so record opens never follow symlinks."""
@@ -78,8 +104,7 @@ def _state_dir(create=False):
 
     if os.name != "posix":
         raise OSError("Private gateway discovery is unavailable on this platform")
-    parent = CONFIG_DIR.lstat()
-    if not stat.S_ISDIR(parent.st_mode) or parent.st_uid != os.getuid() or parent.st_mode & 0o022:
+    if not _safe_parent(CONFIG_DIR.lstat()):
         raise OSError("Unsafe gateway state parent")
     directory = CONFIG_DIR / "gateways"
     if create:
@@ -209,8 +234,13 @@ class GatewayOwner:
         }
         try:
             _store_record(record)
-        except (OSError, ValueError):
-            return  # Discovery is optional; never break normal gateway startup.
+        except (OSError, ValueError) as exc:
+            # Discovery is optional; never break normal gateway startup. But say
+            # so: without a record, CLI reads hit the embedded lock instead.
+            logging.getLogger(__name__).warning(
+                "CGC Gateway discovery disabled (%s); CLI reads cannot route through this gateway.", exc
+            )
+            return
         self.record = record
 
     def invalidate(self):
