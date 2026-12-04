@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from .calls import import_path_in_candidate
+from .javascript_import_targets import JS_LANGS, JavascriptImportTargets
 from .python_import_targets import (
     UNBOUND,
     External,
@@ -410,6 +411,7 @@ def build_inheritance_and_csharp_files(
     csharp_files: List[Dict[str, Any]] = []
     node_label_index = _build_node_label_index(all_file_data)
     py_targets: Optional[PythonImportTargets] = None
+    js_targets = JavascriptImportTargets(all_file_data)
 
     for file_data in all_file_data:
         if file_data.get("lang") == "c_sharp":
@@ -429,6 +431,9 @@ def build_inheritance_and_csharp_files(
                           _scopes=scopes):
                 local = _scopes.target(_path, base, item, label) if "." not in base else None
                 return local if local is not None else python_base_target(_t, _fd, base, item.get("line_number"))
+        elif file_data.get("lang") in JS_LANGS:
+            def target_of(base, item, label, _fd=file_data):
+                return js_targets.resolve(_fd, base)
         else:
             for key in _INHERIT_KEY_TO_LABEL:
                 for item in file_data.get(key, []):
