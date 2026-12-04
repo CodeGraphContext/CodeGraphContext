@@ -12,7 +12,7 @@ Relationship coverage depends on the language, indexer and source construct. Tre
 
 - **Semantic AST Extraction**: Utilizes tree-sitter for syntax analysis and SCIP (Sourcegraph Code Intelligence Protocol) for static symbol resolution across multiple directories.
 - **Model Context Protocol (MCP) Integration**: Built-in MCP server support allows AI models and IDE agents (Cursor, Claude, VS Code, Windsurf) to query the codebase context dynamically.
-- **Pluggable Database Architecture**: FalkorDB Lite on Unix (Python 3.12+), then available KuzuDB or LadybugDB fallbacks, plus configured FalkorDB Remote, Nornic, and Neo4j servers. See [configuration defaults](reference/config.md#important-defaults-read-this-first).
+- **Pluggable Database Architecture**: FalkorDB Lite on Unix (Python 3.12+), then LadybugDB as the maintained embedded fallback, plus configured FalkorDB Remote, Nornic, and Neo4j servers. KuzuDB is opt-in for deprecated legacy access and migration. See [configuration defaults](reference/config.md#important-defaults-read-this-first).
 - **Filesystem Synchronization**: Integrated directory watchers monitor file updates and update the graph incrementally.
 - **Portable Code Graphs**: Supports exporting and importing serialized graph representations as `.cgc` bundles for offline sharing and registry integration.
 

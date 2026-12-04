@@ -33,7 +33,7 @@ pip install codegraphcontext
 
 A standard CGC installation resolves the drivers permitted by its Python and platform dependency markers. Avoid independently upgrading native drivers past CGC's declared bounds; [pyproject.toml](https://github.com/CodeGraphContext/CodeGraphContext/blob/main/pyproject.toml) is authoritative.
 
-On Unix with Python 3.12+, CGC tries available FalkorDB Lite first. It then considers available KuzuDB and LadybugDB engines before configured graph servers. Kuzu is excluded from CGC installs on macOS/Windows with Python 3.14+, where Ladybug provides an embedded alternative. An explicit configuration can change this selection. See [Database Backends](../concepts/backends.md) and run `cgc doctor` to verify the actual engine.
+On Unix with Python 3.12+, CGC tries usable FalkorDB Lite first, then LadybugDB before configured graph servers. LadybugDB provides the embedded option on Windows. KuzuDB is deprecated and excluded from normal installation; existing users can explicitly install `codegraphcontext[kuzu]` in a compatible environment during the migration window. Follow [Migrating from KuzuDB](../guides/migrate-from-kuzudb.md) before changing the backend of an existing store. See [Database Backends](../concepts/backends.md) and run `cgc doctor` to verify the actual engine.
 
 Native parser grammars can require a first-use download. Prepare them before an offline demo using the [grammar cache guidance](../reference/mcp-operating-notes.md#first-use-grammars-and-offline-work).
 
@@ -45,8 +45,7 @@ Set your preferred default database backend in the global configuration:
 
 ```bash
 cgc config db falkordb          # FalkorDB Lite (default on Unix when falkordblite is installed)
-cgc config db kuzudb          # KuzuDB (where a compatible driver is available)
-cgc config db ladybugdb       # LadybugDB
+cgc config db ladybugdb       # Maintained cross-platform embedded backend
 cgc config db falkordb-remote # Remote FalkorDB server
 cgc config db neo4j           # Neo4j
 cgc config db nornic          # Nornic (Neo4j-compatible)

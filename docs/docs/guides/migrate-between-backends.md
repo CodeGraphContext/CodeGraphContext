@@ -5,8 +5,9 @@ database without re-indexing the source code. Migration exports all repositories
 and their relationships into a portable `.cgc` bundle, then imports it through
 the selected target backend. The bundle is retained as a recovery checkpoint.
 
-This works independently of backend maintenance policy. KuzuDB remains a runtime
-backend; migration does not retire a backend or change your configured default.
+Migration leaves your configured default unchanged. KuzuDB remains available
+only through explicit legacy selection during its deprecation window; see
+[Migrating from KuzuDB](migrate-from-kuzudb.md) for that transition.
 
 ## Prepare the Source and Target
 
