@@ -39,6 +39,7 @@ DIRECT_MODULES = {
 
 #: (module, function) -> why a direct get_driver there is not a tool read.
 DIRECT_GET_DRIVER = {
+    ("core/backend_migration.py", "_run_worker"): "bundle migrate: empty-target check before an import (a write)",
     ("server.py", "__init__"): "connection probe at startup; opens no session",
     ("server.py", "_switch_context_locked"): "connection probe of the new context; opens no session",
     ("cli/cli_helpers.py", "_initialize_services"): "connection probes; open no session",
