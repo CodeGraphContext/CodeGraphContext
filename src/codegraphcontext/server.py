@@ -370,6 +370,11 @@ class MCPServer:
     def find_code_tool(self, **args) -> Dict[str, Any]:
         return analysis_handlers.find_code(self.code_finder, **args)
 
+    def analyze_diff_impact_tool(self, **args) -> Dict[str, Any]:
+        if "repo_path" not in args and "path" not in args:
+            args["repo_path"] = str(self.cwd)
+        return analysis_handlers.analyze_diff_impact(self.code_finder, **args)
+
     def list_indexed_repositories_tool(self, **args) -> Dict[str, Any]:
         return management_handlers.list_indexed_repositories(self.code_finder, **args)
 
@@ -810,6 +815,7 @@ class MCPServer:
             "simulate_metrics": self.simulate_metrics_tool,
             "simulate_architectural_change": self.simulate_architectural_change_tool,
             "analyze_architectural_evolution": self.analyze_architectural_evolution_tool,
+            "analyze_diff_impact": self.analyze_diff_impact_tool,
         }
         handler = tool_map.get(tool_name)
         if handler:

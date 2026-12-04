@@ -3481,6 +3481,94 @@ def analyze_variable_usage(
         db_manager.close_driver()
 
 
+@analyze_app.command("diff")
+def analyze_diff(
+    path: Optional[str] = typer.Argument(None, help="Git repository path (defaults to current directory)"),
+    base: Optional[str] = typer.Option(None, "--base", "-b", help="Git ref/range to diff against (e.g. main, HEAD~1)"),
+    staged: bool = typer.Option(False, "--staged", help="Analyze staged (--cached) changes"),
+    depth: int = typer.Option(3, "--depth", "-d", help="Transitive caller depth (1-10)"),
+    json_output: bool = typer.Option(False, "--json", help="Output raw JSON"),
+    context: Optional[str] = typer.Option(None, "--context", "-c", help="Specific context to use"),
+):
+    """
+    Analyze the blast radius of uncommitted or branch git changes.
+
+    Maps changed line ranges to indexed functions/classes and lists impacted
+    callers and affected tests.
+
+    Example:
+        cgc analyze diff
+        cgc analyze diff --staged
+        cgc analyze diff --base main --depth 4
+    """
+    from codegraphcontext.tools.diff_impact import analyze_diff_impact
+
+    _load_credentials()
+    services = _initialize_services(context)
+    if not all(services[:3]):
+        raise typer.Exit(code=1)
+    db_manager, _, code_finder = services[:3]
+
+    repo_root = Path(path or ".").resolve()
+    try:
+        result = analyze_diff_impact(
+            code_finder,
+            repo_path=str(repo_root),
+            base_ref=base,
+            staged=staged,
+            depth=depth,
+        )
+        if json_output:
+            print(json.dumps(result, indent=2))
+            return
+
+        summary = result["summary"]
+        if summary["changed_files_count"] == 0:
+            analyze_result_console.print("[yellow]No changed files found in git diff.[/yellow]")
+            return
+
+        analyze_result_console.print(
+            f"\n[bold cyan]Diff Impact Analysis[/bold cyan] "
+            f"([dim]{summary['changed_files_count']} file(s), "
+            f"{summary['impacted_symbols_count']} symbol(s), "
+            f"{summary['impacted_callers_count']} caller(s), "
+            f"{summary['affected_tests_count']} test(s)[/dim])\n"
+        )
+
+        if result["impacted_symbols"]:
+            sym_table = Table(title="Impacted Symbols", show_header=True, header_style="bold magenta", box=box.ROUNDED)
+            sym_table.add_column("Kind", style="yellow")
+            sym_table.add_column("Symbol", style="cyan")
+            sym_table.add_column("Location", style="green")
+            for sym in result["impacted_symbols"]:
+                sym_table.add_row(sym["kind"], sym["name"] or "", f"{sym['relative_path']}:{sym['line_number']}")
+            analyze_result_console.print(sym_table)
+            analyze_result_console.print()
+
+        if result["impacted_callers"]:
+            caller_table = Table(title="Impacted Callers", show_header=True, header_style="bold magenta", box=box.ROUNDED)
+            caller_table.add_column("Caller", style="cyan")
+            caller_table.add_column("Location", style="green")
+            caller_table.add_column("Dist", justify="right", style="yellow")
+            caller_table.add_column("Impacts", style="dim")
+            caller_table.add_column("Test?", style="magenta")
+            for c in result["impacted_callers"]:
+                loc = f"{c['caller_file_path']}:{c['caller_line_number']}" if c.get("caller_line_number") else c["caller_file_path"]
+                caller_table.add_row(
+                    c["caller_name"],
+                    loc,
+                    str(c.get("distance", 1)),
+                    c.get("impacts_symbol", ""),
+                    "yes" if c.get("is_test") else "",
+                )
+            analyze_result_console.print(caller_table)
+    except Exception as exc:
+        console.print(f"[bold red]Diff impact analysis failed:[/bold red] {exc}")
+        raise typer.Exit(code=1)
+    finally:
+        db_manager.close_driver()
+
+
 # ============================================================================
 # QUERY COMMAND - Raw Cypher Queries
 # ============================================================================
