@@ -1760,15 +1760,28 @@ def _python_import_call_target(
     targets: PythonImportTargets, file_data: Dict[str, Any], call: Dict[str, Any]
 ) -> Any:
     """What a bare Python call ``name(…)`` reaches through the from-import binding
-    *name* in scope (``Found`` / ``Unresolved``), else None: not a bare call, no
-    from-import binds the name there, the file rebinds it, or the module is outside
-    the repository — those keep the general resolution."""
+    *name* in scope (``Found`` / ``Unresolved``; a ``name = deco(name)`` rebind there
+    reaches the def / class it wraps), or the def / class the file's ``from m import *``
+    imports supply (``Found``), else None: not a bare call, no import binds the name
+    there, the file rebinds it, or the module is outside the repository — those keep
+    the general resolution."""
     name = call.get("name")
     if not name or (call.get("full_name") or name) != name or call.get("inferred_obj_type"):
         return None
     line = call.get("line_number")
     binds = targets.bindings(file_data, name, line)
-    if not binds or any(imported is None for _module, imported in binds):
+    if not binds:
+        if not file_data.get("py_star_imports"):
+            return None
+        got = targets.resolve_unbound(file_data, name)
+        # only a def / class the `*` imports provably supply; anything else (several
+        # `*` modules define it, one is outside the repository, it is only a variable
+        # there) keeps the general resolution. The rebind scan is costly, so it runs
+        # only once the cached lookup has found such a target.
+        if not (isinstance(got, Found) and got.label in ("Function", "Class")):
+            return None
+        return None if _python_name_rebound(file_data, name, line) else got
+    if any(imported is None for _module, imported in binds):
         return None
     if _python_name_rebound(file_data, name, line):
         return None
