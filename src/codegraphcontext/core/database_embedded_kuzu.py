@@ -1055,9 +1055,9 @@ class EmbeddedSessionWrapper:
                     if isinstance(batch_data, list):
                         loop_query = re.sub(r'UNWIND\s+\$\w+\s+AS\s+\w+', '', query, count=1)
                         # Find all row.prop usages and replace with $row_prop
-                        props_used = set(re.findall(rf'{row_var}\.(\w+)', loop_query))
-                        for p in props_used:
-                            loop_query = loop_query.replace(f"{row_var}.{p}", f"${row_var}_{p}")
+                        prop_pattern = re.compile(rf'(?<![\w$]){re.escape(row_var)}\.(\w+)')
+                        props_used = set(prop_pattern.findall(loop_query))
+                        loop_query = prop_pattern.sub(lambda m: f"${row_var}_{m.group(1)}", loop_query)
                         # The row var itself may still appear bare in WITH lists
                         # ("WITH tbl, t") once the UNWIND is gone; a dangling
                         # reference binder-errors and the row is silently
