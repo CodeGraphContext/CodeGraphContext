@@ -139,7 +139,7 @@ def test_bundle_roundtrip_keeps_nodes_and_relationships(indexed, tmp_path):
 
 def test_cli_reads_native_snapshot_beside_writer(indexed):
     manager, _, repo = indexed
-    env = {**os.environ, "SCIP_INDEXER": "false", "NO_COLOR": "1"}
+    env = {**os.environ, "SCIP_INDEXER": "false", "NO_COLOR": "1", "PYTHONUTF8": "1"}
     command = [sys.executable, "-m", "codegraphcontext", "--database", "relate", "--db-path", manager.db_path]
     result = subprocess.run(
         command + ["analyze", "callers", "apply_discount"],
@@ -147,6 +147,7 @@ def test_cli_reads_native_snapshot_beside_writer(indexed):
         env=env,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=45,
     )
     assert result.returncode == 0, result.stdout + result.stderr
@@ -157,6 +158,7 @@ def test_cli_reads_native_snapshot_beside_writer(indexed):
         env=env,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=45,
     )
     assert result.returncode == 0, result.stdout + result.stderr

@@ -26,6 +26,7 @@ jobs:
             python: "3.12"
     runs-on: ${{ matrix.os }}
     env:
+      PYTHONUTF8: "1"
       SCIP_INDEXER: "false"
       ENABLE_VECTOR_RESOLVE: "false"
       CGC_EMBEDDED_BUFFER_POOL_MB: "128"
