@@ -302,7 +302,7 @@ const Footer = () => {
               )}
               <span>Python 3.10+</span>
               <span className="hidden md:inline">•</span>
-              <span>Falkordb or Neo4j</span>
+              <span>Relate, FalkorDB or Neo4j</span>
             </div>
           </div>
         </div>

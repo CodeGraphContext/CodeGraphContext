@@ -34,6 +34,7 @@ from .cli.config_manager import (
     _default_global_db_path,
     CONFIG_DIR,
     load_config,
+    default_database,
 )
 
 # Import Tool Definitions and Handlers
@@ -629,7 +630,7 @@ class MCPServer:
                 # Resolve global DB path directly — do NOT use resolve_context()
                 # because that checks CWD for local .codegraphcontext/ and may
                 # return per-repo instead of global.
-                db = os.getenv("CGC_RUNTIME_DB_TYPE") or load_config().get("DEFAULT_DATABASE", "falkordb")
+                db = os.getenv("CGC_RUNTIME_DB_TYPE") or load_config().get("DEFAULT_DATABASE", default_database())
                 global_db_path = _default_global_db_path(db)
                 new_manager = get_database_manager(db_path=global_db_path)
                 new_manager.get_driver()

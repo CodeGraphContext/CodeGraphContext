@@ -180,7 +180,7 @@ class _ConnectionOwner:
 
 
 class RelateDBManager(GraphQueryInterface):
-    """Manage one context's directory store. Relate remains an opt-in backend."""
+    """Manage one context's directory store; the default backend on Windows."""
 
     name = "Relate"
 

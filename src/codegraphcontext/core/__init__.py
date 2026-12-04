@@ -2,7 +2,7 @@
 """
 Core database management module.
 
-Supports Neo4j, FalkorDB Lite, remote FalkorDB, and KùzuDB backends.
+Supports Relate, FalkorDB Lite/Remote, KùzuDB, LadybugDB, Neo4j and Nornic.
 
 Explicit backend selection (see ``get_database_manager``):
 - ``CGC_RUNTIME_DB_TYPE`` — per-invocation override (CLI ``--database`` / MCP resolved context).
@@ -12,7 +12,7 @@ When neither is set, implicit selection:
 - Remote FalkorDB if ``FALKORDB_HOST`` is set (explicit remote signal).
 - Else **Unix**: FalkorDB Lite when Python 3.12+ and ``falkordblite`` work; else KùzuDB if
   installed; else Neo4j if credentials exist.
-- Else **Windows**: KùzuDB if installed; else Neo4j if credentials exist.
+- Else **Windows**: Relate (installed with CGC on Windows).
 """
 import os
 import platform
@@ -21,6 +21,7 @@ from typing import Union, Optional
 import importlib
 import importlib.util
 import functools
+from .backend_defaults import default_database
 
 # Retained for compatibility with callers that inspect this module attribute.
 # FalkorDB startup failures are now tracked by FalkorDBManager per database
@@ -206,7 +207,7 @@ def get_database_manager(db_path: Optional[str] = None) -> Union['DatabaseManage
     1. Runtime override: ``CGC_RUNTIME_DB_TYPE`` (CLI ``--database``, MCP context).
     2. Configured default: ``DEFAULT_DATABASE`` (``cgc config db …``, CodeGraphContext ``.env``).
     3. Implicit: ``FALKORDB_HOST`` → remote FalkorDB; else Unix → FalkorDB Lite when available,
-       then KùzuDB; Windows → KùzuDB first; Neo4j if configured.
+       then KùzuDB; Windows → Relate. Explicit saved choices are preserved.
     """
     from codegraphcontext.utils.debug_log import info_logger
 
@@ -304,6 +305,11 @@ def get_database_manager(db_path: Optional[str] = None) -> Union['DatabaseManage
         info_logger("Using remote FalkorDB (auto-detected via FALKORDB_HOST)")
         return FalkorDBRemoteManager()
 
+    if default_database() == "relate":
+        from .database_relate import RelateDBManager
+        info_logger(f"Using Relate (Windows default) at {db_path or 'default path'}")
+        return RelateDBManager(db_path=db_path)
+
     # Implicit: FalkorDB Lite on Unix when available (typical embedded default there)
     if is_falkordb_usable():
         from .database_falkordb import FalkorDBManager, FalkorDBUnavailableError
@@ -320,7 +326,7 @@ def get_database_manager(db_path: Optional[str] = None) -> Union['DatabaseManage
             )
             # fall through to KùzuDB below
 
-    # Implicit: KùzuDB (typical on Windows; Unix fallback when Falkor Lite unavailable)
+    # Implicit: KùzuDB (Unix fallback when Falkor Lite is unavailable)
     if _is_kuzudb_available():
         from .database_kuzu import KuzuDBManager
         kuzu_path = _fallback_db_path_for(db_path, 'kuzudb')

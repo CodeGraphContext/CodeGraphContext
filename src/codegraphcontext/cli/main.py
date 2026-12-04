@@ -128,7 +128,7 @@ def mcp_setup():
     - Cline, RooCode, Amazon Q Developer, Goose
     - OpenCode (prints stdio config + link to vendor docs)
     
-    Works with FalkorDB by default (no database setup needed).
+    Uses Relate on Windows and FalkorDB Lite on Linux/macOS by default.
     """
     console.print("\n[bold cyan]MCP Client Setup[/bold cyan]")
     console.print("Configure your IDE or CLI tool to use CodeGraphContext.\n")
@@ -154,7 +154,7 @@ def mcp_start():
     except ValueError as e:
         # This typically happens if credentials are still not found after all checks.
         console.print(f"[bold red]Configuration Error:[/bold red] {e}")
-        console.print("Please run `cgc neo4j setup` or use FalkorDB (default).")
+        console.print("Please run `cgc neo4j setup` or select an embedded backend with `cgc config db`.")
         raise typer.Exit(code=1) from e
     except KeyboardInterrupt:
         # Handle graceful shutdown on Ctrl+C.
@@ -218,7 +218,7 @@ def neo4j_setup():
     - Hosted (Neo4j AuraDB or remote instance)
     - Connect to existing Neo4j instance
     
-    Note: This is optional. CodeGraphContext works with FalkorDB by default.
+    Note: This is optional. CGC uses Relate on Windows and FalkorDB Lite on Linux/macOS by default.
     """
     console.print("\n[bold cyan]Neo4j Database Setup[/bold cyan]")
     console.print("Configure Neo4j database connection for CodeGraphContext.\n")
@@ -273,7 +273,7 @@ def context_create(
 ):
     """Create a new logical context."""
     if database is None:
-        database = config_manager.get_config_value("DEFAULT_DATABASE") or "falkordb"
+        database = config_manager.get_config_value("DEFAULT_DATABASE") or config_manager.default_database()
     config_manager.create_context(name, database, db_path)
 
 @context_app.command("delete")
@@ -500,8 +500,7 @@ def _load_credentials(cli_context_flag: Optional[str] = None):
             default_db = _mgr.get_backend_type()   # e.g. 'falkordb' / 'kuzudb'
         except Exception:
             # Factory failed entirely — still show a best-guess
-            from codegraphcontext.core import _is_falkordb_available
-            default_db = "falkordb" if _is_falkordb_available() else "kuzudb"
+            default_db = config_manager.default_database()
         db_source = "auto-detect"
 
     # Print selection banner
@@ -1514,7 +1513,7 @@ def doctor():
     console.print("\n[bold]2. Checking Database Connection...[/bold]")
     try:
         _load_credentials()
-        default_db = os.environ.get("CGC_SELECTED_DATABASE") or config.get("DEFAULT_DATABASE", "falkordb")
+        default_db = os.environ.get("CGC_SELECTED_DATABASE") or config.get("DEFAULT_DATABASE", config_manager.default_database())
         db_source = os.environ.get("CGC_DB_SELECTION_SOURCE", "unknown")
         console.print(f"   Default database: {default_db} (source: {db_source})")
         

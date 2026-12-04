@@ -51,6 +51,7 @@ except Exception:
     console = _ConsoleFallback()
 import os
 import yaml
+from codegraphcontext.core.backend_defaults import default_database
 
 
 def _atomic_write_text(path: Path, content: str, *, secure: bool = False) -> None:
@@ -84,7 +85,7 @@ DATABASE_CREDENTIAL_KEYS = {
 
 # Default configuration values
 DEFAULT_CONFIG = {
-    "DEFAULT_DATABASE": "falkordb",
+    "DEFAULT_DATABASE": default_database(),
     "FALKORDB_PATH": str(CONFIG_DIR / "global" / "db" / "falkordb"),
     "FALKORDB_SOCKET_PATH": str(CONFIG_DIR / "global" / "db" / "falkordb.sock"),
     # Empty selects a deterministic port derived from each embedded DB socket.
@@ -124,7 +125,7 @@ DEFAULT_CONFIG = {
     # Example: {"find_code": 20, "analyze_code_relationships": 10, "find_dead_code": 30}
     "TOOL_RESULT_LIMITS": "{}",
     # JSON object mapping tool names to per-statement read time ceilings, seconds
-    # (0 = none). Neo4j/Nornic only. Example: {"default": 60, "find_dead_code": 600}
+    # (0 = none). Neo4j/Nornic/Relate. Example: {"default": 60, "find_dead_code": 600}
     "TOOL_QUERY_TIMEOUTS": "{}",
     # Post-indexing resolution phases (default off)
     "ENABLE_INHERIT_RESOLVE": "false",
@@ -183,7 +184,7 @@ CONFIG_DESCRIPTIONS = {
     "TOOL_RESULT_LIMITS": "JSON object mapping tool names to max result counts, e.g. {\"find_code\": 20, \"analyze_code_relationships\": 10}. Missing keys use built-in defaults.",
     "TOOL_QUERY_TIMEOUTS": (
         "JSON object mapping tool names to the time ceiling, in seconds, of each read query the tool "
-        "runs (Neo4j/Nornic only; the database aborts a statement that runs longer and the tool returns a "
+        "runs (Neo4j/Nornic/Relate; the database aborts a statement that runs longer and the tool returns a "
         "timeout error). Names are MCP tool names, plus export_diagram for `cgc export`. Resolution: the "
         "tool's own entry, else its built-in ceiling (300 s for find_dead_code, generate_report, "
         "get_repository_stats, export_diagram and execute_cypher_query), else \"default\", else 120 s. "
@@ -882,7 +883,7 @@ VALID_MODES = ["global", "per-repo", "named"]
 class ContextInfo:
     """Metadata for a single named context."""
     name: str
-    database: str = "falkordb"          # neo4j | falkordb | kuzudb
+    database: str = field(default_factory=default_database)
     db_path: str = ""                    # resolved at init if empty
     repos: List[str] = field(default_factory=list)
     cgcignore_path: str = ""            # resolved at init if empty
@@ -1099,7 +1100,7 @@ def resolve_context(
         local_cgc.mkdir(parents=True, exist_ok=True)
         (local_cgc / "db").mkdir(exist_ok=True)
 
-        inherited_db = load_config().get("DEFAULT_DATABASE", "falkordb")
+        inherited_db = load_config().get("DEFAULT_DATABASE", default_database())
 
         # Copy global .env into local context for easy per-repo tweaking.
         # Guard against the self-copy case: when cwd is the home directory,
@@ -1127,7 +1128,7 @@ def resolve_context(
         local_db = (
             os.environ.get("CGC_RUNTIME_DB_TYPE")
             or os.environ.get("DEFAULT_DATABASE")
-            or load_config().get("DEFAULT_DATABASE", "falkordb")
+            or load_config().get("DEFAULT_DATABASE", default_database())
         )
         if local_yaml.exists():
             try:
@@ -1166,7 +1167,7 @@ def resolve_context(
     if cfg.mode == "named":
         ctx_name = cfg.default_context
         ctx = cfg.contexts.get(ctx_name) if ctx_name else None
-        db = ctx.database if ctx else "falkordb"
+        db = ctx.database if ctx else load_config().get("DEFAULT_DATABASE", default_database())
         db_path = ctx.db_path if ctx else _default_db_path(ctx_name, db) if ctx_name else ""
         if not db_path:
             # No default context set — fall through to global
@@ -1186,7 +1187,7 @@ def resolve_context(
             )
 
     # --- 4. Global fallback ---
-    db = os.getenv("CGC_RUNTIME_DB_TYPE") or load_config().get("DEFAULT_DATABASE", "falkordb")
+    db = os.getenv("CGC_RUNTIME_DB_TYPE") or load_config().get("DEFAULT_DATABASE", default_database())
     return ResolvedContext(
         mode="global",
         context_name="",
@@ -1202,10 +1203,11 @@ def resolve_context(
 
 def create_context(
     name: str,
-    database: str = "falkordb",
+    database: Optional[str] = None,
     db_path: Optional[str] = None,
 ) -> bool:
     """Create a new named context. Returns True on success."""
+    database = database or get_config_value("DEFAULT_DATABASE") or default_database()
     cfg = load_context_config()
     if name in cfg.contexts:
         console.print(f"[yellow]Context '{name}' already exists.[/yellow]")

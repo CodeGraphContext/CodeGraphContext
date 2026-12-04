@@ -1,4 +1,4 @@
-"""Real-engine contract tests for the optional Relate backend."""
+"""Real-engine contract tests for the Relate backend."""
 
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -86,6 +86,32 @@ def test_writer_callback_rolls_back_all_statements(manager):
         assert session.run("MATCH (n:Probe) RETURN count(n) AS n").single()["n"] == 0
         session.execute_write(lambda tx: tx.run("CREATE (:Probe {name:'committed'})").consume())
         assert session.run("MATCH (n:Probe) RETURN n.name AS name").single()["name"] == "committed"
+
+
+def test_portable_embedding_pipeline_and_vector_resolution(manager, monkeypatch):
+    from codegraphcontext.tools.indexing import embeddings
+    from codegraphcontext.tools.indexing.vector_resolver import VectorResolver
+
+    class Embedder:
+        dim = 2
+
+        def embed_batch(self, texts):
+            return [[1.0, 0.0] if "preferred" in text else [0.0, 1.0] for text in texts]
+
+    monkeypatch.setattr(embeddings, "_get_embedder", lambda *args: Embedder())
+    with manager.get_driver().session() as session:
+        session.run(
+            "UNWIND $rows AS row CREATE (:Function {name:'target', path:row.path, "
+            "line_number:1, docstring:row.doc})",
+            rows=[{"path": "/repo/preferred.py", "doc": "preferred"}, {"path": "/repo/other.py", "doc": "other"}],
+        )
+    pipeline = embeddings.EmbeddingPipeline(manager.get_driver())
+    pipeline.run("/repo")
+    assert pipeline._fetch_unembedded("/repo") == []
+    resolver = VectorResolver(manager.get_driver())
+    assert resolver.resolve("target", "preferred", ["/repo/other.py", "/repo/preferred.py"], "/repo") == "/repo/preferred.py"
+    assert pipeline.invalidate_for_file("/repo/preferred.py") == 1
+    assert len(pipeline._fetch_unembedded("/repo")) == 1
 
 
 def test_parallel_callers_use_one_owner_and_atomic_transactions(manager):

@@ -1,7 +1,8 @@
 # Relate embedded backend
 
-Relate is an optional in-process Cypher database. Install its driver and select
-it explicitly:
+Relate is an in-process Cypher database and CGC's default on Windows. A standard
+Windows installation includes its driver. On Linux/macOS, install the extra to
+select it instead of the default FalkorDB Lite:
 
 ```bash
 pip install 'codegraphcontext[relate]'
@@ -11,7 +12,7 @@ cgc --database relate --db-path ./code-graph analyze callers my_function
 
 For a source checkout use `pip install -e '.[relate]'`. This integration uses
 `relate-db>=1.5.0,<1.6`; the Python import is `relate`. Upstream publishes native
-wheels for Linux and macOS on x86-64/ARM64 and Windows on x86-64. An unsupported
+wheels for Linux x86-64/ARM64, macOS ARM64 and Windows x86-64. An unsupported
 platform should use another supported CGC backend.
 
 ## Configuration and storage
@@ -24,8 +25,9 @@ cgc context create local-relate --database relate
 The default store is a persistent directory at
 `~/.codegraphcontext/global/db/relate`. Named and local contexts have their own
 `db/relate` directories. `RELATE_PATH` configures the global path;
-`--db-path` / `CGC_RUNTIME_DB_PATH` overrides it for an invocation. Relate is
-explicitly selected and is not added to the automatic fallback chain.
+`--db-path` / `CGC_RUNTIME_DB_PATH` overrides it for an invocation. Explicit saved
+choices take precedence over the Windows default. Relate does not silently fall
+back to a different engine if its native library or store cannot be opened.
 
 CGC uses a directory store because it permits another process to open a
 read-only snapshot beside the writer. Do not point Relate at an existing store
@@ -55,6 +57,17 @@ by this adapter; existing portable search and embedding paths remain available.
 
 The graph and indexes must fit in memory even though the store persists on disk.
 This backend is intended for local code context, not distributed write workloads.
+
+## Moving an existing graph
+
+Select a new backend without reusing another engine's directory. To preserve an
+indexed graph, stop its writers and use the normal migration command:
+
+```bash
+cgc bundle migrate ./checkpoint.cgc --from kuzudb --source-path ./old-kuzu --to relate --target-path ./new-relate
+```
+
+The source stays intact and the `.cgc` export is retained. The target must be empty.
 
 ## Small runnable example
 

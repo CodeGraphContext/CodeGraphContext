@@ -66,11 +66,15 @@ def _snapshot(backend, path):
     ("ladybugdb", "kuzudb"),
     ("falkordb", "ladybugdb"),
     ("ladybugdb", "falkordb"),
+    ("relate", "kuzudb"),
+    ("kuzudb", "relate"),
+    ("relate", "ladybugdb"),
+    ("ladybugdb", "relate"),
 ])
 def test_migrates_graph_both_directions_without_loading_natives_in_parent(
     tmp_path, monkeypatch, source_backend, target_backend
 ):
-    drivers = {"kuzudb": "kuzu", "ladybugdb": "ladybug", "falkordb": "redislite"}
+    drivers = {"kuzudb": "kuzu", "ladybugdb": "ladybug", "falkordb": "redislite", "relate": "relate"}
     for driver in {drivers[source_backend], drivers[target_backend]}:
         if importlib.util.find_spec(driver) is None:
             pytest.skip(f"{driver} is not installed")
