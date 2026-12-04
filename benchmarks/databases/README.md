@@ -84,7 +84,10 @@ outside the indexing timer.
   commits, workload settings and declared server versions.
 - `<backend>-<repeat>/worker.log` and `result.json`: independent raw run evidence.
 
-Indexing includes schema creation and the complete CGC pipeline with source and
+The primary indexing total adds native store/schema opening to the complete CGC
+pipeline. Pipeline-only time includes GraphBuilder's schema work; Kuzu/Ladybug
+initialize their native schema earlier during opening. Server process boot and
+closing/checkpointing are separate. All runs use source and
 variables enabled, four parser workers, and SCIP/vector/inheritance post-resolution
 disabled. Kuzu/Ladybug use a fixed 1 GiB buffer pool. Native engine defaults still
 differ; this measures the supported CGC adapters, not identically tuned engines.
@@ -97,3 +100,7 @@ nonempty cases in the raw evidence. This measures warm serial latency, not cold
 disk access or concurrent MCP throughput. Backend order rotates across repetitions;
 the OS page cache is not cleared. External server memory is excluded from worker
 RSS, so that metric cannot rank server and embedded memory consumption.
+
+Correctness validation maps native node IDs to full natural identities before
+hashing relationship endpoints. Native IDs are excluded from the fingerprints;
+this avoids projecting all endpoint properties across the entire typed schema.

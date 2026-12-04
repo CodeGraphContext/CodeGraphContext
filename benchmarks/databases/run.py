@@ -45,23 +45,42 @@ NODE_IDENTITIES = (
     "n.line_number AS line,n.occurrence_index AS occurrence"
 )
 EDGE_IDENTITIES = (
-    "MATCH (a)-[r]->(b) RETURN labels(a) AS al,a.name AS an,a.path AS ap,"
-    "a.line_number AS aline,a.occurrence_index AS ao,type(r) AS type,"
-    "labels(b) AS bl,b.name AS bn,b.path AS bp,b.line_number AS bline,"
-    "b.occurrence_index AS bo,r.line_number AS line"
+    "MATCH (a)-[r]->(b) RETURN id(a) AS source_id,type(r) AS type,id(b) AS target_id,r.line_number AS line"
 )
 
 
 def graph_fingerprint(driver):
-    output = {}
-    for name, cypher in (("nodes", NODE_IDENTITIES), ("edges", EDGE_IDENTITIES)):
-        rows = query(driver, cypher)
-        for row in rows:
-            for key in ("labels", "al", "bl"):
-                if key in row:
-                    row[key] = sorted([row[key]] if isinstance(row[key], str) else row[key])
-        output[name] = digest(rows)
-    return output
+    # Resolve endpoints in Python instead of projecting every node property
+    # across the full typed relationship schema. This avoids a large planner
+    # union on Kuzu/Ladybug. Native IDs never enter the final fingerprints.
+    nodes = query(driver, NODE_IDENTITIES + ",id(n) AS native_id")
+    lookup = {}
+    for row in nodes:
+        native_id = row.pop("native_id")
+        labels = row["labels"]
+        row["labels"] = sorted([labels] if isinstance(labels, str) else labels)
+        lookup[json.dumps(native_id, sort_keys=True)] = row
+    edges = []
+    for row in query(driver, EDGE_IDENTITIES):
+        source = lookup[json.dumps(row["source_id"], sort_keys=True)]
+        target = lookup[json.dumps(row["target_id"], sort_keys=True)]
+        edges.append(
+            {
+                "al": source["labels"],
+                "an": source["name"],
+                "ap": source["path"],
+                "aline": source["line"],
+                "ao": source["occurrence"],
+                "type": row["type"],
+                "bl": target["labels"],
+                "bn": target["name"],
+                "bp": target["path"],
+                "bline": target["line"],
+                "bo": target["occurrence"],
+                "line": row["line"],
+            }
+        )
+    return {"nodes": digest(nodes), "edges": digest(edges)}
 
 
 def query_cases(symbols):
@@ -289,10 +308,10 @@ def summarize(output, results):
     lines = [
         "# CGC database timings",
         "",
-        "Same source tree; serial isolated workers. Times include schema creation and the full indexing pipeline.",
+        "Same source tree; serial isolated workers. Pipeline timings include GraphBuilder schema work; native store/schema opening is recorded separately.",
         "",
-        "| Backend | Runs passed | Index median (s) | Graph parity | Query median p50 (ms) |",
-        "| --- | ---: | ---: | --- | ---: |",
+        "| Backend | Runs passed | Open + schema + index median (s) | Pipeline median (s) | Graph parity | Query median p50 (ms) |",
+        "| --- | ---: | ---: | ---: | --- | ---: |",
     ]
     for backend in dict.fromkeys(r["backend"] for r in results):
         runs = [r for r in results if r["backend"] == backend]
@@ -301,10 +320,13 @@ def summarize(output, results):
         for r in runs:
             r["graph_parity"] = parity if r["status"] == "completed" else None
         indexing = f"{statistics.median(r['index_seconds'] for r in passed):.3f}" if passed else "—"
+        initial_indexing = (
+            f"{statistics.median(r['startup_seconds'] + r['index_seconds'] for r in passed):.3f}" if passed else "—"
+        )
         query_values = [q["p50_ms"] for r in passed for q in r["queries"]]
         querying = f"{statistics.median(query_values):.3f}" if query_values else "—"
         lines.append(
-            f"| {backend} | {len(passed)}/{len(runs)} | {indexing} | {'match' if parity else 'failed / unavailable'} | {querying} |"
+            f"| {backend} | {len(passed)}/{len(runs)} | {initial_indexing} | {indexing} | {'match' if parity else 'failed / unavailable'} | {querying} |"
         )
     lines.extend(
         [
