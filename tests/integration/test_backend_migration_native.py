@@ -93,7 +93,7 @@ def test_migrates_graph_both_directions_without_loading_natives_in_parent(
     assert {driver for driver in ("kuzu", "ladybug") if driver in sys.modules} == natives_before
 
 
-def test_populated_target_is_unchanged_and_export_remains_available(tmp_path, monkeypatch):
+def test_populated_target_refused_before_export(tmp_path, monkeypatch):
     if importlib.util.find_spec("ladybug") is None:
         pytest.skip("ladybug is not installed")
     monkeypatch.setenv("CGC_EMBEDDED_BUFFER_POOL_MB", "64")
@@ -102,7 +102,8 @@ def test_populated_target_is_unchanged_and_export_remains_available(tmp_path, mo
     _seed("ladybugdb", target)
     before = _snapshot("ladybugdb", target)
     checkpoint = tmp_path / "graph.cgc"
-    with pytest.raises(MigrationError, match="not confirmed empty"):
+    with pytest.raises(MigrationError, match="empty target") as error:
         migrate_graph(DatabaseLocation("ladybugdb", source), DatabaseLocation("ladybugdb", target), checkpoint)
-    assert checkpoint.exists()
+    assert "partial import" not in str(error.value)
+    assert not checkpoint.exists()
     assert _snapshot("ladybugdb", target) == before
