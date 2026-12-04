@@ -13,6 +13,7 @@ from codegraphcontext.core.watcher import RepositoryEventHandler
 def _handler(tmp_path):
     handler = RepositoryEventHandler.__new__(RepositoryEventHandler)
     handler.graph_builder = MagicMock()
+    handler.graph_builder.parsers = {".py": "python"}
     handler.repo_path = Path(tmp_path)
     handler.debounce_interval = 0.01
     handler.timers = {}
@@ -54,6 +55,23 @@ def test_on_moved_ignores_directories(tmp_path):
     ))
 
     assert seen == []
+
+
+def test_on_deleted_and_on_moved_skip_non_code_files(tmp_path):
+    handler = _handler(tmp_path)
+    seen = []
+    handler._debounce = lambda path, action: seen.append(path)
+
+    handler.on_deleted(SimpleNamespace(is_directory=False, src_path=str(tmp_path / "app.log")))
+    handler.on_moved(SimpleNamespace(
+        is_directory=False,
+        src_path=str(tmp_path / "build.tmp"),
+        dest_path=str(tmp_path / "build.log"),
+    ))
+    assert seen == []
+
+    handler.on_deleted(SimpleNamespace(is_directory=False, src_path=str(tmp_path / "gone.py")))
+    assert seen == [str(tmp_path / "gone.py")]
 
 
 def test_handle_removal_relinks_after_removing_the_stale_node(tmp_path):

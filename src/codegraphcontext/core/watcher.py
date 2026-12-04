@@ -120,13 +120,15 @@ class RepositoryEventHandler(FileSystemEventHandler):
 
         return ignore_spec.match_file(rel)
 
-    def _is_supported_code_file(self, path: str | Path) -> bool:
+    def _is_supported_code_path(self, path: str | Path) -> bool:
         path_obj = Path(path)
         return (
-            path_obj.is_file()
-            and path_obj.suffix in self.graph_builder.parsers
+            path_obj.suffix in self.graph_builder.parsers
             and not self._should_ignore(path_obj)
         )
+
+    def _is_supported_code_file(self, path: str | Path) -> bool:
+        return Path(path).is_file() and self._is_supported_code_path(path)
 
     def _iter_supported_files(self) -> list[Path]:
         from ..tools.indexing.discovery import discover_files_to_index
@@ -447,7 +449,7 @@ class RepositoryEventHandler(FileSystemEventHandler):
             self._debounce(event.src_path, lambda: self._handle_modification(event.src_path))
 
     def on_deleted(self, event):
-        if not event.is_directory:
+        if not event.is_directory and self._is_supported_code_path(event.src_path):
             self._debounce(event.src_path, lambda: self._handle_modification(event.src_path))
 
     def on_moved(self, event):
@@ -459,9 +461,10 @@ class RepositoryEventHandler(FileSystemEventHandler):
         # refactoring session or a `git checkout` between branches accumulated
         # them indefinitely until find_callers started returning dead paths.
         src_path = getattr(event, "src_path", None)
-        if src_path:
+        if src_path and self._is_supported_code_path(src_path):
             self._debounce(src_path, lambda: self._handle_removal(src_path))
-        self._debounce(event.dest_path, lambda: self._handle_modification(event.dest_path))
+        if self._is_supported_code_path(event.dest_path):
+            self._debounce(event.dest_path, lambda: self._handle_modification(event.dest_path))
 
     def _handle_removal(self, path_str):
         """Remove a renamed-away path and recompute consumers of its definitions."""
