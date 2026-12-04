@@ -119,13 +119,14 @@ class FalkorDBRemoteManager:
                         error_logger(f"Failed to connect to remote FalkorDB: {e}")
                         raise
 
-        if graph_name not in self._graphs:
-            with self._lock:
-                if graph_name not in self._graphs:
-                    self._graphs[graph_name] = self._driver.select_graph(graph_name)
-                    info_logger(f"Selected graph: {graph_name}")
+        with self._lock:
+            graph = self._graphs.get(graph_name)
+            if graph is None:
+                graph = self._driver.select_graph(graph_name)
+                self._graphs[graph_name] = graph
+                info_logger(f"Selected graph: {graph_name}")
 
-        return FalkorDBDriverWrapper(self._graphs[graph_name])
+        return FalkorDBDriverWrapper(graph)
 
     def list_graphs(self):
         """Return names of all graphs in this FalkorDB instance."""
@@ -135,10 +136,11 @@ class FalkorDBRemoteManager:
 
     def close_driver(self):
         """Closes the connection."""
-        if self._driver is not None:
-            info_logger("Closing FalkorDB Remote connection")
-            self._driver = None
-            self._graphs = {}
+        with self._lock:
+            if self._driver is not None:
+                info_logger("Closing FalkorDB Remote connection")
+                self._driver = None
+                self._graphs = {}
 
     def shutdown(self):
         """Clean up on exit. No subprocess to kill for remote connections."""
