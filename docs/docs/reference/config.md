@@ -14,11 +14,10 @@ An explicit `CGC_RUNTIME_DB_TYPE` override takes precedence over `DEFAULT_DATABA
 
 1. FalkorDB Remote when `FALKORDB_HOST` is configured.
 2. FalkorDB Lite when usable (Unix and Python 3.12+).
-3. KuzuDB when available.
-4. LadybugDB when available.
-5. Configured Neo4j, then configured Nornic.
+3. LadybugDB when available.
+4. Configured Neo4j, then configured Nornic.
 
-Python/platform dependency markers affect which drivers exist. In particular, CGC excludes Kuzu on macOS/Windows with Python 3.14+, so Ladybug can become the embedded fallback there. Some explicitly requested backends can also fall back when unavailable. Check diagnostics for the engine actually selected. See [Database Backends](../concepts/backends.md).
+KuzuDB is deprecated, requires the optional `codegraphcontext[kuzu]` installation, and is selected only explicitly. A missing Kuzu driver fails with migration guidance instead of falling back to another store. Other explicitly requested backends can still fall back when unavailable. Check diagnostics for the engine actually selected. See [Database Backends](../concepts/backends.md) and [Migrating from KuzuDB](../guides/migrate-from-kuzudb.md).
 
 ### Neo4j username key
 
@@ -69,7 +68,7 @@ Quickly updates the `DEFAULT_DATABASE` key:
 cgc config db falkordb
 ```
 
-Valid database backend identifiers: `kuzudb`, `ladybugdb`, `falkordb` (Lite/embedded), `falkordb-remote`, `neo4j`, and `nornic`.
+Valid database backend identifiers: `ladybugdb`, `falkordb` (Lite/embedded), `falkordb-remote`, `neo4j`, `nornic`, and deprecated `kuzudb` (explicit legacy access).
 
 ### 4. Reset to Defaults
 Restores all keys to factory configurations:

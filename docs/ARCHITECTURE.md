@@ -441,7 +441,7 @@ cgc
 │  3. Implicit auto-detection:                             │
 │     a. FALKORDB_HOST set → FalkorDB Remote               │
 │     b. Unix + Py3.12+ → FalkorDB Lite                   │
-│     c. KuzuDB installed → KuzuDB                        │
+│     c. LadybugDB available → LadybugDB                  │
 │     d. Neo4j credentials → Neo4j                        │
 └─────────────────────────────────────────────────────────┘
 ```
@@ -450,7 +450,8 @@ cgc
 |---------|------|-------|--------|----------|
 | FalkorDB Lite | `database_falkordb.py` | 481 | Embedded via `redislite` + `falkordb` | Unix, Python 3.12+ |
 | FalkorDB Remote | `database_falkordb_remote.py` | 200 | Remote FalkorDB server | Any (needs `FALKORDB_HOST`) |
-| KuzuDB | `database_kuzu.py` | 627 | Embedded Kuzu | All platforms (Windows default) |
+| LadybugDB | `database_ladybug.py` | See source | Shared embedded adapter | Native engine required (Windows fallback) |
+| KuzuDB (deprecated) | `database_kuzu.py` | See source | Shared embedded adapter | Explicit legacy access with optional `kuzu` extra |
 | Neo4j | `database.py` | 274 | Neo4j server (bolt) | Any (needs credentials) |
 | Nornic DB | `database_nornic.py` | 180 | Neo4j-compatible Nornic DB | Any (needs credentials) |
 

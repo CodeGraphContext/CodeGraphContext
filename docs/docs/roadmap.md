@@ -25,7 +25,7 @@ Below is the inventory of features currently implemented, shipped, and operation
 - **Database Adapters**: Consistent connection wrappers for 5 backend drivers:
   - **FalkorDB Lite**: Local embedded UNIX DB via Redislite.
   - **FalkorDB Remote**: Remote FalkorDB client.
-  - **KuzuDB**: Local embedded relational-graph DB (default for Windows).
+  - **LadybugDB**: Maintained local embedded property graph and Windows fallback. KuzuDB remains opt-in for deprecated legacy access and migration through the shared adapter.
   - **Neo4j**: Server-side graph database (AuraDB/Docker compatible).
   - **Nornic DB**: Neo4j-compatible embedded database driver.
 - **Graph Schema**: Schema contracts enforcing 17 node labels (e.g., `Repository`, `File`, `Function`, `Class`, `Variable`, `Interface`, `Enum`, `Parameter`) and 7 relationship types (`CONTAINS`, `CALLS`, `IMPORTS`, `INHERITS`, `IMPLEMENTS`, `HAS_PARAMETER`, `INCLUDES`).

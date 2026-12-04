@@ -37,27 +37,10 @@ def _only_backend(monkeypatch, available):
     monkeypatch.setattr(core, "_is_nornic_configured", lambda: available == "nornic")
 
 
-def test_falkordb_to_kuzu_fallback_names_kuzu(monkeypatch, fallback_log):
-    """The Failure Mode 1 from #1331: FalkorDB unusable, Kùzu takes over silently."""
+def test_falkordb_to_ladybug_fallback_names_ladybug(monkeypatch, fallback_log):
+    """An unavailable FalkorDB must identify the maintained replacement."""
     monkeypatch.setenv("CGC_RUNTIME_DB_TYPE", "falkordb")
     monkeypatch.setattr(core, "is_falkordb_usable", lambda: False)
-    _only_backend(monkeypatch, "kuzudb")
-
-    sentinel = object()
-    fake = type(sys)("codegraphcontext.core.database_kuzu")
-    fake.KuzuDBManager = lambda db_path=None: sentinel
-    monkeypatch.setitem(sys.modules, "codegraphcontext.core.database_kuzu", fake)
-
-    assert core.get_database_manager() is sentinel
-
-    joined = " ".join(fallback_log)
-    assert "fallback" in joined.lower(), f"no fallback logged: {fallback_log!r}"
-    assert "Kùzu" in joined, f"fallback did not name the backend it landed on: {fallback_log!r}"
-
-
-def test_kuzu_missing_fallback_names_the_replacement(monkeypatch, fallback_log):
-    """Explicit kuzudb with Kùzu absent must still say what it fell back to."""
-    monkeypatch.setenv("CGC_RUNTIME_DB_TYPE", "kuzudb")
     _only_backend(monkeypatch, "ladybugdb")
 
     sentinel = object()
@@ -66,7 +49,23 @@ def test_kuzu_missing_fallback_names_the_replacement(monkeypatch, fallback_log):
     monkeypatch.setitem(sys.modules, "codegraphcontext.core.database_ladybug", fake)
 
     assert core.get_database_manager() is sentinel
-    assert any("LadybugDB" in m for m in fallback_log), fallback_log
+
+    joined = " ".join(fallback_log)
+    assert "fallback" in joined.lower(), f"no fallback logged: {fallback_log!r}"
+    assert "LadybugDB" in joined, f"fallback did not name the backend it landed on: {fallback_log!r}"
+
+
+def test_missing_explicit_kuzu_does_not_open_a_different_store(monkeypatch, fallback_log):
+    """A missing legacy reader must not hide an existing graph behind an empty DB."""
+    monkeypatch.setenv("CGC_RUNTIME_DB_TYPE", "kuzudb")
+    _only_backend(monkeypatch, "ladybugdb")
+
+    def reject_fallback(*args, **kwargs):
+        pytest.fail("an explicit legacy store must not fall back")
+
+    monkeypatch.setattr(core, "_try_fallback_backends", reject_fallback)
+    with pytest.raises(ValueError, match="--source-python"):
+        core.get_database_manager("/existing/custom-store")
 
 
 def test_no_backend_available_still_raises(monkeypatch, fallback_log):

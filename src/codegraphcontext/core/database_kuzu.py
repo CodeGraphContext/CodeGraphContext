@@ -1,6 +1,6 @@
 # src/codegraphcontext/core/database_kuzu.py
 """
-Thread-safe singleton manager for the KùzuDB embedded graph database.
+Legacy runtime and migration reader for the deprecated KùzuDB engine.
 
 Implementation is delegated to ``database_embedded_kuzu`` (shared with LadybugDB).
 """
@@ -22,7 +22,7 @@ KUZU_SPEC = EmbeddedBackendSpec(
     path_env_var="KUZUDB_PATH",
     config_key="KUZUDB_PATH",
     default_dir="kuzudb",
-    install_hint="Run 'pip install kuzu'",
+    install_hint="Install 'codegraphcontext[kuzu]' in a compatible Python environment for legacy access or migration",
 )
 
 

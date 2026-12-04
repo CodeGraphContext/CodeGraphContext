@@ -52,16 +52,17 @@ def _fail_services_init() -> None:
     raise typer.Exit(code=1)
 
 
-def _kuzu_fallback_path(ctx: ResolvedContext) -> Optional[str]:
-    """Derive a KùzuDB directory when falling back from another backend."""
-    runtime = os.getenv("CGC_RUNTIME_DB_PATH")
-    if runtime:
-        return str(Path(runtime).expanduser().resolve())
-    if ctx.db_path:
-        return str(Path(ctx.db_path).parent / "kuzudb")
+def _ladybug_fallback_path(ctx: ResolvedContext) -> Optional[str]:
+    """Keep fallback storage separate from the failed engine's directory."""
+    source_path = os.getenv("CGC_RUNTIME_DB_PATH") or ctx.db_path
+    if source_path:
+        path = Path(source_path).expanduser().resolve()
+        if path.name.lower() in {"falkordb", "falkordb.db", "neo4j"}:
+            return str(path.parent / "ladybugdb")
+        return str(path.with_name(f"{path.name}.ladybugdb"))
     try:
         from .config_manager import _default_global_db_path
-        return _default_global_db_path("kuzudb")
+        return _default_global_db_path("ladybugdb")
     except Exception:
         return None
 
@@ -210,13 +211,13 @@ def _initialize_services(
     try:
         db_manager.get_driver()
     except Exception as e:
-        # Check if this is a FalkorDB failure that should trigger a KùzuDB fallback
+        # Check if this is a FalkorDB failure that should trigger a LadybugDB fallback
         from ..core.database_falkordb import FalkorDBUnavailableError
         if isinstance(e, FalkorDBUnavailableError):
             from ..core import mark_falkordb_unavailable
             mark_falkordb_unavailable()
             console.print(f"[yellow]⚠ FalkorDB Lite is not functional in this environment: {e}[/yellow]")
-            console.print("[cyan]Falling back to KùzuDB for a reliable experience...[/cyan]")
+            console.print("[cyan]Falling back to LadybugDB...[/cyan]")
             
             # Close the broken driver/socket
             try:
@@ -224,15 +225,14 @@ def _initialize_services(
             except Exception:
                 pass
             
-            # Re-initialize explicitly with KùzuDB (never reuse the FalkorDB directory)
-            from ..core.database_kuzu import KuzuDBManager
-            kuzu_path = _kuzu_fallback_path(ctx)
-            db_manager = KuzuDBManager(db_path=kuzu_path)
+            # Re-initialize explicitly with LadybugDB in a separate directory.
             try:
+                from ..core.database_ladybug import LadybugDBManager
+                db_manager = LadybugDBManager(db_path=_ladybug_fallback_path(ctx))
                 db_manager.get_driver()
-                console.print("[green]✓[/green] Successfully switched to KùzuDB fallback")
-            except Exception as kuzu_e:
-                console.print(f"[bold red]Critical Error:[/bold red] Both FalkorDB and KùzuDB failed: {kuzu_e}")
+                console.print("[green]✓[/green] Successfully switched to LadybugDB fallback")
+            except Exception as ladybug_error:
+                console.print(f"[bold red]Critical Error:[/bold red] Both FalkorDB and LadybugDB failed: {ladybug_error}")
                 _fail_services_init()
         else:
             selected_db = (
@@ -247,18 +247,18 @@ def _initialize_services(
                 allow_fallback = os.environ.get("CGC_ALLOW_NEO4J_FALLBACK", "false").lower() in {"1", "true", "yes", "on"}
 
                 if selected_db == "neo4j" and allow_fallback:
-                    console.print("[cyan]Neo4j failed and CGC_ALLOW_NEO4J_FALLBACK=true. Falling back to KuzuDB...[/cyan]")
+                    console.print("[cyan]Neo4j failed and CGC_ALLOW_NEO4J_FALLBACK=true. Falling back to LadybugDB...[/cyan]")
                     try:
-                        from ..core.database_kuzu import KuzuDBManager
-                        db_manager = KuzuDBManager(db_path=_kuzu_fallback_path(ctx))
+                        from ..core.database_ladybug import LadybugDBManager
+                        db_manager = LadybugDBManager(db_path=_ladybug_fallback_path(ctx))
                         db_manager.get_driver()
-                        console.print("[green]✓[/green] Successfully switched to KuzuDB fallback")
-                    except Exception as kuzu_e:
-                        console.print(f"[bold red]Critical Error:[/bold red] Neo4j failed and KuzuDB fallback failed: {kuzu_e}")
+                        console.print("[green]✓[/green] Successfully switched to LadybugDB fallback")
+                    except Exception as ladybug_error:
+                        console.print(f"[bold red]Critical Error:[/bold red] Neo4j failed and LadybugDB fallback failed: {ladybug_error}")
                         _fail_services_init()
                 else:
                     if selected_db == "neo4j":
-                        console.print("[yellow]Tip:[/yellow] To continue without Neo4j, rerun with --db kuzudb")
+                        console.print("[yellow]Tip:[/yellow] To continue without Neo4j, rerun with --database ladybugdb")
                     _fail_services_init()
             else:
                 console.print(f"[bold red]Database Connection Error:[/bold red] {e}")
