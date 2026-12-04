@@ -1770,19 +1770,20 @@ def _python_import_call_target(
         return None
     line = call.get("line_number")
     binds = targets.bindings(file_data, name, line)
-    if not binds and not file_data.get("py_star_imports"):
-        return None
-    if any(imported is None for _module, imported in binds):
-        return None
-    if _python_name_rebound(file_data, name, line):
-        return None
     if not binds:
+        if not file_data.get("py_star_imports"):
+            return None
         got = targets.resolve_unbound(file_data, name)
         # only a def / class the `*` imports provably supply; anything else (several
         # `*` modules define it, one is outside the repository, it is only a variable
-        # there) keeps the general resolution
-        if isinstance(got, Found) and got.label in ("Function", "Class"):
-            return got
+        # there) keeps the general resolution. The rebind scan is costly, so it runs
+        # only once the cached lookup has found such a target.
+        if not (isinstance(got, Found) and got.label in ("Function", "Class")):
+            return None
+        return None if _python_name_rebound(file_data, name, line) else got
+    if any(imported is None for _module, imported in binds):
+        return None
+    if _python_name_rebound(file_data, name, line):
         return None
     got = targets.resolve(file_data, name, line)
     if got is UNBOUND or isinstance(got, (External, Module)):
