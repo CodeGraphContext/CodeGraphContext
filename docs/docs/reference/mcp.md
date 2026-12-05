@@ -21,7 +21,7 @@ lifecycle limitations.
 
 ## Index, wait, query, watch
 
-1. Start the server with `cgc start` from your workspace. Verify the actual
+1. Start the server with `cgc mcp start` from your workspace. Verify the actual
    backend in server diagnostics; a requested engine can fall back.
 2. Discover `tools/list` and use its exact argument names.
 3. Call `add_code_to_graph` with `repo_path`. A job ID means accepted work,

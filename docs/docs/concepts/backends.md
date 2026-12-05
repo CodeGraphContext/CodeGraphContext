@@ -86,6 +86,14 @@ Use the appropriate authentication and transport settings for your deployment. S
 
 ## Selection and fallback order
 
+The default for a fresh installation or new context is:
+
+| Platform | Python 3.10 / 3.11 | Python 3.12+ |
+| --- | --- | --- |
+| Windows | Relate | Relate |
+| Linux | Relate | FalkorDB Lite |
+| macOS | Relate | FalkorDB Lite |
+
 1. `CGC_RUNTIME_DB_TYPE` selects a per-invocation backend, including CLI `--database` choices.
 2. `DEFAULT_DATABASE` selects the configured default (`cgc config db`).
 3. Without either override, `FALKORDB_HOST` selects remote FalkorDB.
@@ -97,3 +105,5 @@ engine. A backend switch does not automatically migrate existing data; use
 `cgc bundle migrate` with explicit source and target paths.
 
 This follows `get_database_manager` in [the backend selector](https://github.com/CodeGraphContext/CodeGraphContext/blob/main/src/codegraphcontext/core/__init__.py). Some explicit selections can also fall back when their backend is unavailable. A requested backend name does not prove that it supplied the results: inspect startup diagnostics and `cgc doctor` when validating backend behavior.
+
+Relate reports installation or store errors without silently changing the selected backend. See its [setup, storage and concurrency guide](../guides/relate.md) and the [reproducible database timing suite](https://github.com/CodeGraphContext/CodeGraphContext/tree/main/benchmarks/databases) for workload comparisons.

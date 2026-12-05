@@ -2,6 +2,11 @@
 
 This guide describes how to index a local repository and run your first code structure analysis queries.
 
+With no configured backend, Windows and Python 3.10/3.11 use Relate; Linux/macOS
+with Python 3.12+ use FalkorDB Lite. Saved backend choices and existing contexts
+keep their engine. See the [installation matrix](installation.md#2-database-driver-setup)
+or [Relate setup](../guides/relate.md) before choosing a different backend.
+
 ---
 
 ## 1. Index the Repository
@@ -12,6 +17,8 @@ Navigate to the root directory of the codebase you want to index. Run the `index
 cd /path/to/your/repository
 cgc index
 ```
+
+An already-indexed repository can be skipped when its discovered file count is satisfied. Use `cgc update .` to rebuild it after changes, or keep a watcher running. `cgc index . --force` explicitly deletes and rebuilds the repository index.
 
 CGC scans your files, respects your `.gitignore` and `.cgcignore` configurations, runs Tree-sitter parsers to extract code elements, and links relationships.
 

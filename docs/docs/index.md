@@ -12,7 +12,7 @@ Relationship coverage depends on the language, indexer and source construct. Tre
 
 - **Semantic AST Extraction**: Utilizes tree-sitter for syntax analysis and SCIP (Sourcegraph Code Intelligence Protocol) for static symbol resolution across multiple directories.
 - **Model Context Protocol (MCP) Integration**: Built-in MCP server support allows AI models and IDE agents (Cursor, Claude, VS Code, Windsurf) to query the codebase context dynamically.
-- **Pluggable Database Architecture**: Relate on Windows and Python 3.10/3.11, FalkorDB Lite on Linux/macOS (Python 3.12+), KuzuDB and LadybugDB alternatives, plus configured FalkorDB Remote, Nornic, and Neo4j servers. See [configuration defaults](reference/config.md#important-defaults-read-this-first).
+- **Pluggable Database Architecture**: Relate by default on Windows and Python 3.10/3.11; FalkorDB Lite on Linux/macOS with Python 3.12+; KuzuDB and LadybugDB alternatives; configured FalkorDB Remote, Nornic, and Neo4j servers. See the [default matrix and selection rules](reference/config.md#default-database-backend).
 - **Filesystem Synchronization**: Integrated directory watchers monitor file updates and update the graph incrementally.
 - **Portable Code Graphs**: Supports exporting and importing serialized graph representations as `.cgc` bundles for offline sharing and registry integration.
 
@@ -26,7 +26,7 @@ CGC acts as the translation layer between source code parsing engines, graph dat
 graph TD
     src[Source Code] --> parse[Tree-sitter & SCIP Ingestion]
     parse --> builder[Graph Builder & Linker]
-    builder --> db[Graph Storage: Relate, FalkorDB, KuzuDB, LadybugDB, Neo4j, Nornic]
+    builder --> db[Selected graph backend]
     db --> cli[CGC CLI Client]
     db --> mcp[MCP Server Gateway]
     mcp --> ai[AI Assistant Interfaces]
@@ -43,3 +43,7 @@ To get started with CodeGraphContext, follow the structured sections below:
 3. **[User Guides](guides/indexing.md)**: Learn indexing strategies, workspaces contexts, bundles distribution, custom visualizers, and database schema mappings.
 4. **[Reference Manual](reference/cli.md)**: CLI commands, [HTTP API](reference/api.md), MCP tool schemas, and configuration variables.
 5. **[Community Portal](contributing.md)**: Guidelines for contributing code, extending languages support, and the project roadmap.
+
+## Project links
+
+[Website and playground](https://cgc.codes/) · [GitHub](https://github.com/CodeGraphContext/CodeGraphContext) · [MCP cookbook](cookbook.md) · [PyPI](https://pypi.org/project/codegraphcontext/)

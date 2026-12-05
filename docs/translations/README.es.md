@@ -1,5 +1,7 @@
 > **Nota:** Esta es una traducción parcial. Para la documentación completa y actualizada, consulta la versión en inglés: [../../README.md](../../README.md)
 
+> Community translation; this text can trail the current implementation. For current commands, backend defaults, and language coverage, use the [English README](../../README.md) and [documentation](https://codegraphcontext.github.io/). Translation updates are welcome.
+
 # 🏗️ CodeGraphContext (CGC)
 
 **Convierte repositorios de código en un grafo consultable para agentes de IA.**

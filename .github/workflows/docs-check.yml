@@ -1,0 +1,34 @@
+name: Documentation checks
+
+on:
+  pull_request:
+    paths:
+      - 'README.md'
+      - '.github/CONTRIBUTING.md'
+      - 'docs/**'
+      - 'scripts/check_documentation.py'
+      - 'src/codegraphcontext/cli/config_manager.py'
+      - 'src/codegraphcontext/core/backend_defaults.py'
+      - 'src/codegraphcontext/tool_definitions.py'
+      - 'src/codegraphcontext/tools/graph_builder.py'
+      - 'website/**'
+      - '.github/workflows/docs-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  documentation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install documentation dependencies
+        run: python -m pip install mkdocs-material jsonschema
+      - name: Build documentation
+        run: mkdocs build --strict --clean -f docs/mkdocs.yml
+      - name: Check links, registries, and cookbook examples
+        run: python scripts/check_documentation.py

@@ -1,3 +1,4 @@
+import cookbookExamples from "@/data/mcp-examples.json";
 import { useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -31,128 +32,11 @@ const CookbookSection = () => {
     });
   };
 
-  const basicExamples = [
-    {
-      id: "find-function",
-      title: "Find all definitions of a function",
-      description: "Find all definitions of the 'helper' function.",
-      tool: "analyze_code_relationships",
-      args: `{
-    "query_type": "find_definitions",
-    "target": "helper"
-}`
-    },
-    {
-      id: "find-callers",
-      title: "Find all calls to a specific function",
-      description: "Find all calls to the 'helper' function.",
-      tool: "analyze_code_relationships",
-      args: `{
-    "query_type": "find_callers",
-    "target": "helper"
-}`
-    },
-    {
-      id: "find-callees",
-      title: "Find what a function calls",
-      description: "What functions are called inside the 'foo' function?",
-      tool: "analyze_code_relationships",
-      args: `{
-    "query_type": "find_callees",
-    "target": "foo",
-    "context": "/path/to/your/project/module_a.py"
-}`
-    },
-    {
-      id: "find-imports",
-      title: "Find all imports of a module",
-      description: "Where is the 'math' module imported?",
-      tool: "analyze_code_relationships",
-      args: `{
-    "query_type": "find_importers",
-    "target": "math"
-}`
-    }
-  ];
-
-  const analysisExamples = [
-    {
-      id: "complex-functions",
-      title: "Find the most complex functions",
-      description: "Find the 5 most complex functions in your codebase.",
-      tool: "find_most_complex_functions",
-      args: `{
-    "limit": 5
-}`
-    },
-    {
-      id: "cyclomatic-complexity",
-      title: "Calculate cyclomatic complexity",
-      description: "What is the cyclomatic complexity of 'try_except_finally'?",
-      tool: "calculate_cyclomatic_complexity",
-      args: `{
-    "function_name": "try_except_finally"
-}`
-    },
-    {
-      id: "dead-code",
-      title: "Find unused code",
-      description: "Find unused code, but ignore API endpoints.",
-      tool: "find_dead_code",
-      args: `{
-    "exclude_decorated_with": ["@app.route"]
-}`
-    },
-    {
-      id: "call-chain",
-      title: "Find call chain between functions",
-      description: "What is the call chain from 'wrapper' to 'helper'?",
-      tool: "analyze_code_relationships",
-      args: `{
-    "query_type": "call_chain",
-    "target": "wrapper->helper"
-}`
-    }
-  ];
-
-  const cypherExamples = [
-    {
-      id: "all-functions",
-      title: "Find all function definitions",
-      description: "Find all function definitions in the codebase.",
-      tool: "execute_cypher_query",
-      args: `{
-    "cypher_query": "MATCH (n:Function) RETURN n.name, n.path, n.line_number LIMIT 50"
-}`
-    },
-    {
-      id: "all-classes",
-      title: "Find all classes",
-      description: "Show me all the classes in the codebase.",
-      tool: "execute_cypher_query",
-      args: `{
-    "cypher_query": "MATCH (n:Class) RETURN n.name, n.path, n.line_number LIMIT 50"
-}`
-    },
-    {
-      id: "dataclasses",
-      title: "Find all dataclasses",
-      description: "Find all dataclasses in the codebase.",
-      tool: "execute_cypher_query",
-      args: `{
-    "cypher_query": "MATCH (c:Class) WHERE 'dataclass' IN c.decorators RETURN c.name, c.path"
-}`
-    },
-    {
-      id: "circular-imports",
-      title: "Find circular file imports",
-      description: "Are there any circular dependencies between files?",
-      tool: "execute_cypher_query",
-      args: `{
-    "cypher_query": "MATCH path = (f1:File)-[:IMPORTS*2..]->(f1) RETURN path LIMIT 10"
-}`
-    }
-  ];
+  const formatExamples = (examples: Array<{ id: string; title: string; description: string; tool: string; args: Record<string, unknown> }>) =>
+    examples.map(example => ({ ...example, args: JSON.stringify(example.args, null, 2) }));
+  const basicExamples = formatExamples(cookbookExamples.basic);
+  const analysisExamples = formatExamples(cookbookExamples.analysis);
+  const cypherExamples = formatExamples(cookbookExamples.cypher);
 
   const ExampleCard = ({
     example,
@@ -323,7 +207,7 @@ const CookbookSection = () => {
             <div className="text-center mb-8">
               <h3 className="text-sm font-black uppercase tracking-widest text-white mb-3">Advanced Cypher Queries</h3>
               <p className="text-[10px] font-mono text-gray-500 uppercase tracking-widest">
-                Direct Neo4j Cypher queries for complex analysis and custom investigations.
+                Read-only Cypher over the active graph backend. Query dialects and stored properties vary by backend.
               </p>
             </div>
             {cypherExamples.map((example) => (
@@ -350,11 +234,11 @@ const CookbookSection = () => {
             </p>
             <Button className="bg-transparent hover:bg-purple-600 hover:text-white shadow-[0_0_15px_rgba(168,85,247,0.4)] text-white rounded-full px-8 py-3 border border-white/20 font-black text-[10px] uppercase tracking-widest transition-colors" asChild>
               <a
-                href="https://github.com/CodeGraphContext/CodeGraphContext/blob/main/docs/docs/cookbook.md"
+                href="https://codegraphcontext.github.io/cookbook/"
                 target="_blank"
                 rel="noopener noreferrer"
               >
-                View Full Cookbook on GitHub
+                View Full Cookbook
               </a>
             </Button>
           </GlassCard>

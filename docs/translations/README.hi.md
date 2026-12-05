@@ -1,5 +1,7 @@
 # 🏗️ CodeGraphContext (CGC)
 
+> Community translation; this text can trail the current implementation. For current commands, backend defaults, and language coverage, use the [English README](../../README.md) and [documentation](https://codegraphcontext.github.io/). Translation updates are welcome.
+
 **कोड रिपॉज़िटरी को एक क्वेरी-योग्य ग्राफ़ में बदलें, ताकि AI एजेंट उसे समझ सकें।**
 
 🌐 **भाषाएँ:**

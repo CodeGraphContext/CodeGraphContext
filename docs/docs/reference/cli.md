@@ -8,13 +8,12 @@ Run `cgc --help` or `cgc help` for the live command tree on your installed versi
 
 ## Global Options
 
-These flags apply to most subcommands:
+Root options precede the command, for example `cgc --database ladybugdb --db-path /data/cgc index .`. Command-specific options follow the subcommand. `--context` is a command option on commands that support it, not a root option.
 
 | Option | Shorthand | Description |
 | :--- | :--- | :--- |
 | `--database` | `--db`, `-db` | Override the active backend for this invocation (`neo4j`, `falkordb`, `falkordb-remote`, `kuzudb`, `nornic`, `ladybugdb`). |
-| `--db-path` | | Override the on-disk storage directory for embedded engines. |
-| `--context` | `-c` | Target a named context workspace. |
+| `--db-path` | `--path` | Override the on-disk storage directory for embedded engines. |
 | `--visual` | `--viz`, `-V` | Open results in the interactive graph visualization UI. |
 | `--version` | `-v` | Print package version and exit. |
 | `--help` | `-h` | Show help and exit. |
@@ -31,9 +30,10 @@ Run `cgc delete` (or `cgc rm`) in an interactive terminal to search the indexed 
 
 | Command | Usage | Notes |
 | :--- | :--- | :--- |
-| **`index`** | `cgc index [PATH] [--force] [--summarize]` | Shortcut: `cgc i`. Incremental by default; `--force` rebuilds from scratch; `--summarize` displays a summary after indexing. |
+| **`index`** | `cgc index [PATH] [--force] [--summarize]` | Shortcut: `cgc i`. Can skip a complete existing index by file count; `--force` deletes and rebuilds it. `--summarize` adds a Python-file count/line summary; `--no-progress` disables live rendering. |
+| **`update`** | `cgc update [PATH] [--quiet]` | Rebuilds an existing repository index; used by installed Git hooks. |
 | **`clean`** | `cgc clean` | Purges orphaned nodes and dangling relationships. |
-| **`stats`** | `cgc stats` | Repository and node counts for the active context. |
+| **`stats`** | `cgc stats [PATH]` | Repository and node counts for the active context. |
 | **`delete`** | `cgc delete [repo_path]` | Shortcut: `cgc rm`. Removes one indexed repository; omit the path in a terminal to select by name and full indexed path. |
 | **`list`** | `cgc list` | Shortcut: `cgc ls`. Lists indexed repositories. |
 | **`add-package`** | `cgc add-package <name> <language>` | Indexes an installed third-party package as a dependency graph. |
@@ -66,7 +66,7 @@ cgc find <subcommand> [args] [options]
 | Subcommand | Description |
 | :--- | :--- |
 | `find name <symbol>` | Search by symbol name. Options: `--type function\|class\|file\|module`, `--fuzzy` / `--no-fuzzy`. |
-| `find pattern <regex>` | Regex search across indexed source. |
+| `find pattern <text>` | Substring matching of indexed names; `--case-sensitive` enables case-sensitive matching. |
 | `find type <node_type>` | List nodes of a given label (e.g. `Function`, `Class`). |
 | `find content <text>` | Full-text / substring search in source and docstrings. Neo4j uses Lucene; embedded backends use portable substring matching. |
 | `find decorator <name>` | Functions with a given decorator. |
@@ -88,10 +88,10 @@ cgc analyze <subcommand> [args] [options]
 | `analyze chain <source> <target>` | Call paths between two symbols; depth and result limits apply. |
 | `analyze deps <module>` | Module import dependencies. |
 | `analyze tree <class>` | Class inheritance tree. |
-| `analyze complexity <function>` | Cyclomatic complexity for one function. |
+| `analyze complexity [function-or-file]` | Stored complexity scores; `--threshold`, `--format text\|json\|csv`, and `--fail-on-violations` support CI gates. |
 | `analyze dead-code` | Functions without indexed callers, as candidates for review (with optional filters). |
 | `analyze overrides <function>` | Implementations of a function across classes. |
-| `analyze variable <name>` | Variable scope and modification sites. |
+| `analyze variable <name>` | Stored variable bindings and containing scopes; not general dataflow or write-site analysis. |
 | `analyze kotlin-call-audit` | Kotlin-specific call resolution audit. |
 
 ---
@@ -112,14 +112,15 @@ cgc query "MATCH (n)-[r]->(m) RETURN n,r,m LIMIT 50" --visual
 Generate `CGC_REPORT.md` with god-node, complexity, and coupling metrics.
 
 ```bash
-cgc report [--java]
+cgc report --repo /path/to/project --output CGC_REPORT.md
+cgc report --java
 ```
 
 #### `visualize`
 Launch the React force-directed graph UI (shortcut: `cgc v`).
 
 ```bash
-cgc visualize [--repo <path>] [--port 8000]
+cgc visualize [--repo PATH] [--host 127.0.0.1] [--port 8000]
 ```
 
 ---
@@ -169,12 +170,18 @@ cgc neo4j setup        # Neo4j connection wizard (shortcut: cgc n)
 cgc bundle export <output.cgc> [--repo PATH] [--no-stats] [--context NAME]
 cgc bundle import <file.cgc> [--clear] [--yes|-y] [--context NAME]
 cgc bundle load <name> [--clear] [--yes|-y]
+cgc bundle inspect <file.cgc> [--json]
+cgc bundle verify <file.cgc>
+cgc bundle diff <before.cgc> <after.cgc> [--json]
+cgc bundle merge <first.cgc> <second.cgc> --output combined.cgc
 cgc bundle migrate <checkpoint.cgc> --from BACKEND --to BACKEND [--source-path PATH] [--target-path PATH]
 
 # Shortcuts
 cgc export my-project.cgc --repo /path/to/project
 cgc load numpy
 ```
+
+Export supports `--sign-key`, `--encrypt-password`, and `--exclude-labels`. Inspect, verify, and import accept matching password/verification options. See the [bundle guide](../guides/bundles.md).
 
 Use `--yes` / `-y` with `--clear` to skip the destructive-import confirmation (required in CI/non-interactive shells).
 
@@ -199,13 +206,13 @@ cgc registry request <github_url>
 ## Real-Time Watchers
 
 ```bash
-cgc watch [PATH]          # Shortcut: cgc w
+cgc watch [PATH] [--sync-on-start] [--poll]   # Shortcut: cgc w
 # Press Ctrl+C in this terminal to stop.
 ```
 
 `cgc watch` runs in the foreground. `cgc unwatch` and `cgc watching` cannot reach another process's watcher and currently exit with an unsupported-operation error. For MCP-owned watchers, use `unwatch_directory` and `list_watched_paths` on the same running server.
 
-With `--sync-on-start`, watchers reconcile the graph with the filesystem (add missing files, remove deleted paths) before monitoring changes. This is off by default.
+Use `--poll` (or `CGC_WATCH_POLLING=1`) for Docker bind mounts/network filesystems without native events. With `--sync-on-start`, watchers reconcile the graph with the filesystem (add missing files, remove deleted paths) before monitoring changes. This is off by default.
 
 ---
 
@@ -224,7 +231,8 @@ cgc hook status [PATH]
 ## HTTP API Gateway (`api`)
 
 ```bash
-cgc api start [--host 0.0.0.0] [--port 8000] [--reload]
+cgc api start --host 127.0.0.1 --port 8080
+# Defaults: --host 0.0.0.0, --port 8000; --reload is for development.
 ```
 
 Exposes REST endpoints under `/api/v1` and a liveness probe at `GET /health`. See [HTTP API Reference](api.md).
@@ -270,7 +278,32 @@ Checks configuration, database connectivity, Tree-sitter parsers, dependencies, 
 | `cgc rm` | `cgc delete` |
 | `cgc v` | `cgc visualize` |
 | `cgc w` | `cgc watch` |
-| `cgc m` | `cgc mcp` |
-| `cgc n` | `cgc neo4j` |
+| `cgc m` | `cgc mcp setup` |
+| `cgc n` | `cgc neo4j setup` |
 | `cgc export` | `cgc bundle export` |
 | `cgc load` | `cgc bundle load` |
+
+
+## Diagram export
+
+```bash
+cgc diagram . --format mermaid --level file --output architecture.mmd
+cgc diagram . --format dot --level call --limit 100 --output calls.dot
+```
+
+File-level diagrams show File → Module import relationships. Call-level diagrams use stored function calls. The edge limit is reported when output is truncated.
+
+## Architectural simulation
+
+```bash
+cgc simulate metrics /path/to/project
+cgc simulate run changes.json /path/to/project
+cgc simulate compare changes.json /path/to/project
+cgc simulate timeline /path/to/project --commits 10
+```
+
+Simulations operate on in-memory graph copies and implementation-defined metrics. Inspect mutation match/change counts; timeline analysis requires Git history. Run `cgc simulate <subcommand> --help` for configuration details.
+
+## Custom prompt files
+
+Use `cgc prompt add --help`, `cgc prompt list`, and `cgc prompt remove --help` to manage custom LLM prompt files. These settings are separate from MCP tool schemas and client configuration.
