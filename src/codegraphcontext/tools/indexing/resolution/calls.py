@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from ....cli.config_manager import get_config_value
 from ...type_utils import strip_type_modifiers
+from ...languages.js_reexports import binding_imports
 from ....utils.debug_log import info_logger
 # the path helpers live in the Python import-target layer (standard library only)
 from .python_import_targets import (
@@ -1909,7 +1910,7 @@ def build_function_call_groups(
     def file_local_imports(fd: Dict[str, Any]) -> Dict[str, str]:
         return {
             imp.get("alias") or (imp.get("name") or "").split(".")[-1]: imp.get("name")
-            for imp in fd.get("imports", [])
+            for imp in binding_imports(fd)
             if imp.get("name") and not imp["name"].endswith(".*")
         }
 
@@ -2348,14 +2349,10 @@ def build_function_call_groups(
             for c in file_data.get("classes", [])
             if c.get("trait_method_map")
         }
-        local_imports = {
-            imp.get("alias") or (imp.get("name") or "").split(".")[-1]: imp.get("name")
-            for imp in file_data.get("imports", [])
-            if imp.get("name") and not imp["name"].endswith(".*")
-        }
+        local_imports = file_local_imports(file_data)
         wildcard_imports = [
             imp["name"][:-2]
-            for imp in file_data.get("imports", [])
+            for imp in binding_imports(file_data)
             if imp["name"].endswith(".*")
         ]
         if wildcard_imports:

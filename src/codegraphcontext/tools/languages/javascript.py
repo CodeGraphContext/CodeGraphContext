@@ -5,6 +5,7 @@ import re
 from codegraphcontext.utils.debug_log import debug_log, info_logger, error_logger, warning_logger
 from codegraphcontext.utils.tree_sitter_manager import execute_query
 from .js_dynamic_imports import extract_dynamic_import_call
+from .js_reexports import extract_reexports
 
 # --- Helpers to classify JS methods ---
 _GETTER_RE = re.compile(r"^\s*(?:static\s+)?get\b")
@@ -94,6 +95,7 @@ JS_QUERIES = {
     """,
     "imports": """
         (import_statement) @import
+        (export_statement source: (string)) @import
         (call_expression
             function: (identifier) @require_call (#eq? @require_call "require")
         ) @import
@@ -559,7 +561,9 @@ class JavascriptTreeSitterParser:
 
             line_number = node.start_point[0] + 1
 
-            if node.type == 'import_statement':
+            if node.type == 'export_statement':
+                imports.extend(extract_reexports(node, self.language_name))
+            elif node.type == 'import_statement':
                 source = self._get_node_text(node.child_by_field_name('source')).strip('\'"')
 
                 # `import_clause` is an unnamed child of import_statement, not a
