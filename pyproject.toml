@@ -74,8 +74,9 @@ dependencies = [
     "redis>=5,<6",
     "falkordb>=1.0,<1.6",
     "falkordblite>=0.7,<0.10; sys_platform != 'win32' and python_version >= '3.12'",
-    # Relate is the native Windows default. Other platforms can use the relate extra.
-    "relate-db>=1.5.0,<1.6; sys_platform == 'win32'",
+    # Relate is the default on Windows and Python 3.10/3.11, where Lite cannot run.
+    # Linux/macOS on Python 3.12+ can opt in with the relate extra.
+    "relate-db>=1.5.0,<1.6; sys_platform == 'win32' or python_version < '3.12'",
     "requests>=2.28.0",
     "protobuf>=3.20,<3.21",
     # ------------------------------------------------------------------

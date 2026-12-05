@@ -17,7 +17,7 @@ KuzuDB relies on a compiled C++ engine core. If `pip install kuzu` fails:
 ### FalkorDB Lite Unix Dependencies
 FalkorDB Lite only runs on Linux/macOS and requires **Python 3.12+**.
 - **Reason**: Underlying shared libraries are not compiled for Windows or older Python interpreter versions.
-- **Resolution**: Switch the active database context backend to `kuzudb` which is fully cross-platform.
+- **Resolution**: Relate is included and selected by default on Windows and Python 3.10/3.11. To change an existing configured default, use `cgc config db relate`; migrate existing graphs with `cgc bundle migrate` and explicit source/target paths if needed. See the [Relate guide](../guides/relate.md) for native wheel availability.
 
 ---
 

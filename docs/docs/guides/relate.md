@@ -1,8 +1,9 @@
 # Relate embedded backend
 
-Relate is an in-process Cypher database and CGC's default on Windows. A standard
-Windows installation includes its driver. On Linux/macOS, install the extra to
-select it instead of the default FalkorDB Lite:
+Relate is an in-process Cypher database and CGC's default on Windows and Python
+3.10/3.11. A standard installation includes its driver in those environments.
+On Linux/macOS with Python 3.12+, install the extra to select it instead of the
+default FalkorDB Lite:
 
 ```bash
 pip install 'codegraphcontext[relate]'
@@ -26,8 +27,10 @@ The default store is a persistent directory at
 `~/.codegraphcontext/global/db/relate`. Named and local contexts have their own
 `db/relate` directories. `RELATE_PATH` configures the global path;
 `--db-path` / `CGC_RUNTIME_DB_PATH` overrides it for an invocation. Explicit saved
-choices take precedence over the Windows default. Relate does not silently fall
-back to a different engine if its native library or store cannot be opened.
+choices take precedence over the platform/Python default. An explicitly selected
+KuzuDB context keeps using KuzuDB; changing defaults does not migrate its data.
+Relate does not silently fall back to a different engine if its native library
+or store cannot be opened.
 
 CGC uses a directory store because it permits another process to open a
 read-only snapshot beside the writer. Do not point Relate at an existing store

@@ -109,7 +109,7 @@ const InstallationSection = () => {
                   </div>
                   <div className="text-left">
                     <h4 className="text-sm font-black uppercase tracking-widest text-white">Database Setup Options</h4>
-                    <p className="text-[10px] font-mono uppercase tracking-widest text-gray-500 hidden sm:block">Relate on Windows; FalkorDB Lite on Linux/macOS. Click for Neo4j options.</p>
+                    <p className="text-[10px] font-mono uppercase tracking-widest text-gray-500 hidden sm:block">Relate on Windows or Python 3.10/3.11; FalkorDB Lite on Linux/macOS with Python 3.12+. Click for Neo4j options.</p>
                   </div>
                 </div>
                 {dbOpen ? <ChevronUp className="w-5 h-5 text-muted-foreground" /> : <ChevronDown className="w-5 h-5 text-muted-foreground" />}

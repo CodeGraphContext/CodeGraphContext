@@ -19,7 +19,7 @@ CodeGraphContext (CGC) can run locally with an embedded graph engine or connect 
 | Resource | Requirement | Notes |
 | :--- | :--- | :--- |
 | **Operating system** | Linux, macOS, or Windows | Native engine and parser wheels must support your OS and architecture. |
-| **Python** | Python 3.10 or higher | Backend availability varies. FalkorDB Lite requires Unix and Python 3.12+; CGC excludes Kuzu on macOS/Windows with Python 3.14+. |
+| **Python** | Python 3.10 or higher | Relate is the default on Windows and Python 3.10/3.11. Backend availability varies. FalkorDB Lite requires Unix and Python 3.12+; CGC excludes Kuzu on macOS/Windows with Python 3.14+. |
 | **Memory and disk** | Depend on repository size, queries and backend | The embedded buffer-pool setting does not cap total process RSS. See [operating notes](../reference/mcp-operating-notes.md#memory-response-limits-and-ownership). |
 
 ---

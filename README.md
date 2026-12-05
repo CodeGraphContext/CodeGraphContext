@@ -177,7 +177,7 @@ flowchart LR
 -   **Interactive Setup:** A user-friendly command-line wizard for easy setup.
 -   **Dual Mode:** Works as a standalone **CLI toolkit** for developers and as an **MCP server** for AI agents.
 -   **Multi-Language Support:** Parsers for the [languages and formats listed below](#supported-programming-languages), with coverage that varies by language.
--   **Flexible Database Backend:** Relate (default on Windows), FalkorDB Lite (default on Linux/macOS), KuzuDB, LadybugDB, FalkorDB Remote, Nornic DB, or Neo4j.
+-   **Flexible Database Backend:** Relate (default on Windows and Python 3.10/3.11), FalkorDB Lite (default on Linux/macOS with Python 3.12+), KuzuDB, LadybugDB, FalkorDB Remote, Nornic DB, or Neo4j.
 
 
 ---
@@ -240,7 +240,15 @@ properties are not yet recorded.
 
 ## Database Options
 
-**Relate:** Included and selected by default on Windows. On Linux/macOS, install
+Fresh installations and new contexts use these defaults unless a backend is configured:
+
+| Python | Windows | Linux / macOS |
+| :--- | :--- | :--- |
+| 3.10 / 3.11 | Relate | Relate |
+| 3.12+ | Relate | FalkorDB Lite |
+
+**Relate:** Included and selected by default on Windows and Python 3.10/3.11.
+To select it on Linux/macOS with Python 3.12+, install
 `pip install 'codegraphcontext[relate]'`, then use
 `cgc --database relate --db-path ./code-graph index ./src` for a persistent,
 in-process Cypher graph. See the [Relate guide](docs/docs/guides/relate.md) and
@@ -250,7 +258,7 @@ CodeGraphContext supports multiple graph database backends to suit your environm
 
 | Backend | Identifier | Default / setup | Platforms |
 | :--- | :--- | :--- | :--- |
-| Relate | `relate` | **Windows default**; use the `relate` extra elsewhere | Windows x86-64, Linux x86-64/ARM64, macOS ARM64 wheels |
+| Relate | `relate` | **Default on Windows and Python 3.10/3.11**; use the `relate` extra elsewhere | Windows x86-64, Linux x86-64/ARM64, macOS ARM64 wheels |
 | FalkorDB Lite | `falkordb` | **Linux/macOS default**, Python 3.12+ | Linux/macOS/WSL |
 | KuzuDB | `kuzudb` | Embedded alternative/fallback | Compatible native wheels; excluded on Windows/macOS Python 3.14+ |
 | LadybugDB | `ladybugdb` | Embedded alternative/fallback | Compatible native library required |
@@ -332,7 +340,7 @@ _If you’re using CodeGraphContext in your project, feel free to open a PR and 
 
 3.  **Database Setup (Automatic):**
     CodeGraphContext uses an embedded graph database by default.
-    - **Relate:** Default on Windows, installed automatically.
+    - **Relate:** Default on Windows and Python 3.10/3.11, installed automatically.
     - **FalkorDB Lite:** Default on Linux/macOS with Python 3.12+.
     - **KuzuDB:** Cross-platform embedded backend.
     - **Neo4j:** Run `codegraphcontext neo4j setup` to use an external server.

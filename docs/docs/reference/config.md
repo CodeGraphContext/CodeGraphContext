@@ -13,10 +13,10 @@ These three points are the most common sources of confusion in older docs and is
 An explicit `CGC_RUNTIME_DB_TYPE` override takes precedence over `DEFAULT_DATABASE` (`cgc config db`). Without either, CGC considers:
 
 1. FalkorDB Remote when `FALKORDB_HOST` is configured.
-2. On Windows: Relate (included in a standard install). On Linux/macOS: FalkorDB Lite when usable (Python 3.12+), with the following fallbacks.
-3. KuzuDB when available.
-4. LadybugDB when available.
-5. Configured Neo4j, then configured Nornic.
+2. On Windows or Python 3.10/3.11: Relate (included in a standard install).
+3. On Linux/macOS with Python 3.12+: FalkorDB Lite when usable, then available KuzuDB, available LadybugDB, configured Neo4j, then configured Nornic.
+
+Saved choices, including explicitly selected KuzuDB contexts, keep their backend.
 
 Python/platform dependency markers affect which drivers exist. In particular, CGC excludes Kuzu on macOS/Windows with Python 3.14+, so Ladybug can become the embedded fallback there. Some explicitly requested backends can also fall back when unavailable. Check diagnostics for the engine actually selected. See [Database Backends](../concepts/backends.md).
 
@@ -104,7 +104,7 @@ cgc config set ALLOW_DB_DELETION false
 
 | Config Key | Default | Description |
 | :--- | :--- | :--- |
-| **`DEFAULT_DATABASE`** | Windows: `relate`; Linux/macOS: `falkordb` | Active database engine. Options: `relate`, `kuzudb`, `ladybugdb`, `falkordb`, `falkordb-remote`, `neo4j`, `nornic`. Saved selections take precedence. |
+| **`DEFAULT_DATABASE`** | Windows or Python 3.10/3.11: `relate`; Linux/macOS with Python 3.12+: `falkordb` | Active database engine. Options: `relate`, `kuzudb`, `ladybugdb`, `falkordb`, `falkordb-remote`, `neo4j`, `nornic`. Saved selections take precedence. |
 | **`ENABLE_AUTO_WATCH`** | `false` | When `true`, indexing a project automatically initializes a directory watcher. |
 | **`PARALLEL_WORKERS`** | `4` | Max thread pool size for parsing code files concurrently. Shared by full indexing and the file watcher. Values above 32 are clamped. An empty or invalid value falls back to 10 for a full index and 4 for the watcher. |
 | **`CACHE_ENABLED`** | `true` | Compatibility setting; current indexing does not consume this flag. Watcher parse reuse is in memory; persistent parsing cache is tracked in [#1288](https://github.com/CodeGraphContext/CodeGraphContext/issues/1288). |

@@ -25,7 +25,7 @@ Below is the inventory of features currently implemented, shipped, and operation
 - **Database Adapters**: Consistent connection wrappers for 7 backend drivers:
   - **FalkorDB Lite**: Local embedded UNIX DB via Redislite.
   - **FalkorDB Remote**: Remote FalkorDB client.
-  - **Relate**: Embedded Cypher DB (default for Windows).
+  - **Relate**: Embedded Cypher DB (default for Windows and Python 3.10/3.11).
   - **KuzuDB**: Local embedded relational-graph DB (alternative/fallback).
   - **LadybugDB**: Embedded property-graph alternative.
   - **Neo4j**: Server-side graph database (AuraDB/Docker compatible).
