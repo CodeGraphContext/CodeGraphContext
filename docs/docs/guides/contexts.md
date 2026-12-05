@@ -15,7 +15,8 @@ Below is the standard directory structure under global and local scopes:
     global/
         .cgcignore              <-- Global ignore patterns
         db/
-            falkordb/           <-- Global-mode FalkorDB Lite storage (default on Unix)
+            falkordb/           <-- Linux/macOS default with Python 3.12+
+            relate/             <-- Windows or Python 3.10/3.11 default
             kuzudb/             <-- Global-mode KuzuDB storage directory
             ladybugdb/          <-- Global-mode LadybugDB storage directory
     contexts/
@@ -35,6 +36,16 @@ When executing a CLI command (e.g., `cgc index`) or starting an MCP session, CGC
 2. **Local Repository Scope**: When the configured mode is `per-repo`, CGC resolves or creates the local `.codegraphcontext/` folder. Its presence alone does not override `global` or `named` mode.
 3. **Global Config Setting**: CGC reads the active mode (`global`, `per-repo`, or `named`) and default context name specified in `~/.codegraphcontext/config.yaml`.
 4. **Default Fallback**: Uses the configured global backend and its context path, subject to [backend availability and fallback](../concepts/backends.md#selection-and-fallback-order). Runtime database/path overrides take precedence during service initialization.
+
+For a fresh installation or a new global, named, or per-repository context with no configured backend:
+
+| Platform | Python 3.10 / 3.11 | Python 3.12+ |
+| --- | --- | --- |
+| Windows | Relate | Relate |
+| Linux | Relate | FalkorDB Lite |
+| macOS | Relate | FalkorDB Lite |
+
+New contexts inherit a saved `DEFAULT_DATABASE` when present. Existing context metadata retains its backend, including KuzuDB. Changing a default does not convert its store; use [bundle migration](migrate-between-backends.md). Each Relate context has its own `db/relate` directory; `RELATE_PATH` configures the global store.
 
 ---
 

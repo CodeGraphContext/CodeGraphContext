@@ -103,7 +103,7 @@ cgc analyze callers main
 
 Replace `main` with a symbol in your project. `codegraphcontext` and `cgc` are equivalent entry points. For an isolated CLI installation use `pipx install codegraphcontext`; the installed MCP server still launches with `cgc mcp start`. For one-off execution use `uvx codegraphcontext --help`. See the [installation guide](docs/docs/getting-started/installation.md).
 
-A standard install includes drivers according to the dependency constraints in [pyproject.toml](pyproject.toml). On Linux/macOS with Python 3.12+, CGC uses usable **FalkorDB Lite** by default, then falls back to available **KuzuDB**, **LadybugDB**, or configured servers. Native Windows typically uses KuzuDB; CGC excludes Kuzu on Windows/macOS with Python 3.14+, where LadybugDB can supply the embedded fallback. Explicit backend and context configuration can change this selection. Run `cgc doctor` to check your environment; see [database selection](docs/docs/concepts/backends.md#selection-and-fallback-order).
+A standard install includes and selects **Relate** on Windows and on Python 3.10/3.11. Linux/macOS with Python 3.12+ default to usable **FalkorDB Lite**, with available KuzuDB, LadybugDB, or configured servers as fallbacks. Saved backend selections and existing contexts keep their engine. Run `cgc doctor` to check your environment; see the [default matrix](#database-options) and [selection rules](docs/docs/concepts/backends.md#selection-and-fallback-order).
 
 If your shell cannot find `cgc`, check the active environment and its scripts directory (`command -v cgc` on Linux/macOS, `where cgc` in Windows Command Prompt). IDEs may need the executable's absolute path.
 
@@ -215,10 +215,21 @@ properties are not yet recorded.
 
 ## Database options
 
+Fresh installations and new global, named, or per-repository contexts use these defaults unless a backend is configured:
+
+| Platform | Python 3.10 / 3.11 | Python 3.12+ |
+| --- | --- | --- |
+| Windows | **Relate** | **Relate** |
+| Linux | **Relate** | **FalkorDB Lite** |
+| macOS | **Relate** | **FalkorDB Lite** |
+
+Relate is included in the standard install wherever it is the default. On Linux/macOS with Python 3.12+, install `pip install 'codegraphcontext[relate]'` to opt in. Existing contexts and explicit saved choices, including KuzuDB, are preserved; changing the default does not migrate an existing graph.
+
 | Backend | Identifier | Deployment and availability |
 | --- | --- | --- |
+| Relate | `relate` | Native in-process Cypher graph; default on Windows and Python 3.10/3.11. Optional elsewhere through the `relate` extra. |
 | FalkorDB Lite | `falkordb` | Local worker; typical default on Linux/macOS with Python 3.12+ and a usable `falkordblite` installation. |
-| KuzuDB | `kuzudb` | Local native engine; typical Windows backend and Unix fallback where its driver is available. CGC excludes it on macOS/Windows with Python 3.14+. |
+| KuzuDB | `kuzudb` | Local native alternative or fallback where its driver is available. CGC excludes it on macOS/Windows with Python 3.14+. |
 | LadybugDB | `ladybugdb` | Local native property graph; an explicit option or fallback when Kuzu is unavailable. |
 | FalkorDB Remote | `falkordb-remote` | FalkorDB server selected with its host, port, authentication, and graph settings. |
 | Neo4j | `neo4j` | Bolt server; configure an existing instance or run `cgc neo4j setup`. |
@@ -227,10 +238,11 @@ properties are not yet recorded.
 Select a default with `cgc config db <identifier>`. Use root options before the command for a temporary override:
 
 ```bash
-cgc --database ladybugdb --db-path /path/to/new-ladybug-store index .
+cgc --database relate --db-path ./code-graph index ./src
+cgc --database relate --db-path ./code-graph analyze callers my_function
 ```
 
-Engine storage formats differ; use [bundle migration](docs/docs/guides/migrate-between-backends.md) to move an indexed graph. For KuzuDB/LadybugDB, `CGC_EMBEDDED_BUFFER_POOL_MB` defaults to `4096` MiB; `0` uses the library default. This controls the native buffer pool, not total process memory. Keep one owning process per embedded store.
+Engine storage formats differ; use [bundle migration](docs/docs/guides/migrate-between-backends.md) to move an indexed graph. Relate uses a persistent directory, permits one writer with concurrent read-only snapshots, and requires the graph to fit in memory. See the [Relate guide](docs/docs/guides/relate.md), [change-impact example](examples/relate_impact/README.md), and [reproducible database timing suite](benchmarks/databases/README.md). For KuzuDB/LadybugDB, `CGC_EMBEDDED_BUFFER_POOL_MB` defaults to `4096` MiB; `0` uses the library default. This controls the native buffer pool, not total process memory.
 
 See [Database Backends](docs/docs/concepts/backends.md), [Configuration](docs/docs/reference/config.md), and [contexts](docs/docs/guides/contexts.md) for fallback rules, connection keys, and storage paths. Performance depends on the workload and environment; the backend list is not a speed ranking.
 

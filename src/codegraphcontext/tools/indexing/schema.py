@@ -70,6 +70,8 @@ class _DDLRunner:
 
 def create_graph_schema(driver: Any, db_manager: Any) -> None:
     """Create constraints and indexes. *driver* must support .session() context manager."""
+    if getattr(db_manager, "read_only", False) is True:
+        return
     backend_type = getattr(db_manager, "get_backend_type", lambda: "neo4j")()
     # FalkorDB (both embedded and remote) has a confirmed null-pointer crash in
     # EnforceUniqueEntity when composite UNIQUE constraints are used with MERGE,

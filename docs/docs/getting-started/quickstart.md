@@ -2,6 +2,11 @@
 
 This guide describes how to index a local repository and run your first code structure analysis queries.
 
+With no configured backend, Windows and Python 3.10/3.11 use Relate; Linux/macOS
+with Python 3.12+ use FalkorDB Lite. Saved backend choices and existing contexts
+keep their engine. See the [installation matrix](installation.md#2-database-driver-setup)
+or [Relate setup](../guides/relate.md) before choosing a different backend.
+
 ---
 
 ## 1. Index the Repository

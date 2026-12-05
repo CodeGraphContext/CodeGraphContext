@@ -11,7 +11,8 @@ The repository contains the Python CLI/server, a React website and graph viewer,
 | `src/codegraphcontext/cli/cli_helpers.py` | Service initialization and shared CLI operations |
 | `src/codegraphcontext/cli/config_manager.py` | Settings, contexts, storage paths, and workspace mappings |
 | `src/codegraphcontext/core/__init__.py` | Backend selection and fallback |
-| `src/codegraphcontext/core/database*.py` | Neo4j (`database.py`), FalkorDB Lite/remote, KuzuDB, LadybugDB, and Nornic adapters |
+| `src/codegraphcontext/core/database*.py` | Relate, Neo4j (`database.py`), FalkorDB Lite/remote, KuzuDB, LadybugDB, and Nornic adapters |
+| `src/codegraphcontext/core/backend_defaults.py` | Shared platform/Python policy for new installations and contexts |
 | `src/codegraphcontext/core/embedded_schema.py` | Shared embedded graph schema |
 | `src/codegraphcontext/tools/graph_builder.py` | Graph-builder entry point and file-extension registry |
 | `src/codegraphcontext/tools/tree_sitter_parser.py` | Language-parser dispatch |

@@ -35,8 +35,9 @@ The backend factory in `core/__init__.py` chooses a database manager. Adapters e
 | FalkorDB Lite (`falkordb`) | FalkorDB Remote (`falkordb-remote`) |
 | KuzuDB (`kuzudb`) | Neo4j (`neo4j`) |
 | LadybugDB (`ladybugdb`) | Nornic DB (`nornic`) |
+| Relate (`relate`) | — |
 
-LadybugDB and KuzuDB are native property graph engines queried with Cypher. FalkorDB Lite is managed through a local worker. Server adapters use configured network connections. Query dialects, native dependencies, and ownership constraints differ; a shared interface does not establish full feature parity. See [Database Backends](backends.md).
+Relate, LadybugDB and KuzuDB are native graph engines queried with Cypher. Relate is the default on Windows and Python 3.10/3.11; Linux/macOS with Python 3.12+ default to FalkorDB Lite, managed through a local worker. Server adapters use configured network connections. Query dialects, native dependencies, and ownership constraints differ; a shared interface does not establish full feature parity. See [Database Backends](backends.md) and the [Relate guide](../guides/relate.md).
 
 [Contexts](../guides/contexts.md) select the workspace, backend, storage path, and context ignore file. Repository filters select data inside a store; they do not open another database.
 

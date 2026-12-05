@@ -7,7 +7,7 @@ This page separates the current implementation from future work. Package behavio
 | Area | Current entry point | Practical boundary |
 | --- | --- | --- |
 | Source indexing | [Indexing guide](guides/indexing.md) | Language/construct coverage varies; SCIP needs external toolchains. |
-| Graph storage | [Database backends](concepts/backends.md) | Six configured identifiers; native availability and query support differ. |
+| Graph storage | [Database backends](concepts/backends.md), [Relate guide](guides/relate.md) | Seven configured identifiers. Relate defaults on Windows and Python 3.10/3.11; FalkorDB Lite on Linux/macOS with Python 3.12+. Native availability and query support differ. |
 | CLI, stdio MCP, and HTTP | [CLI](reference/cli.md), [MCP](reference/mcp.md), [HTTP](reference/api.md) | Client versions, process ownership, and transport behavior require separate validation. |
 | Bundles and migration | [Bundles](guides/bundles.md), [migration](guides/migrate-between-backends.md) | Verification, signing, encryption, diff, and merge already exist; engine files are not interchangeable. |
 | Watchers and hooks | [Indexing](guides/indexing.md), [CLI hooks](reference/cli.md#git-hooks-hook) | Watchers belong to their process; cross-process CLI control is unsupported. |

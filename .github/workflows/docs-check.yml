@@ -8,6 +8,7 @@ on:
       - 'docs/**'
       - 'scripts/check_documentation.py'
       - 'src/codegraphcontext/cli/config_manager.py'
+      - 'src/codegraphcontext/core/backend_defaults.py'
       - 'src/codegraphcontext/tool_definitions.py'
       - 'src/codegraphcontext/tools/graph_builder.py'
       - 'website/**'

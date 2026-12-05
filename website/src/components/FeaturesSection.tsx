@@ -27,7 +27,7 @@ const features = [
   {
     icon: Terminal,
     title: "Interactive Setup",
-    description: "Configure an MCP client and choose a local engine or graph server: FalkorDB Lite/Remote, KuzuDB, LadybugDB, Neo4j, or Nornic.",
+    description: "Relate is default on Windows and Python 3.10/3.11; FalkorDB Lite on Linux/macOS with Python 3.12+. Choose alternatives including KuzuDB, LadybugDB, FalkorDB Remote, Neo4j, or Nornic.",
     color: "graph-node-1"
   }
 ];

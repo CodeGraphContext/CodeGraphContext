@@ -10,13 +10,21 @@ These three points are the most common sources of confusion in older docs and is
 
 ### Default database backend
 
+Fresh installations and new contexts use the platform/Python policy in `core/backend_defaults.py`:
+
+| Platform | Python 3.10 / 3.11 | Python 3.12+ |
+| --- | --- | --- |
+| Windows | `relate` | `relate` |
+| Linux | `relate` | `falkordb` (Lite) |
+| macOS | `relate` | `falkordb` (Lite) |
+
+Relate is included in a standard install wherever it is the default. Linux/macOS with Python 3.12+ can opt in with `pip install 'codegraphcontext[relate]'`. Saved backend selections and existing contexts retain their engine; changing the default does not migrate data.
+
 An explicit `CGC_RUNTIME_DB_TYPE` override takes precedence over `DEFAULT_DATABASE` (`cgc config db`). Without either, CGC considers:
 
 1. FalkorDB Remote when `FALKORDB_HOST` is configured.
-2. FalkorDB Lite when usable (Unix and Python 3.12+).
-3. KuzuDB when available.
-4. LadybugDB when available.
-5. Configured Neo4j, then configured Nornic.
+2. Relate on Windows or Python 3.10/3.11. A Relate installation/store failure is reported without silently selecting another engine.
+3. On Linux/macOS with Python 3.12+: usable FalkorDB Lite, available KuzuDB, available LadybugDB, configured Neo4j, then configured Nornic.
 
 Python/platform dependency markers affect which drivers exist. In particular, CGC excludes Kuzu on macOS/Windows with Python 3.14+, so Ladybug can become the embedded fallback there. Some explicitly requested backends can also fall back when unavailable. Check diagnostics for the engine actually selected. See [Database Backends](../concepts/backends.md).
 
@@ -69,7 +77,7 @@ Quickly updates the `DEFAULT_DATABASE` key:
 cgc config db falkordb
 ```
 
-Valid database backend identifiers: `kuzudb`, `ladybugdb`, `falkordb` (Lite/embedded), `falkordb-remote`, `neo4j`, and `nornic`.
+Valid database backend identifiers: `relate`, `kuzudb`, `ladybugdb`, `falkordb` (Lite/embedded), `falkordb-remote`, `neo4j`, and `nornic`.
 
 ### 4. Reset to Defaults
 Restores all keys to factory configurations:
@@ -104,7 +112,7 @@ cgc config set ALLOW_DB_DELETION false
 
 | Config Key | Default | Description |
 | :--- | :--- | :--- |
-| **`DEFAULT_DATABASE`** | `falkordb` | Active database engine. Options: `kuzudb`, `ladybugdb`, `falkordb`, `falkordb-remote`, `neo4j`, `nornic`. |
+| **`DEFAULT_DATABASE`** | Windows or Python 3.10/3.11: `relate`; Linux/macOS with Python 3.12+: `falkordb` | Active database engine. Options: `relate`, `kuzudb`, `ladybugdb`, `falkordb`, `falkordb-remote`, `neo4j`, `nornic`. Saved choices take precedence. |
 | **`ENABLE_AUTO_WATCH`** | `false` | Starts a foreground watcher after successful CLI indexing; the terminal remains occupied until Ctrl+C. |
 | **`PARALLEL_WORKERS`** | `4` | Max thread pool size for parsing code files concurrently. Shared by full indexing and the file watcher. Values above 32 are clamped. An empty or invalid value falls back to 10 for a full index and 4 for the watcher. |
 | **`CACHE_ENABLED`** | `true` | Compatibility setting; current indexing does not consume this flag. Watcher parse reuse is in memory; persistent parsing cache is tracked in [#1288](https://github.com/CodeGraphContext/CodeGraphContext/issues/1288). |
@@ -163,11 +171,12 @@ Required when `DEFAULT_DATABASE` is set to `falkordb-remote`.
 | **`FALKORDB_SSL`** | `false` | Enables SSL/TLS connection socket. |
 | **`FALKORDB_GRAPH_NAME`** | `codegraph` | Target graph namespace. |
 
-### Embedded Database Directories (KuzuDB / LadybugDB / FalkorDB Lite)
+### Embedded Database Directories (Relate / KuzuDB / LadybugDB / FalkorDB Lite)
 Local embedded database instances are stored on disk. Use the settings below to redirect them:
 
 | Config Key | Default | Description |
 | :--- | :--- | :--- |
+| **`RELATE_PATH`** | `~/.codegraphcontext/global/db/relate/` | Persistent Relate directory. Named/local contexts use their own `db/relate` directory. |
 | **`KUZUDB_PATH`** | `~/.codegraphcontext/global/db/kuzudb/` | Root storage directory for KuzuDB files. |
 | **`LADYBUGDB_PATH`** | `~/.codegraphcontext/global/db/ladybugdb/` | Root storage directory for LadybugDB files. |
 | **`FALKORDB_PATH`** | `~/.codegraphcontext/global/db/falkordb/` | Storage path for FalkorDB Lite database. |
@@ -212,7 +221,7 @@ CGC resolves configuration keys in the following hierarchical priority (highest 
 | `MAX_TOOL_RESPONSE_TOKENS` | `0` | Approximate response budget, using four characters per token; `0` disables it. |
 | `MAX_PROMPT_CHARS` | `0` | Serialized character budget; the stricter nonzero response budget wins. |
 | `TOOL_RESULT_LIMITS` | `{}` | JSON map of per-tool result-count limits; missing entries use tool defaults. |
-| `TOOL_QUERY_TIMEOUTS` | `{}` | JSON map of per-statement read ceilings in seconds, enforced for Neo4j/Nornic. `0` disables an applicable ceiling. |
+| `TOOL_QUERY_TIMEOUTS` | `{}` | JSON map of per-statement read ceilings in seconds, enforced for Neo4j/Nornic/Relate. `0` disables an applicable ceiling. |
 
 Read-timeout resolution uses a tool-specific configured value, then a built-in tool ceiling where defined, then the configured `default`, then the general built-in ceiling. Output limits constrain serialized responses, not native query memory. See [operating notes](mcp-operating-notes.md#memory-response-limits-and-ownership).
 

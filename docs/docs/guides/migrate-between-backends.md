@@ -15,7 +15,7 @@ source with the engine's normal backup procedure before starting. Opening the
 source through CGC can apply normal schema compatibility updates.
 
 Install CGC and the relevant database drivers. For an embedded backend
-(`kuzudb`, `ladybugdb`, or `falkordb`), supply the exact source and target paths.
+(`relate`, `kuzudb`, `ladybugdb`, or `falkordb`), supply the exact source and target paths.
 The source must exist, and the paths must be separate, including through
 symlinks. Storage formats are engine-specific: pointing LadybugDB at an existing
 KuzuDB store does not migrate it.
@@ -47,6 +47,19 @@ cgc bundle migrate ./graph-to-neo4j.cgc \
   --from ladybugdb --source-path /data/cgc/ladybugdb \
   --to neo4j
 ```
+
+To move an existing KuzuDB graph to Relate, use a new target directory:
+
+```bash
+cgc bundle migrate ./graph-to-relate.cgc \
+  --from kuzudb --source-path /data/cgc/kuzudb \
+  --to relate --target-path /data/cgc/relate
+```
+
+Relate is installed by default on Windows and Python 3.10/3.11; on Linux/macOS
+with Python 3.12+, install `codegraphcontext[relate]` first. Changing the default
+backend alone preserves existing context choices and does not perform this migration.
+See the [Relate guide](relate.md) for storage and process ownership.
 
 The output must be a new `.cgc` file outside both embedded database paths. An
 existing bundle is never overwritten. Migration copies the complete graph and

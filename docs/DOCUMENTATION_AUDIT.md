@@ -1,14 +1,15 @@
 # Documentation Audit and Update Plan
 
-Reviewed on **5 December 2026** against source commit **`b5334ea5407be4f7356bf99485b953c5cc7afc70`**, package version **0.6.13**. The repository's `main` head was checked again before preparing the changes.
+Reviewed on **5 December 2026**, package version **0.6.13**. The original review used **`b5334ea5407be4f7356bf99485b953c5cc7afc70`**; the Relate follow-up uses the implementation from [PR #1972](https://github.com/CodeGraphContext/CodeGraphContext/pull/1972), merged into `main` as **`13453cc2065d3e1da03cbbdf904331ae66fa637f`**, following the Windows/Relate integration **`2efc56e63978ab85652974aa1a2db79d19115870`**.
 
-Scope: README, published documentation navigation, website setup/features/cookbook/resource links, and maintained repository guides. Relate is excluded from this update, as requested. Runtime backend selection and parser behavior are unchanged.
+Scope: README, published documentation navigation, website setup/features/cookbook/resource links, and maintained repository guides, including Relate setup and the platform/Python default matrix. The draft is based on the merged implementation, so its Windows and Python 3.10/3.11 documentation matches the code. Runtime backend selection and parser behavior are unchanged by this documentation diff.
 
 ## Changes and acceptance evidence
 
 | Priority | Finding | Implemented change | Acceptance evidence |
 | --- | --- | --- | --- |
-| P0 | README repeated setup flows, omitted newer languages, and mixed unconditional defaults with platform fallbacks. | One quickstart; all current Python parser keys; six backend identifiers with conditional availability. | Language/extension table checked against `GraphBuilder.parsers`; README/backend list checked against configuration validators. |
+| P0 | README repeated setup flows, omitted newer languages, and mixed unconditional defaults with platform fallbacks. | One quickstart; all current Python parser keys; seven backend identifiers with conditional availability. | Language/extension table checked against `GraphBuilder.parsers`; README/backend list checked against configuration validators. |
+| P0 | Relate integration and its new Python defaults overlapped this draft. | Relate setup, paths, migration, ownership, and matching default matrices in README, guides, and website. Generated configuration reference evaluates the source policy across platforms/Python groups. | Strict build and focused defaults/packaging/catalog checks; new contexts and saved selections are distinguished. |
 | P0 | Some CLI examples used incorrect option placement, watcher lifecycle, substring/regex descriptions, or outdated aliases. | Correct root-option placement; foreground watcher guidance; `update`, diagrams, simulation, bundle commands, and shortcuts. | Installed help inspected; 14 CLI smoke checks on a real isolated Kuzu store. |
 | P0 | MCP setup used a fixed obsolete tool count and mixed incompatible client schemas. | Runtime discovery and generated schemas; local launch, uvx, Cursor/Claude-style and VS Code editor-managed examples; current vendor references. | Cookbook inputs validated against the source registry; setup/README regression tests pass. |
 | P0 | Bundle guide included fabricated download examples and labeled implemented operations as future work. | Current inspect/verify/diff/merge/sign/encrypt/migrate workflows; actual registry discovery; documented `--wait` limitation. | Real export, inspection, verification, self-diff, import, and imported-symbol query passed. |
@@ -39,7 +40,9 @@ The GitHub README, website, documentation homepage, and published documentation 
 
 The canonical website, explorer, contributing and privacy routes, Glama listing, Discord invite API, and current Cursor/VS Code/OpenCode reference destinations were checked separately. External service availability is not asserted by the offline CI checker.
 
-## Validation
+## Original refresh validation
+
+The following evidence was collected before the Relate follow-up. Follow-up checks are recorded separately below.
 
 | Check | Result |
 | --- | --- |
@@ -55,8 +58,25 @@ The canonical website, explorer, contributing and privacy routes, Glama listing,
 | Complete `fast` unit/integration run | Started and progressed into integration tests; stalled at `test_analyze_complexity_ci.py::test_json_output_is_pure_and_parseable`. No full-suite pass is claimed. The README regression found earlier in that run was corrected and its suite rerun successfully. |
 | Local browser preview | Browser loopback returned an authentication response rather than the local preview. Public-page review and local build/link validation were completed; no rendered-preview pass is claimed. |
 
+## Relate follow-up validation
+
+Run on Linux with Python **3.11.18** against the combined documentation branch:
+
+| Check | Result |
+| --- | --- |
+| Strict MkDocs build | Passed in the working environment and in a separate environment with only MkDocs Material/jsonschema, without installing CGC or native drivers. |
+| Offline documentation checker | Passed: 44 documents, 1,981 references, 12 schema-valid cookbook examples, 27 parser keys, seven backends. |
+| Catalog, default-selection, packaging and Relate adapter tests | 64 passed. The policy/packaging tests simulate Windows, Linux and macOS across Python 3.10–3.14; this is not a native execution claim for every platform. |
+| README/pipx/setup regression tests | 18 passed. |
+| Real Relate application checks | 2 passed: fresh CLI indexing/reopen/query with no database override or saved configuration, and stable indexed caller/call-chain results. |
+| Website production build and summary-provider tests | Build passed; all 16 tests passed. Existing dependency/chunk warnings remain. |
+| Full TypeScript check | The same five existing diagnostics remain in unchanged `DemoSection.tsx`, `PRReviewer.tsx`, and `parser.worker.ts`; no new diagnostics. |
+| Python lint and whitespace | Passed for the documentation generator/checker/tests and staged diff. |
+
+The broader fast suite was not rerun for this documentation follow-up. The original run's limitation above still applies.
+
 ## Publishing and follow-up
 
 The source changes are prepared for review on a documentation branch. The existing `main` workflows publish the technical documentation; the website's configured hosting integration publishes its frontend. A branch or successful local build does not update the live sites.
 
-After merge, verify the new cookbook and defaults pages, navigation/search, setup links, database descriptions, and website privacy/setup copy on the public hosts. Relate documentation should be added with its actual implementation and supported-platform evidence in the later integration change.
+PR #1972 is merged, so this draft targets `main` without a pending implementation dependency. After merge, verify the new cookbook/defaults/Relate pages, navigation/search, setup links, platform/Python matrices, and website privacy/setup copy on the public hosts.

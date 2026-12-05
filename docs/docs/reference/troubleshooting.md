@@ -7,12 +7,13 @@ Start with `cgc version`, the actual backend, the failing command/tool arguments
 - **`cgc` is not found:** check the active environment and scripts directory. Use `command -v cgc` on Unix or `where cgc` in Windows Command Prompt. An IDE may need the absolute executable path.
 - **Native driver missing:** reinstall CGC with its declared dependency constraints. Kuzu is excluded on macOS/Windows with Python 3.14+; use a supported environment or available LadybugDB rather than assuming a local C++ build is required.
 - **FalkorDB Lite unavailable:** it requires Unix and Python 3.12+. A requested engine can fall back to KuzuDB, LadybugDB, or configured servers. Inspect startup diagnostics and `cgc doctor`.
+- **Relate default or native driver missing:** Relate is included and selected on Windows and Python 3.10/3.11. On Linux/macOS with Python 3.12+, install `pip install 'codegraphcontext[relate]'` before explicitly selecting it. If the native library or store fails to open, CGC reports the error without changing engines. Check the [Relate guide](../guides/relate.md) for wheel availability and `RELATE_PATH`. Existing saved KuzuDB contexts keep their backend; use [bundle migration](../guides/migrate-between-backends.md) to move their data.
 - **No backend available:** check installed drivers, compatible native libraries, and configured server credentials. See [backend setup](../concepts/backends.md).
 - **Connection refused or authentication failed:** confirm the selected server is running and its URI, port, user, password, and TLS settings match. Use `NEO4J_USERNAME`, not `NEO4J_USER`.
 
 ## Embedded-store locks and memory
 
-A running MCP server, gateway, or watcher can own the database. Independent processes must not open the same embedded store. Stop the owner cleanly, or query through its interface. Supported POSIX `list`/`stats` commands can delegate to a matching local gateway; other commands do not gain general write delegation.
+A running MCP server, gateway, or watcher can own the database. Stop the writer cleanly before opening a competing writer, or query through its interface. Pure-read Relate commands can open a snapshot beside its single writer; Kuzu/Ladybug stores require one owning process. Supported POSIX `list`/`stats` commands can delegate to a matching local gateway; other commands do not gain general write delegation.
 
 `CGC_EMBEDDED_BUFFER_POOL_MB` defaults to `4096` MiB for Kuzu/Ladybug. It controls the native buffer pool, not total process memory. For memory failures, record the engine version, pool, repository shape, and failing query; bound traversal depth and avoid assuming an output limit bounds native memory. See [operating notes](mcp-operating-notes.md#memory-response-limits-and-ownership).
 
