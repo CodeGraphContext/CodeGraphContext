@@ -291,8 +291,8 @@ class CodeFinder:
         """Read driver for the active graph (set via graph_name params), or default.
 
         CodeFinder only reads. On Neo4j/Nornic every statement carries the
-        current tool's time ceiling (core/read_timeout.py); other backends get
-        the manager's driver unchanged.
+        current tool's time ceiling (core/read_timeout.py). Relate uses its
+        native statement timeout; other backends keep their existing driver.
         """
         return read_driver(self.db_manager, self._graph_context.get())
 
@@ -788,15 +788,15 @@ class CodeFinder:
             if path:
                 params["path"] = path
                 result = session.run(f"""
-                    MATCH (caller)-[call:CALLS|HEURISTIC_CALLS]->(target {{name: $function_name, path: $path}})
+                    MATCH (caller)-[call_edge:CALLS|HEURISTIC_CALLS]->(target {{name: $function_name, path: $path}})
                     WHERE (target:Function OR target:Class) AND (caller:Function OR caller:Class OR caller:File) {repo_filter}
                     OPTIONAL MATCH (caller_file:File)-[:CONTAINS]->(caller)
                     RETURN DISTINCT
                         caller.name as caller_function,
                         COALESCE(caller.path, caller_file.path) as caller_file_path,
                         caller.line_number as caller_line_number,
-                        call.line_number as call_line_number,
-                        call.args as call_args,
+                        call_edge.line_number as call_line_number,
+                        call_edge.args as call_args,
                         caller.is_dependency as caller_is_dependency,
                         target.path as target_file_path
                 ORDER BY caller_is_dependency ASC, caller_file_path, caller_line_number
@@ -806,15 +806,15 @@ class CodeFinder:
                 results = result.data()
             else:
                 result = session.run(f"""
-                    MATCH (caller)-[call:CALLS|HEURISTIC_CALLS]->(target {{name: $function_name}})
+                    MATCH (caller)-[call_edge:CALLS|HEURISTIC_CALLS]->(target {{name: $function_name}})
                     WHERE (target:Function OR target:Class) AND (caller:Function OR caller:Class OR caller:File) {repo_filter}
                     OPTIONAL MATCH (caller_file:File)-[:CONTAINS]->(caller)
                     RETURN DISTINCT
                         caller.name as caller_function,
                         COALESCE(caller.path, caller_file.path) as caller_file_path,
                         caller.line_number as caller_line_number,
-                        call.line_number as call_line_number,
-                        call.args as call_args,
+                        call_edge.line_number as call_line_number,
+                        call_edge.args as call_args,
                         caller.is_dependency as caller_is_dependency,
                         target.path as target_file_path
                 ORDER BY caller_is_dependency ASC, caller_file_path, caller_line_number
@@ -838,7 +838,7 @@ class CodeFinder:
                 params["absolute_file_path"] = absolute_file_path
                 result = session.run(f"""
                     MATCH (caller:Function {{name: $function_name, path: $absolute_file_path}})
-                    MATCH (caller)-[call:CALLS|HEURISTIC_CALLS]->(called)
+                    MATCH (caller)-[call_edge:CALLS|HEURISTIC_CALLS]->(called)
                     WHERE (called:Function OR called:Class)
                       AND (called.path STARTS WITH $repo_path OR $repo_path IS NULL)
                     OPTIONAL MATCH (called_file:File)-[:CONTAINS]->(called)
@@ -848,15 +848,15 @@ class CodeFinder:
                         called.line_number as called_line_number,
                         called.docstring as called_docstring,
                         called.is_dependency as called_is_dependency,
-                        call.line_number as call_line_number,
-                        call.args as call_args,
-                        call.full_call_name as full_call_name
+                        call_edge.line_number as call_line_number,
+                        call_edge.args as call_args,
+                        call_edge.full_call_name as full_call_name
                     ORDER BY called_is_dependency ASC, called_function
                     {limit_clause}
                 """, **params)
             else:
                 result = session.run(f"""
-                    MATCH (caller:Function {{name: $function_name}})-[call:CALLS|HEURISTIC_CALLS]->(called)
+                    MATCH (caller:Function {{name: $function_name}})-[call_edge:CALLS|HEURISTIC_CALLS]->(called)
                     WHERE (called:Function OR called:Class)
                       AND (called.path STARTS WITH $repo_path OR $repo_path IS NULL)
                     OPTIONAL MATCH (called_file:File)-[:CONTAINS]->(called)
@@ -866,9 +866,9 @@ class CodeFinder:
                         called.line_number as called_line_number,
                         called.docstring as called_docstring,
                         called.is_dependency as called_is_dependency,
-                        call.line_number as call_line_number,
-                        call.args as call_args,
-                        call.full_call_name as full_call_name
+                        call_edge.line_number as call_line_number,
+                        call_edge.args as call_args,
+                        call_edge.full_call_name as full_call_name
                     ORDER BY called_is_dependency ASC, called_function
                     {limit_clause}
                 """, **params)
@@ -945,6 +945,8 @@ class CodeFinder:
     
     def find_class_hierarchy(self, class_name: str, path: Optional[str] = None, repo_path: Optional[str] = None) -> Dict[str, Any]:
         """Find class inheritance relationships using INHERITS relationships"""
+        if path:
+            path = Path(path).resolve().as_posix()
         repo_path = self._repo_path_prefix(repo_path)
         with self.driver.session() as session:
             repo_filter = "AND parent.path STARTS WITH $repo_path" if repo_path else ""
@@ -1241,7 +1243,13 @@ class CodeFinder:
                 function_name, Path(path).as_posix() if path else None, False, _sanitize_depth(depth))
 
     def find_function_call_chain(self, start_function: str, end_function: str, max_depth: int = 5, start_file: Optional[str] = None, end_file: Optional[str] = None, repo_path: Optional[str] = None, limit: Optional[int] = None) -> List[Dict]:
+        """Find call chains between two functions"""
         from .bounded_calls import CallTraversal, traversal_budget
+
+        if start_file:
+            start_file = Path(start_file).resolve().as_posix()
+        if end_file:
+            end_file = Path(end_file).resolve().as_posix()
         with self.driver.session() as session:
             return CallTraversal(session, self._repo_path_prefix(repo_path), traversal_budget()).chains(
                 start_function, end_function, _sanitize_depth(max_depth), start_file, end_file, limit or 500)
@@ -1366,6 +1374,8 @@ class CodeFinder:
     
     def find_variable_usage_scope(self, variable_name: str, path: Optional[str] = None, repo_path: Optional[str] = None) -> Dict[str, Any]:
         """Find the scope and usage patterns of a variable, optional file path filtering"""
+        if path:
+            path = Path(path).as_posix()
         repo_path = self._repo_path_prefix(repo_path)
         with self.driver.session() as session:
             repo_filter = "AND var.path STARTS WITH $repo_path" if repo_path else ""
@@ -1673,6 +1683,8 @@ class CodeFinder:
     def get_cyclomatic_complexity(self, function_name: str, path: Optional[str] = None, repo_path: Optional[str] = None, graph_name: str = None) -> Optional[Dict]:
         self._graph_context.set(graph_name)
         """Get the cyclomatic complexity of a function."""
+        if path:
+            path = Path(path).as_posix()
         repo_path = self._repo_path_prefix(repo_path)
         with self.driver.session() as session:
             repo_filter = "AND f.path STARTS WITH $repo_path" if repo_path else ""
@@ -1726,6 +1738,7 @@ class CodeFinder:
 
     def find_most_complex_functions_in_file(self, file_path: str, limit: Optional[int] = 20, repo_path: Optional[str] = None) -> List[Dict]:
         """Find the most complex functions in a specific file (limit=None = all)."""
+        file_path = Path(file_path).as_posix()
         repo_path = self._repo_path_prefix(repo_path)
         with self.driver.session() as session:
             repo_filter = "AND f.path STARTS WITH $repo_path" if repo_path else ""

@@ -15,7 +15,6 @@ from watchdog.events import FileSystemEventHandler
 if typing.TYPE_CHECKING:
     from pathspec import PathSpec
     from ..tools.graph_builder import GraphBuilder
-    from ..core.jobs import JobManager
 
 from .cgcignore import build_ignore_spec
 from ..tools.indexing.constants import DEFAULT_IGNORE_PATTERNS
@@ -63,6 +62,14 @@ class RepositoryEventHandler(FileSystemEventHandler):
         self.all_file_data = []
         self.imports_map = {}
         self._resolution_cache = {}
+
+        # GraphBuilder initializes the schema; every watch mode also needs a
+        # Repository before sync or live updates can attach files to it (#599).
+        self.graph_builder.add_repository_to_graph(
+            self.repo_path,
+            is_dependency=False,
+            preserve_existing=sync_on_start or not perform_initial_scan,
+        )
 
         if sync_on_start:
             self.synchronize_with_disk()
@@ -113,13 +120,15 @@ class RepositoryEventHandler(FileSystemEventHandler):
 
         return ignore_spec.match_file(rel)
 
-    def _is_supported_code_file(self, path: str | Path) -> bool:
+    def _is_supported_code_path(self, path: str | Path) -> bool:
         path_obj = Path(path)
         return (
-            path_obj.is_file()
-            and path_obj.suffix in self.graph_builder.parsers
+            path_obj.suffix in self.graph_builder.parsers
             and not self._should_ignore(path_obj)
         )
+
+    def _is_supported_code_file(self, path: str | Path) -> bool:
+        return Path(path).is_file() and self._is_supported_code_path(path)
 
     def _iter_supported_files(self) -> list[Path]:
         from ..tools.indexing.discovery import discover_files_to_index
@@ -150,8 +159,6 @@ class RepositoryEventHandler(FileSystemEventHandler):
 
         repo_name = self.repo_path.name
         repo_path_str = self.repo_path.resolve().as_posix()
-
-        self.graph_builder.add_repository_to_graph(self.repo_path, is_dependency=False)
 
         for fd in self.all_file_data:
             self.graph_builder.add_file_to_graph(
@@ -442,7 +449,7 @@ class RepositoryEventHandler(FileSystemEventHandler):
             self._debounce(event.src_path, lambda: self._handle_modification(event.src_path))
 
     def on_deleted(self, event):
-        if not event.is_directory:
+        if not event.is_directory and self._is_supported_code_path(event.src_path):
             self._debounce(event.src_path, lambda: self._handle_modification(event.src_path))
 
     def on_moved(self, event):
@@ -454,9 +461,10 @@ class RepositoryEventHandler(FileSystemEventHandler):
         # refactoring session or a `git checkout` between branches accumulated
         # them indefinitely until find_callers started returning dead paths.
         src_path = getattr(event, "src_path", None)
-        if src_path:
+        if src_path and self._is_supported_code_path(src_path):
             self._debounce(src_path, lambda: self._handle_removal(src_path))
-        self._debounce(event.dest_path, lambda: self._handle_modification(event.dest_path))
+        if self._is_supported_code_path(event.dest_path):
+            self._debounce(event.dest_path, lambda: self._handle_modification(event.dest_path))
 
     def _handle_removal(self, path_str):
         """Remove a renamed-away path and recompute consumers of its definitions."""

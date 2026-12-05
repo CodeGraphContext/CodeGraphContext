@@ -27,7 +27,7 @@ const features = [
   {
     icon: Terminal,
     title: "Interactive Setup",
-    description: "User-friendly command-line wizard for easy setup. FalkorDB Lite is default (Unix and WSL), with Neo4j available via Docker or native installation.",
+    description: "User-friendly command-line wizard for easy setup. Relate is default on Windows; FalkorDB Lite is default on Linux/macOS and WSL, with Neo4j available via Docker or native installation.",
     color: "graph-node-1"
   }
 ];

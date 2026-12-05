@@ -9,7 +9,9 @@ later request until it finished.
 ``read_driver(db_manager, graph_name)`` is the one way a read path gets a
 driver. For Neo4j-protocol backends (``neo4j``, ``nornic``) it returns a proxy
 that sends every string statement as ``neo4j.Query(text, timeout=T)``; the
-server then aborts the transaction after *T* seconds. Every other backend gets
+server then aborts the transaction after *T* seconds. Relate applies the ceiling
+through its native ``statement_timeout`` on the connection owner thread.
+Every other backend gets
 the manager's own driver back unchanged: Kùzu, LadybugDB and FalkorDB have no
 per-statement timeout in their drivers, and their session wrappers do not
 accept ``neo4j.Query``.
@@ -144,10 +146,16 @@ def is_neo4j_driver(driver: Any) -> bool:
 def read_driver(db_manager: Any, graph_name: Optional[str] = None, tool: Optional[str] = None):
     """The manager's driver for read-only queries, with the tool's ceiling applied.
 
-    Returns ``db_manager.get_driver(graph_name)`` itself for backends other
-    than neo4j/nornic, for anything that is not a Neo4j driver, and when the
-    ceiling is 0.
+    Relate returns its native timeout-aware read driver. Neo4j-protocol drivers
+    use the proxy below; other backends keep their existing driver.
     """
+    if _backend_of(db_manager) == "relate":
+        from .database_relate import RelateDBManager
+        from ..utils.tool_limits import get_tool_query_timeout
+
+        if isinstance(db_manager, RelateDBManager):
+            tool = tool if tool is not None else current_tool.get()
+            return db_manager.get_read_driver(graph_name, timeout_s=get_tool_query_timeout(tool), tool=tool)
     driver = db_manager.get_driver(graph_name)
     if _backend_of(db_manager) not in TIMEOUT_BACKENDS or not is_neo4j_driver(driver):
         return driver

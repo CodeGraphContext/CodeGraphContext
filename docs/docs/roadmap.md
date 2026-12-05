@@ -22,12 +22,14 @@ Below is the inventory of features currently implemented, shipped, and operation
 - **`.cgcignore` Filter**: Custom pattern matcher adhering to `.gitignore`-style rules to prevent noise (vendor folders, binaries) from entering the graph database.
 
 ### 1.2 Graph Persistence & Schemas
-- **Database Adapters**: Consistent connection wrappers for 5 backend drivers:
+- **Database Adapters**: Consistent connection wrappers for 7 backend drivers:
   - **FalkorDB Lite**: Local embedded UNIX DB via Redislite.
   - **FalkorDB Remote**: Remote FalkorDB client.
-  - **KuzuDB**: Local embedded relational-graph DB (default for Windows).
+  - **Relate**: Embedded Cypher DB (default for Windows).
+  - **KuzuDB**: Local embedded relational-graph DB (alternative/fallback).
+  - **LadybugDB**: Embedded property-graph alternative.
   - **Neo4j**: Server-side graph database (AuraDB/Docker compatible).
-  - **Nornic DB**: Neo4j-compatible embedded database driver.
+  - **Nornic DB**: Neo4j-compatible Bolt server driver.
 - **Graph Schema**: Schema contracts enforcing 17 node labels (e.g., `Repository`, `File`, `Function`, `Class`, `Variable`, `Interface`, `Enum`, `Parameter`) and 7 relationship types (`CONTAINS`, `CALLS`, `IMPORTS`, `INHERITS`, `IMPLEMENTS`, `HAS_PARAMETER`, `INCLUDES`).
 
 ### 1.3 Query & Analysis (CodeFinder)

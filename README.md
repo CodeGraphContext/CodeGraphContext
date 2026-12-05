@@ -177,7 +177,7 @@ flowchart LR
 -   **Interactive Setup:** A user-friendly command-line wizard for easy setup.
 -   **Dual Mode:** Works as a standalone **CLI toolkit** for developers and as an **MCP server** for AI agents.
 -   **Multi-Language Support:** Parsers for the [languages and formats listed below](#supported-programming-languages), with coverage that varies by language.
--   **Flexible Database Backend:** FalkorDB Lite (Default), KuzuDB, LadybugDB, FalkorDB Remote, Nornic DB, or Neo4j (all platforms via Docker/native).
+-   **Flexible Database Backend:** Relate (default on Windows), FalkorDB Lite (default on Linux/macOS), KuzuDB, LadybugDB, FalkorDB Remote, Nornic DB, or Neo4j.
 
 
 ---
@@ -240,17 +240,29 @@ properties are not yet recorded.
 
 ## Database Options
 
+**Relate:** Included and selected by default on Windows. On Linux/macOS, install
+`pip install 'codegraphcontext[relate]'`, then use
+`cgc --database relate --db-path ./code-graph index ./src` for a persistent,
+in-process Cypher graph. See the [Relate guide](docs/docs/guides/relate.md) and
+[small change-impact demo](examples/relate_impact/README.md).
+
 CodeGraphContext supports multiple graph database backends to suit your environment:
 
-| Feature | KuzuDB | LadybugDB | FalkorDB Lite | Neo4j / Nornic DB |
-| :--- | :--- | :--- | :--- | :--- |
-| **Typical default** | Cross-platform fallback when FalkorDB Lite is unavailable | Optional embedded backend | **Default on Unix** (Python 3.12+, when `falkordblite` is installed) | When explicitly configured via `cgc config db` |
-| **Setup** | Zero-config / Embedded | Zero-config / Embedded | Zero-config / In-process | Docker / External |
-| **Platform** | **All (Windows Native, macOS, Linux)** | **All (Windows Native, macOS, Linux)** | Unix-only (Linux/macOS/WSL) | All Platforms |
-| **Use Case** | Desktop, IDE, Local development | Custom research projects | Specialized Unix development | Enterprise, Massive graphs |
-| **Requirement**| `pip install kuzu` | `pip install ladybug` | `pip install falkordblite` | Neo4j Server / Docker / Nornic Cloud |
-| **Speed** | ⚡ Extremely Fast | ⚡ Fast | 🚀 Scalable | 🌐 Network-dependent |
-| **Persistence**| Yes (to disk) | Yes (to disk) | Yes (to disk) | Yes (server-side) |
+| Backend | Identifier | Default / setup | Platforms |
+| :--- | :--- | :--- | :--- |
+| Relate | `relate` | **Windows default**; use the `relate` extra elsewhere | Windows x86-64, Linux x86-64/ARM64, macOS ARM64 wheels |
+| FalkorDB Lite | `falkordb` | **Linux/macOS default**, Python 3.12+ | Linux/macOS/WSL |
+| KuzuDB | `kuzudb` | Embedded alternative/fallback | Compatible native wheels; excluded on Windows/macOS Python 3.14+ |
+| LadybugDB | `ladybugdb` | Embedded alternative/fallback | Compatible native library required |
+| FalkorDB Remote | `falkordb-remote` | Configure `FALKORDB_HOST` | Redis-compatible graph server |
+| Neo4j | `neo4j` | Configure `NEO4J_*` or `cgc neo4j setup` | Bolt server |
+| Nornic DB | `nornic` | Configure `NORNIC_*` | Neo4j-compatible Bolt server |
+
+All backends support persistent code graphs through the same CLI and MCP tools.
+Saved backend selections and existing contexts are preserved. Relate allows one
+writer per directory; pure-read commands can open snapshots beside it. Its graph
+must fit in memory. See [backend details](docs/docs/concepts/backends.md) and the
+[reproducible timing suite](benchmarks/databases/README.md) to measure indexing and queries.
 
 Embedded KuzuDB/LadybugDB default to a **4 GiB** buffer pool (`CGC_EMBEDDED_BUFFER_POOL_MB`). Set that env var to another MiB value, or `0` for the library default (~80% of system RAM).
 
@@ -320,7 +332,8 @@ _If you’re using CodeGraphContext in your project, feel free to open a PR and 
 
 3.  **Database Setup (Automatic):**
     CodeGraphContext uses an embedded graph database by default.
-    - **FalkorDB Lite:** Default backend.
+    - **Relate:** Default on Windows, installed automatically.
+    - **FalkorDB Lite:** Default on Linux/macOS with Python 3.12+.
     - **KuzuDB:** Cross-platform embedded backend.
     - **Neo4j:** Run `codegraphcontext neo4j setup` to use an external server.
 

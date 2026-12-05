@@ -28,7 +28,7 @@ _RECORD_LIMIT = 4096
 _RESPONSE_LIMIT = 4 * 1024 * 1024
 _HEX = re.compile(r"[0-9a-f]{64}\Z")
 _SHORT_HEX = re.compile(r"[0-9a-f]{32}\Z")
-_SUPPORTED = {"ladybugdb", "kuzudb"}
+_SUPPORTED = {"ladybugdb", "kuzudb", "relate"}
 _CONNECT_TIMEOUT = 0.3
 _READ_TIMEOUT = 5.0
 

@@ -166,9 +166,11 @@ class CallTraversal:
             batch = self.session.run(
                 f"UNWIND $frontier AS k MATCH {pattern} WHERE {line_filter}AND {occurrence_filter}"
                 f"{repo_filter}"
-                f"RETURN DISTINCT a, b, r, {a_line} AS al, {b_line} AS bl, {a_occ} AS ao, {b_occ} AS bo "
+                f"RETURN DISTINCT a, b, {a_line} AS al, {b_line} AS bl, {a_occ} AS ao, {b_occ} AS bo, "
+                "r.line_number AS call_line, r.args AS call_args, "
+                "r.args_key AS call_args_key, r.full_call_name AS call_name "
                 "ORDER BY a.path, a.name, al, ao, b.path, b.name, bl, bo, "
-                "coalesce(r.line_number, -1), coalesce(r.args_key, ''), coalesce(r.full_call_name, '') "
+                "coalesce(call_line, -1), coalesce(call_args_key, ''), coalesce(call_name, '') "
                 "LIMIT $limit",
                 **params,
             ).data()
@@ -183,13 +185,9 @@ class CallTraversal:
                     props(r["b"]).get("name") or "",
                     r["bl"],
                     r["bo"],
-                    (
-                        props(r["r"]).get("line_number")
-                        if props(r["r"]).get("line_number") is not None
-                        else -1
-                    ),
-                    props(r["r"]).get("args_key") or "",
-                    props(r["r"]).get("full_call_name") or "",
+                    r["call_line"] if r["call_line"] is not None else -1,
+                    r["call_args_key"] or "",
+                    r["call_name"] or "",
                 ),
             )[: limit + 1]
         for r in rows[:limit]:
@@ -217,7 +215,13 @@ class CallTraversal:
             following = set()
             for r in rows:
                 a, b = identity(r["a"]), identity(r["b"])
-                rel = props(r["r"])
+                # Neo4j Result.data() drops properties from relationship objects.
+                rel = {
+                    "line_number": r["call_line"],
+                    "args": r["call_args"],
+                    "args_key": r["call_args_key"],
+                    "full_call_name": r["call_name"],
+                }
                 key = a, b, repr(sorted(rel.items()))
                 if key not in seen:
                     seen.add(key)

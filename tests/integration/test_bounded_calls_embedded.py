@@ -75,6 +75,23 @@ try:
         assert {'object_hop','trait_hop'} <= {row['caller_name'] for row in incoming}
         chains_with_hops = public.find_function_call_chain('top','target',2)
         assert {'object_hop','trait_hop'} <= {row['function_chain'][1]['name'] for row in chains_with_hops}
+        # Parallel call sites must remain distinguishable through every driver.
+        for name in ['parallel_top', 'parallel_mid', 'parallel_end']:
+            s.run('CREATE (:Function {uid:$name, name:$name, path:$path, line_number:1})', name=name, path='/parallel/'+name)
+        for caller, callee, line, arg in [
+            ('parallel_top', 'parallel_mid', 10, 'first'),
+            ('parallel_top', 'parallel_mid', 20, 'second'),
+            ('parallel_mid', 'parallel_end', 30, 'last'),
+        ]:
+            s.run('MATCH (a:Function {name:$caller}), (b:Function {name:$callee}) CREATE (a)-[:CALLS {line_number:$line, args:$args, args_key:$arg, full_call_name:$callee}]->(b)',
+                  caller=caller, callee=callee, line=line, args=[arg], arg=arg)
+        parallel = public.find_all_callees('parallel_top', depth=2)
+        assert sorted(row['line'] for row in parallel) == [10, 20, 30]
+        reverse_parallel = public.find_all_callers('parallel_end', depth=2)
+        assert sorted(row['line'] for row in reverse_parallel) == [10, 20, 30]
+        chains = public.find_function_call_chain('parallel_top', 'parallel_end', 2)
+        assert len(chains) == 2
+        assert sorted((row['call_details'][0]['call_line'], row['call_details'][0]['args']) for row in chains) == [(10, ['first']), (20, ['second'])]
         # Actual relationship envelopes must carry metadata through all aliases.
         old_budget = os.environ.get('CGC_CALL_TRAVERSAL_BUDGET')
         os.environ['CGC_CALL_TRAVERSAL_BUDGET'] = '1'

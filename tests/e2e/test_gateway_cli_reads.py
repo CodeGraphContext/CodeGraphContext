@@ -1,5 +1,6 @@
-"""Real CLI processes sharing a gateway-owned on-disk Ladybug database."""
+"""Real CLI processes sharing a gateway-owned embedded database."""
 
+import importlib.util
 import os
 import re
 import socket
@@ -33,6 +34,11 @@ with patch.object(pathlib.Path, 'home', return_value=pathlib.Path(os.environ['CG
             session.run('CREATE (:Module {name: $name})', name='fixture-module')
             session.run('MATCH (f:File), (m:Module) CREATE (f)-[:IMPORTS]->(m)')
         manager.close_driver()
+    elif sys.argv[1] == 'empty':
+        from codegraphcontext.core import get_database_manager
+        manager = get_database_manager(db_path=os.environ['CGC_RUNTIME_DB_PATH'])
+        manager.get_driver()
+        manager.close_driver()
     else:
         from codegraphcontext.cli.main import app
         sys.argv = ['cgc'] + sys.argv[1:]
@@ -46,8 +52,13 @@ def _plain(output):
 
 @pytest.mark.skipif(os.name != "posix", reason="Gateway discovery uses POSIX owner-only state files")
 @pytest.mark.parametrize("with_data", [True, False])
-def test_cli_reads_while_real_gateway_owns_ladybug(tmp_path, with_data):
-    pytest.importorskip("ladybug")
+@pytest.mark.parametrize("backend,module", [("ladybugdb", "ladybug"), ("relate", "relate")])
+def test_cli_reads_while_real_gateway_owns_embedded_store(tmp_path, with_data, backend, module):
+    # Check availability without importing: the CLI, seed and gateway all run
+    # in child processes, and importing ladybug here would load a second
+    # embedded native library into a pytest process that may already hold kuzu.
+    if importlib.util.find_spec(module) is None:
+        pytest.skip(f"{module} is not installed")
     config_home = tmp_path / "config-home"
     config_home.mkdir()
     repo = tmp_path / "fixture-repo"
@@ -57,7 +68,7 @@ def test_cli_reads_while_real_gateway_owns_ladybug(tmp_path, with_data):
         "CGC_TEST_CONFIG_HOME": str(config_home),
         "CGC_TEST_REPO": repo.as_posix(),
         "CGC_RUNTIME_DB_PATH": str(tmp_path / "graph"),
-        "CGC_RUNTIME_DB_TYPE": "ladybugdb",
+        "CGC_RUNTIME_DB_TYPE": backend,
         "CGC_EMBEDDED_BUFFER_POOL_MB": "2048",
         "CGC_API_KEY": "disposable-gateway-test-key",
         "NO_COLOR": "1",
@@ -74,6 +85,9 @@ def test_cli_reads_while_real_gateway_owns_ladybug(tmp_path, with_data):
     if with_data:
         seeded = cli("seed")
         assert seeded.returncode == 0, seeded.stdout + seeded.stderr
+    else:
+        empty = cli("empty")
+        assert empty.returncode == 0, empty.stdout + empty.stderr
     commands = [("list",), ("stats",), ("stats", str(repo)), ("stats", str(repo / "missing"))]
     direct = {}
     for command in commands:

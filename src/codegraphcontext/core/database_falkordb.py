@@ -252,14 +252,15 @@ class FalkorDBManager:
                         error_logger(f"Failed to initialize FalkorDB: {e}")
                         raise
 
-        if graph_name not in self._graphs:
-            with self._lock:
-                if graph_name not in self._graphs:
-                    self._graphs[graph_name] = self._driver.select_graph(graph_name)
-                    info_logger(f"Selected graph: {graph_name}")
+        with self._lock:
+            graph = self._graphs.get(graph_name)
+            if graph is None:
+                graph = self._driver.select_graph(graph_name)
+                self._graphs[graph_name] = graph
+                info_logger(f"Selected graph: {graph_name}")
 
         # Return a wrapper that provides Neo4j-like session interface
-        return FalkorDBDriverWrapper(self._graphs[graph_name])
+        return FalkorDBDriverWrapper(graph)
 
     def _ensure_server_running(self):
         """Starts the FalkorDB worker subprocess if not reachable."""
@@ -433,20 +434,21 @@ class FalkorDBManager:
 
     def close_driver(self, *, teardown: bool = False):
         """Closes the connection. Pass teardown=True to stop the worker subprocess."""
-        if self._driver is not None:
-            info_logger("Closing FalkorDB Lite connection")
-            # Dropping the reference alone leaks the underlying redis
-            # connection pool: `connected_clients` on the server grew by one
-            # per get_driver()/close_driver() cycle and never came back down,
-            # which in a long-running MCP server that switches contexts trends
-            # toward the redis `maxclients` limit.
-            self._disconnect_pool(self._driver)
-            self._driver = None
-            self._graph = None
-            self._graphs = {}
-        if teardown:
-            self.shutdown()
-            FalkorDBManager._failed_configurations.discard(self._configuration_key)
+        with self._lock:
+            if self._driver is not None:
+                info_logger("Closing FalkorDB Lite connection")
+                # Dropping the reference alone leaks the underlying redis
+                # connection pool: `connected_clients` on the server grew by one
+                # per get_driver()/close_driver() cycle and never came back down,
+                # which in a long-running MCP server that switches contexts trends
+                # toward the redis `maxclients` limit.
+                self._disconnect_pool(self._driver)
+                self._driver = None
+                self._graph = None
+                self._graphs = {}
+            if teardown:
+                self.shutdown()
+                FalkorDBManager._failed_configurations.discard(self._configuration_key)
 
     @staticmethod
     def _disconnect_pool(driver) -> None:
