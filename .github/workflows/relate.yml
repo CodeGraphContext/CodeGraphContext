@@ -17,13 +17,35 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
+            python: "3.10"
+            extras: dev
+          - os: ubuntu-latest
+            python: "3.11"
+            extras: dev
+          - os: ubuntu-latest
             python: "3.12"
+            extras: dev,relate
           - os: ubuntu-latest
             python: "3.14"
+            extras: dev,relate
+          - os: macos-latest
+            python: "3.10"
+            extras: dev
+          - os: macos-latest
+            python: "3.11"
+            extras: dev
           - os: macos-latest
             python: "3.12"
+            extras: dev,relate
+          - os: windows-latest
+            python: "3.10"
+            extras: dev
+          - os: windows-latest
+            python: "3.11"
+            extras: dev
           - os: windows-latest
             python: "3.12"
+            extras: dev
     runs-on: ${{ matrix.os }}
     env:
       PYTHONUTF8: "1"
@@ -37,7 +59,7 @@ jobs:
           python-version: ${{ matrix.python }}
           cache: pip
       - name: Install backend and test dependencies
-        run: python -m pip install -e ".[dev,relate]"
+        run: python -m pip install -e ".[${{ matrix.extras }}]"
       - name: Require a working native Relate engine
         run: python -c "import relate; c=relate.connect(':memory:'); assert c.execute('RETURN 1 AS n').single()['n']==1; c.close()"
       - name: Prepare parser grammars

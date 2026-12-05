@@ -10,9 +10,9 @@ Explicit backend selection (see ``get_database_manager``):
 
 When neither is set, implicit selection:
 - Remote FalkorDB if ``FALKORDB_HOST`` is set (explicit remote signal).
-- Else **Unix**: FalkorDB Lite when Python 3.12+ and ``falkordblite`` work; else KùzuDB if
-  installed; else Neo4j if credentials exist.
-- Else **Windows**: Relate (installed with CGC on Windows).
+- Else **Windows or Python 3.10/3.11**: Relate (included in the standard install).
+- Else **Unix with Python 3.12+**: FalkorDB Lite when usable, then available KùzuDB
+  or LadybugDB, then configured Neo4j or Nornic.
 """
 import os
 import platform
@@ -206,8 +206,9 @@ def get_database_manager(db_path: Optional[str] = None) -> Union['DatabaseManage
     Selection logic:
     1. Runtime override: ``CGC_RUNTIME_DB_TYPE`` (CLI ``--database``, MCP context).
     2. Configured default: ``DEFAULT_DATABASE`` (``cgc config db …``, CodeGraphContext ``.env``).
-    3. Implicit: ``FALKORDB_HOST`` → remote FalkorDB; else Unix → FalkorDB Lite when available,
-       then KùzuDB; Windows → Relate. Explicit saved choices are preserved.
+    3. Implicit: ``FALKORDB_HOST`` → remote FalkorDB; else Windows or Python 3.10/3.11
+       → Relate; Unix with Python 3.12+ → FalkorDB Lite with existing fallbacks.
+       Explicit saved choices are preserved.
     """
     from codegraphcontext.utils.debug_log import info_logger
 
@@ -307,7 +308,7 @@ def get_database_manager(db_path: Optional[str] = None) -> Union['DatabaseManage
 
     if default_database() == "relate":
         from .database_relate import RelateDBManager
-        info_logger(f"Using Relate (Windows default) at {db_path or 'default path'}")
+        info_logger(f"Using Relate (platform/Python default) at {db_path or 'default path'}")
         return RelateDBManager(db_path=db_path)
 
     # Implicit: FalkorDB Lite on Unix when available (typical embedded default there)

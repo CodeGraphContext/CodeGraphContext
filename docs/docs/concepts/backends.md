@@ -6,7 +6,7 @@ CGC can keep a code graph in a local engine or connect to a graph server. Choose
 
 | Backend | CGC identifier | Deployment | Practical notes |
 | --- | --- | --- | --- |
-| Relate | `relate` | Native in-process Cypher graph | Default on Windows; included in Windows installs. Elsewhere use `pip install 'codegraphcontext[relate]'`. One writer, concurrent read-only snapshots; graph fits in memory. See [Relate](../guides/relate.md). |
+| Relate | `relate` | Native in-process Cypher graph | Default and included on Windows and Python 3.10/3.11. Elsewhere use `pip install 'codegraphcontext[relate]'`. One writer, concurrent read-only snapshots; graph fits in memory. See [Relate](../guides/relate.md). |
 | FalkorDB Lite | `falkordb` | Local engine managed by CGC | Unix, Python 3.12+; requires a usable native worker. |
 | KuzuDB | `kuzudb` | Native in-process property graph | Driver availability depends on Python and platform. CGC excludes Kuzu on macOS/Windows with Python 3.14+. |
 | LadybugDB | `ladybugdb` | Native in-process property graph | Embedded alternative when a compatible native library is available; use CGC's declared package bounds. |
@@ -89,9 +89,9 @@ Use the appropriate authentication and transport settings for your deployment. S
 1. `CGC_RUNTIME_DB_TYPE` selects a per-invocation backend, including CLI `--database` choices.
 2. `DEFAULT_DATABASE` selects the configured default (`cgc config db`).
 3. Without either override, `FALKORDB_HOST` selects remote FalkorDB.
-4. On Windows, CGC uses Relate. On Linux/macOS, it tries usable FalkorDB Lite, available KuzuDB, available LadybugDB, configured Neo4j, then configured Nornic.
+4. On Windows or Python 3.10/3.11, CGC uses Relate. On Linux/macOS with Python 3.12+, it tries usable FalkorDB Lite, available KuzuDB, available LadybugDB, configured Neo4j, then configured Nornic.
 
-New global, named and per-repository contexts use the platform default unless a
+New global, named and per-repository contexts use the platform/Python default unless a
 backend is configured. Existing contexts and saved backend choices retain their
 engine. A backend switch does not automatically migrate existing data; use
 `cgc bundle migrate` with explicit source and target paths.

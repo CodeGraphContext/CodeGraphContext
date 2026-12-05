@@ -11,12 +11,64 @@ import sys
 
 import pytest
 
+from codegraphcontext.core.backend_defaults import default_database
 from codegraphcontext.core.cgc_bundle import CGCBundle
 from codegraphcontext.core.database_relate import RelateDBManager
 from codegraphcontext.core.jobs import JobManager
 from codegraphcontext.core.watcher import RepositoryEventHandler
 from codegraphcontext.tools.code_finder import CodeFinder
 from codegraphcontext.tools.graph_builder import GraphBuilder
+
+
+@pytest.mark.skipif(default_database() != "relate", reason="Relate is not the default on this interpreter")
+def test_fresh_cli_indexes_and_reopens_with_default_relate(tmp_path):
+    """No backend flag or saved settings: exercise the installed default end to end."""
+    pytest.importorskip("relate")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "shop.py").write_text(
+        "def discount(price):\n    return price * 0.9\n\ndef checkout():\n    return discount(100)\n",
+        encoding="utf-8",
+    )
+    config_home = tmp_path / "config-home"
+    config_home.mkdir()
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith(("CGC_", "NEO4J_", "NORNIC_", "FALKORDB_"))
+        and key not in {"DEFAULT_DATABASE", "RELATE_PATH", "KUZUDB_PATH", "LADYBUGDB_PATH"}
+    }
+    env.update(
+        CGC_TEST_CONFIG_HOME=str(config_home),
+        SCIP_INDEXER="false",
+        ENABLE_VECTOR_RESOLVE="false",
+        NO_COLOR="1",
+        PYTHONUTF8="1",
+    )
+    bootstrap = """
+import os, pathlib, sys
+from unittest.mock import patch
+with patch.object(pathlib.Path, 'home', return_value=pathlib.Path(os.environ['CGC_TEST_CONFIG_HOME'])):
+    from codegraphcontext.cli.main import app
+    sys.argv = ['cgc'] + sys.argv[1:]
+    app()
+"""
+    for args, expected in [
+        (["index", str(repo)], None),
+        (["query", "MATCH (f:Function {name: 'discount'}) RETURN f.name AS name"], "discount"),
+        (["analyze", "callers", "discount"], "checkout"),
+    ]:
+        result = subprocess.run(
+            [sys.executable, "-c", bootstrap, *args], cwd=repo, env=env,
+            capture_output=True, text=True, encoding="utf-8", timeout=90,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        if expected:
+            assert expected in result.stdout
+    db_root = config_home / ".codegraphcontext/global/db"
+    assert (db_root / "relate").is_dir()
+    assert not (db_root / "kuzudb").exists()
+    assert not (db_root / "falkordb").exists()
 
 
 def _build(manager, repo):

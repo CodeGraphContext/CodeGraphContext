@@ -128,7 +128,7 @@ def mcp_setup():
     - Cline, RooCode, Amazon Q Developer, Goose
     - OpenCode (prints stdio config + link to vendor docs)
     
-    Uses Relate on Windows and FalkorDB Lite on Linux/macOS by default.
+    Uses Relate on Windows or Python 3.10/3.11 and FalkorDB Lite on Linux/macOS with Python 3.12+ by default.
     """
     console.print("\n[bold cyan]MCP Client Setup[/bold cyan]")
     console.print("Configure your IDE or CLI tool to use CodeGraphContext.\n")
@@ -218,7 +218,7 @@ def neo4j_setup():
     - Hosted (Neo4j AuraDB or remote instance)
     - Connect to existing Neo4j instance
     
-    Note: This is optional. CGC uses Relate on Windows and FalkorDB Lite on Linux/macOS by default.
+    Note: This is optional. CGC uses Relate on Windows or Python 3.10/3.11 and FalkorDB Lite on Linux/macOS with Python 3.12+ by default.
     """
     console.print("\n[bold cyan]Neo4j Database Setup[/bold cyan]")
     console.print("Configure Neo4j database connection for CodeGraphContext.\n")

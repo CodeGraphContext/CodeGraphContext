@@ -180,7 +180,7 @@ class _ConnectionOwner:
 
 
 class RelateDBManager(GraphQueryInterface):
-    """Manage one context's directory store; the default backend on Windows."""
+    """Manage one context's directory store; the default on Windows and Python 3.10/3.11."""
 
     name = "Relate"
 
