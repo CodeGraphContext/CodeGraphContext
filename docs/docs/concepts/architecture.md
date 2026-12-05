@@ -17,8 +17,8 @@ graph TD
 
     subgraph Persistence Layer
         builder --> db_api[Database Abstraction API]
-        db_api --> embedded[Embedded: KuzuDB / LadybugDB / FalkorDB Lite]
-        db_api --> server[Server: Neo4j / FalkorDB Remote]
+        db_api --> embedded[Embedded: Relate / KuzuDB / LadybugDB / FalkorDB Lite]
+        db_api --> server[Server: Neo4j / Nornic / FalkorDB Remote]
     end
 
     subgraph Interface Layer
@@ -50,8 +50,9 @@ The Persistence Layer abstracts database operations so that the engine can inter
 
 - **Database Abstraction API**: A client layer exposing methods to write batch transactions (`write_nodes`, `write_edges`) and query graph relationships via Cypher or native bindings.
 - **Embedded Engines**:
-  - **FalkorDB Lite (Default on Unix)**: Embedded in-memory graph engine when `falkordblite` is installed (Linux/macOS, Python 3.12+).
-  - **KuzuDB (Cross-platform fallback)**: In-process C++ graph engine used automatically on Windows or when FalkorDB Lite is unavailable.
+  - **Relate (Default on Windows)**: In-process Cypher engine, persistent directory stores and read-only snapshots. Other platforms can install the `relate` extra.
+  - **FalkorDB Lite (Default on Linux/macOS)**: Embedded in-memory graph engine when `falkordblite` is installed (Linux/macOS, Python 3.12+).
+  - **KuzuDB (Cross-platform fallback)**: In-process C++ graph engine used as a fallback when FalkorDB Lite is unavailable.
   - **LadybugDB**: SQL-based embedded graph engine designed for concurrent read/write transactions.
 - **Networked Server Engines**:
   - **FalkorDB Remote**: Remote client linking to FalkorDB instances.

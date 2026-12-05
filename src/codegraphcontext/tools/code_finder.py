@@ -291,8 +291,8 @@ class CodeFinder:
         """Read driver for the active graph (set via graph_name params), or default.
 
         CodeFinder only reads. On Neo4j/Nornic every statement carries the
-        current tool's time ceiling (core/read_timeout.py); other backends get
-        the manager's driver unchanged.
+        current tool's time ceiling (core/read_timeout.py). Relate uses its
+        native statement timeout; other backends keep their existing driver.
         """
         return read_driver(self.db_manager, self._graph_context.get())
 
@@ -788,15 +788,15 @@ class CodeFinder:
             if path:
                 params["path"] = path
                 result = session.run(f"""
-                    MATCH (caller)-[call:CALLS|HEURISTIC_CALLS]->(target {{name: $function_name, path: $path}})
+                    MATCH (caller)-[call_edge:CALLS|HEURISTIC_CALLS]->(target {{name: $function_name, path: $path}})
                     WHERE (target:Function OR target:Class) AND (caller:Function OR caller:Class OR caller:File) {repo_filter}
                     OPTIONAL MATCH (caller_file:File)-[:CONTAINS]->(caller)
                     RETURN DISTINCT
                         caller.name as caller_function,
                         COALESCE(caller.path, caller_file.path) as caller_file_path,
                         caller.line_number as caller_line_number,
-                        call.line_number as call_line_number,
-                        call.args as call_args,
+                        call_edge.line_number as call_line_number,
+                        call_edge.args as call_args,
                         caller.is_dependency as caller_is_dependency,
                         target.path as target_file_path
                 ORDER BY caller_is_dependency ASC, caller_file_path, caller_line_number
@@ -806,15 +806,15 @@ class CodeFinder:
                 results = result.data()
             else:
                 result = session.run(f"""
-                    MATCH (caller)-[call:CALLS|HEURISTIC_CALLS]->(target {{name: $function_name}})
+                    MATCH (caller)-[call_edge:CALLS|HEURISTIC_CALLS]->(target {{name: $function_name}})
                     WHERE (target:Function OR target:Class) AND (caller:Function OR caller:Class OR caller:File) {repo_filter}
                     OPTIONAL MATCH (caller_file:File)-[:CONTAINS]->(caller)
                     RETURN DISTINCT
                         caller.name as caller_function,
                         COALESCE(caller.path, caller_file.path) as caller_file_path,
                         caller.line_number as caller_line_number,
-                        call.line_number as call_line_number,
-                        call.args as call_args,
+                        call_edge.line_number as call_line_number,
+                        call_edge.args as call_args,
                         caller.is_dependency as caller_is_dependency,
                         target.path as target_file_path
                 ORDER BY caller_is_dependency ASC, caller_file_path, caller_line_number
@@ -838,7 +838,7 @@ class CodeFinder:
                 params["absolute_file_path"] = absolute_file_path
                 result = session.run(f"""
                     MATCH (caller:Function {{name: $function_name, path: $absolute_file_path}})
-                    MATCH (caller)-[call:CALLS|HEURISTIC_CALLS]->(called)
+                    MATCH (caller)-[call_edge:CALLS|HEURISTIC_CALLS]->(called)
                     WHERE (called:Function OR called:Class)
                       AND (called.path STARTS WITH $repo_path OR $repo_path IS NULL)
                     OPTIONAL MATCH (called_file:File)-[:CONTAINS]->(called)
@@ -848,15 +848,15 @@ class CodeFinder:
                         called.line_number as called_line_number,
                         called.docstring as called_docstring,
                         called.is_dependency as called_is_dependency,
-                        call.line_number as call_line_number,
-                        call.args as call_args,
-                        call.full_call_name as full_call_name
+                        call_edge.line_number as call_line_number,
+                        call_edge.args as call_args,
+                        call_edge.full_call_name as full_call_name
                     ORDER BY called_is_dependency ASC, called_function
                     {limit_clause}
                 """, **params)
             else:
                 result = session.run(f"""
-                    MATCH (caller:Function {{name: $function_name}})-[call:CALLS|HEURISTIC_CALLS]->(called)
+                    MATCH (caller:Function {{name: $function_name}})-[call_edge:CALLS|HEURISTIC_CALLS]->(called)
                     WHERE (called:Function OR called:Class)
                       AND (called.path STARTS WITH $repo_path OR $repo_path IS NULL)
                     OPTIONAL MATCH (called_file:File)-[:CONTAINS]->(called)
@@ -866,9 +866,9 @@ class CodeFinder:
                         called.line_number as called_line_number,
                         called.docstring as called_docstring,
                         called.is_dependency as called_is_dependency,
-                        call.line_number as call_line_number,
-                        call.args as call_args,
-                        call.full_call_name as full_call_name
+                        call_edge.line_number as call_line_number,
+                        call_edge.args as call_args,
+                        call_edge.full_call_name as full_call_name
                     ORDER BY called_is_dependency ASC, called_function
                     {limit_clause}
                 """, **params)

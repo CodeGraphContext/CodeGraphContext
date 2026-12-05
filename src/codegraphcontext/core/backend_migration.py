@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
-_EMBEDDED_BACKENDS = {"kuzudb", "ladybugdb", "falkordb"}
+_EMBEDDED_BACKENDS = {"kuzudb", "ladybugdb", "falkordb", "relate"}
 
 
 class MigrationError(RuntimeError):

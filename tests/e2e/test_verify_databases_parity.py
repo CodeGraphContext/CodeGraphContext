@@ -293,8 +293,8 @@ async def _run_database_parity_e2e(temp_test_dir):
     # 本文件在跳过的用例上不会把 print 输出到 CI 日志，只有把原因交给
     # pytest.skip() 才能在 `pytest -rs` 下被审计到，避免"跳过理由不可信"。
     skip_reasons = []
-    pkg_map = {"kuzudb": "kuzu", "ladybugdb": "ladybug", "falkordb": "falkordb", "neo4j": "neo4j"}
-    for db in ["kuzudb", "ladybugdb", "falkordb", "neo4j"]:
+    pkg_map = {"kuzudb": "kuzu", "ladybugdb": "ladybug", "relate": "relate", "falkordb": "falkordb", "neo4j": "neo4j"}
+    for db in ["kuzudb", "ladybugdb", "relate", "falkordb", "neo4j"]:
         if importlib.util.find_spec(pkg_map[db]) is None:
             reason = f"{db}: {pkg_map[db]} driver not installed."
             print(f"Skipping {reason}")

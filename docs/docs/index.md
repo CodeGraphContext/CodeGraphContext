@@ -12,7 +12,7 @@ Relationship coverage depends on the language, indexer and source construct. Tre
 
 - **Semantic AST Extraction**: Utilizes tree-sitter for syntax analysis and SCIP (Sourcegraph Code Intelligence Protocol) for static symbol resolution across multiple directories.
 - **Model Context Protocol (MCP) Integration**: Built-in MCP server support allows AI models and IDE agents (Cursor, Claude, VS Code, Windsurf) to query the codebase context dynamically.
-- **Pluggable Database Architecture**: FalkorDB Lite on Unix (Python 3.12+), then available KuzuDB or LadybugDB fallbacks, plus configured FalkorDB Remote, Nornic, and Neo4j servers. See [configuration defaults](reference/config.md#important-defaults-read-this-first).
+- **Pluggable Database Architecture**: Relate on Windows, FalkorDB Lite on Linux/macOS (Python 3.12+), KuzuDB and LadybugDB alternatives, plus configured FalkorDB Remote, Nornic, and Neo4j servers. See [configuration defaults](reference/config.md#important-defaults-read-this-first).
 - **Filesystem Synchronization**: Integrated directory watchers monitor file updates and update the graph incrementally.
 - **Portable Code Graphs**: Supports exporting and importing serialized graph representations as `.cgc` bundles for offline sharing and registry integration.
 
@@ -26,7 +26,7 @@ CGC acts as the translation layer between source code parsing engines, graph dat
 graph TD
     src[Source Code] --> parse[Tree-sitter & SCIP Ingestion]
     parse --> builder[Graph Builder & Linker]
-    builder --> db[Graph Storage: KuzuDB, FalkorDB, Neo4j]
+    builder --> db[Graph Storage: Relate, FalkorDB, KuzuDB, LadybugDB, Neo4j, Nornic]
     db --> cli[CGC CLI Client]
     db --> mcp[MCP Server Gateway]
     mcp --> ai[AI Assistant Interfaces]
