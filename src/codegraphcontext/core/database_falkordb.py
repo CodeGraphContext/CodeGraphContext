@@ -239,15 +239,18 @@ class FalkorDBManager:
                             ) from e
                             
                     except ImportError as e:
+                        self._cleanup_failed_start()
                         error_logger(
                             "FalkorDB client is not installed. Install it with:\n"
                             "  pip install falkordblite"
                         )
                         raise ValueError("FalkorDB client missing.") from e
                     except FalkorDBUnavailableError:
+                        self._cleanup_failed_start()
                         FalkorDBManager._failed_configurations.add(self._configuration_key)
                         raise
                     except Exception as e:
+                        self._cleanup_failed_start()
                         FalkorDBManager._failed_configurations.add(self._configuration_key)
                         error_logger(f"Failed to initialize FalkorDB: {e}")
                         raise
@@ -468,6 +471,17 @@ class FalkorDBManager:
                 except Exception as exc:  # noqa: BLE001
                     info_logger(f"FalkorDB connection close failed: {exc}")
                 return
+
+    def _cleanup_failed_start(self):
+        """Release a partially initialized client and stop its helper process."""
+        self._driver = None
+        self._graph = None
+        self._graphs = {}
+        try:
+            self.shutdown()
+        except Exception as exc:
+            # Cleanup must not replace the original startup exception.
+            warning_logger(f"FalkorDB startup cleanup failed: {exc}")
 
     def shutdown(self):
         """Persist and stop the embedded server before terminating its worker."""

@@ -1,3 +1,4 @@
+import threading
 from unittest.mock import MagicMock
 
 import pytest
@@ -69,3 +70,32 @@ def test_falkordb_close_driver_acquires_lock():
     assert remote._lock.enter_count == 1
     assert remote._driver is None
     assert remote._graphs == {}
+
+
+def test_failed_start_stops_worker_and_preserves_startup_error(monkeypatch):
+    manager = object.__new__(FalkorDBManager)
+    manager._lock = threading.Lock()
+    manager._driver = None
+    manager._graphs = {}
+    manager.graph_name = "codegraph"
+    manager._configuration_key = ("/tmp/falkordb.db", "/tmp/falkordb.sock")
+    FalkorDBManager._failed_configurations.discard(manager._configuration_key)
+
+    shutdown = MagicMock()
+    monkeypatch.setattr(manager, "shutdown", shutdown)
+    monkeypatch.setattr(
+        FalkorDBManager,
+        "_ensure_server_running",
+        MagicMock(side_effect=RuntimeError("database initialization failed")),
+    )
+
+    try:
+        with pytest.raises(RuntimeError, match="database initialization failed"):
+            manager.get_driver()
+
+        shutdown.assert_called_once_with()
+        assert manager._driver is None
+        assert manager._graphs == {}
+        assert manager._configuration_key in FalkorDBManager._failed_configurations
+    finally:
+        FalkorDBManager._failed_configurations.discard(manager._configuration_key)
