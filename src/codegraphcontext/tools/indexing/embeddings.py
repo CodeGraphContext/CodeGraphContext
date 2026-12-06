@@ -14,16 +14,22 @@ properties; similarity search uses in-process cosine scoring (see
 
 Model selection (via env var CGC_EMBEDDING_MODEL):
   - "openai"         → text-embedding-3-small via OpenAI API  (requires OPENAI_API_KEY)
-  - "local"          → sentence-transformers/all-MiniLM-L6-v2 if available, else fastembed
+  - "local"          → sentence-transformers/all-MiniLM-L6-v2 if installed, else fastembed
   - "fastembed"      → fastembed BAAI/bge-small-en-v1.5 (ONNX, no torch required)
   - "litellm/<model>" → any LiteLLM embedding model, e.g.
                         litellm/bedrock/amazon.titan-embed-text-v2:0
                         (requires the ``litellm`` extra)
   - any HF model ID  → loaded via sentence-transformers
 
-Batching (optional, CPU default):
+Batching and device selection (all optional, CPU defaults):
   - CGC_EMBEDDING_BATCH_SIZE  number of texts per embedding call (default 256,
                               clamped to 8192; invalid values fall back to 256).
+  - CGC_EMBEDDING_DEVICE      "auto" (default), "cpu", "cuda", or "cuda:N".
+  - CGC_EMBEDDING_PRECISION   "float32" (default) or "float16" (CUDA only).
+
+Explicit CUDA requests raise a clear error when the requested runtime is not
+available. ``auto`` leaves tie-breaking to the backend, which is the historical
+behaviour, so CPU-only installs keep working unchanged.
 """
 
 from __future__ import annotations
@@ -50,6 +56,9 @@ _DEFAULT_EMBEDDING_BATCH_SIZE = 256
 # A single encode/embed call beyond this is almost certainly a configuration
 # mistake and risks exhausting RAM/VRAM, so the runtime clamps it.
 _MAX_EMBEDDING_BATCH_SIZE = 8192
+_DEFAULT_EMBEDDING_DEVICE = "auto"
+_DEFAULT_EMBEDDING_PRECISION = "float32"
+_SUPPORTED_EMBEDDING_PRECISIONS = ("float32", "float16")
 
 
 def _config_value(key: str, default: str) -> str:
@@ -88,6 +97,104 @@ def resolve_embedding_batch_size(value: Any = None) -> int:
         )
         return _MAX_EMBEDDING_BATCH_SIZE
     return size
+
+
+def resolve_embedding_device(value: Any = None) -> str:
+    """Return ``auto``, ``cpu``, ``cuda``, or ``cuda:N`` from *value* or CGC config."""
+    if value is None:
+        value = _config_value("CGC_EMBEDDING_DEVICE", _DEFAULT_EMBEDDING_DEVICE)
+    device = str(value).strip().lower()
+    if device in ("auto", "cpu", "cuda"):
+        return device
+    if device.startswith("cuda:") and device[len("cuda:") :].isdigit():
+        return device
+    if device:
+        warning_logger(
+            f"[EMBED] Invalid CGC_EMBEDDING_DEVICE={value!r}; expected auto, cpu, cuda, or cuda:N. Using 'auto'."
+        )
+    return _DEFAULT_EMBEDDING_DEVICE
+
+
+def resolve_embedding_precision(value: Any = None) -> str:
+    """Return ``float32`` or ``float16`` from *value* or CGC config."""
+    if value is None:
+        value = _config_value("CGC_EMBEDDING_PRECISION", _DEFAULT_EMBEDDING_PRECISION)
+    precision = str(value).strip().lower()
+    if precision in _SUPPORTED_EMBEDDING_PRECISIONS:
+        return precision
+    if precision:
+        warning_logger(
+            f"[EMBED] Invalid CGC_EMBEDDING_PRECISION={value!r}; expected float32 or float16. Using float32."
+        )
+    return _DEFAULT_EMBEDDING_PRECISION
+
+
+def _validate_torch_device(device: str) -> None:
+    """Raise a clear error when an explicit CUDA device cannot be honoured."""
+    if not device.startswith("cuda"):
+        return
+    try:
+        import torch
+    except Exception as exc:
+        raise RuntimeError(
+            f"CGC_EMBEDDING_DEVICE={device} requires PyTorch with CUDA support, "
+            "but torch is not importable. Install a CUDA-enabled PyTorch build or "
+            "set CGC_EMBEDDING_DEVICE=auto/cpu."
+        ) from exc
+    if not torch.cuda.is_available():
+        raise RuntimeError(
+            f"CGC_EMBEDDING_DEVICE={device} was requested but CUDA is not available. "
+            "Install a CUDA-enabled PyTorch build and verify torch.cuda.is_available(), "
+            "or set CGC_EMBEDDING_DEVICE=auto/cpu."
+        )
+    if ":" in device:
+        index = int(device.split(":", 1)[1])
+        count = torch.cuda.device_count()
+        if index >= count:
+            raise RuntimeError(
+                f"CGC_EMBEDDING_DEVICE={device} was requested but only {count} CUDA device(s) are visible."
+            )
+
+
+def _available_onnx_providers() -> List[str]:
+    try:
+        import onnxruntime as ort
+
+        return list(ort.get_available_providers())
+    except Exception:
+        return []
+
+
+def _apply_sentence_transformer_precision(model: Any, precision: str, device: str) -> str:
+    """Enable FP16 only when the model is actually on a CUDA device."""
+    if precision != "float16":
+        return "float32"
+    actual_device = str(getattr(model, "device", device))
+    if not actual_device.startswith("cuda"):
+        warning_logger(f"[EMBED] CGC_EMBEDDING_PRECISION=float16 requires CUDA; using float32 on {actual_device}.")
+        return "float32"
+    try:
+        model.half()
+    except Exception as exc:
+        warning_logger(f"[EMBED] Could not enable float16 ({exc}); using float32.")
+        return "float32"
+    info_logger("[EMBED] SentenceTransformer running in float16 on CUDA")
+    return "float16"
+
+
+def _is_cuda_out_of_memory(exc: BaseException) -> bool:
+    message = str(exc).lower()
+    return "out of memory" in message and ("cuda" in message or "gpu" in message)
+
+
+def _clear_cuda_cache() -> None:
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except Exception:
+        pass
 
 
 def detect_graph_backend(driver: Any) -> str:
@@ -154,14 +261,22 @@ class _LocalEmbedder:
     def __init__(
         self,
         model_name: str = _EMBEDDING_MODEL_DEFAULT,
+        device: str = _DEFAULT_EMBEDDING_DEVICE,
+        precision: str = _DEFAULT_EMBEDDING_PRECISION,
         batch_size: Optional[int] = None,
     ):
         try:
             from sentence_transformers import SentenceTransformer
         except ImportError:
             raise ImportError("sentence-transformers package required: pip install sentence-transformers")
+        self.device = resolve_embedding_device(device)
         self.batch_size = batch_size
-        self.model = SentenceTransformer(model_name)
+        _validate_torch_device(self.device)
+        model_kwargs: Dict[str, Any] = {}
+        if self.device != "auto":
+            model_kwargs["device"] = self.device
+        self.model = SentenceTransformer(model_name, **model_kwargs)
+        self.precision = _apply_sentence_transformer_precision(self.model, precision, self.device)
         self.dim = self.model.get_sentence_embedding_dimension()
 
     def embed_batch(self, texts: List[str], batch_size: Optional[int] = None) -> List[List[float]]:
@@ -178,14 +293,46 @@ class _FastEmbedder:
     def __init__(
         self,
         model_name: str = _FASTEMBED_MODEL_DEFAULT,
+        device: str = _DEFAULT_EMBEDDING_DEVICE,
+        precision: str = _DEFAULT_EMBEDDING_PRECISION,
         batch_size: Optional[int] = None,
     ):
         try:
             from fastembed import TextEmbedding
         except ImportError:
             raise ImportError("fastembed package required: pip install fastembed")
+        self.device = resolve_embedding_device(device)
+        self.precision = precision
         self.batch_size = batch_size
-        self._model = TextEmbedding(model_name=model_name)
+        if precision == "float16":
+            warning_logger("[EMBED] fastembed does not expose a float16 switch; using the model's packed precision.")
+        model_kwargs: Dict[str, Any] = {"model_name": model_name}
+        if self.device == "cpu":
+            model_kwargs["providers"] = ["CPUExecutionProvider"]
+        elif self.device.startswith("cuda"):
+            if "CUDAExecutionProvider" not in _available_onnx_providers():
+                raise RuntimeError(
+                    f"CGC_EMBEDDING_DEVICE={self.device} was requested for the fastembed "
+                    "backend, but onnxruntime has no CUDAExecutionProvider. Install the "
+                    "GPU-enabled package (pip install fastembed-gpu) with a matching "
+                    "onnxruntime-gpu/CUDA runtime, or set CGC_EMBEDDING_DEVICE=auto/cpu."
+                )
+            # ``providers`` is mutually exclusive with ``cuda``/``device_ids``
+            # in fastembed, so request CUDA through its dedicated argument.
+            model_kwargs["cuda"] = True
+            if ":" in self.device:
+                model_kwargs["device_ids"] = [int(self.device.split(":", 1)[1])]
+                model_kwargs["lazy_load"] = True
+        try:
+            self._model = TextEmbedding(**model_kwargs)
+        except TypeError as exc:
+            if "cuda" in model_kwargs and "cuda" in str(exc):
+                raise RuntimeError(
+                    "This fastembed build does not accept the 'cuda' argument "
+                    "(fastembed>=0.4 is required for GPU selection). Upgrade with "
+                    "'pip install -U fastembed-gpu' or set CGC_EMBEDDING_DEVICE=auto/cpu."
+                ) from exc
+            raise
         self.dim = _DIM_BGE_SMALL
 
     def embed_batch(self, texts: List[str], batch_size: Optional[int] = None) -> List[List[float]]:
@@ -294,23 +441,35 @@ def probe_embedding_backend(model_spec: Optional[str] = None):
     )
 
 
-def _get_embedder(model_spec: Optional[str] = None, batch_size: Optional[int] = None):
+def _get_embedder(
+    model_spec: Optional[str] = None,
+    device: Optional[str] = None,
+    precision: Optional[str] = None,
+    batch_size: Optional[int] = None,
+):
     """Return the appropriate embedder based on CGC_EMBEDDING_MODEL env var."""
     spec = model_spec or os.environ.get("CGC_EMBEDDING_MODEL", "local")
+    device = resolve_embedding_device(device)
+    precision = resolve_embedding_precision(precision)
     batch_size = resolve_embedding_batch_size(batch_size)
     if spec.startswith(_LITELLM_PREFIX):
         return _LiteLLMEmbedder(spec[len(_LITELLM_PREFIX) :])
     if spec == "openai":
         return _OpenAIEmbedder()
     if spec == "fastembed":
-        return _FastEmbedder(batch_size=batch_size)
+        return _FastEmbedder(device=device, precision=precision, batch_size=batch_size)
     if spec == "local":
         try:
-            return _LocalEmbedder(_EMBEDDING_MODEL_DEFAULT, batch_size=batch_size)
+            return _LocalEmbedder(
+                _EMBEDDING_MODEL_DEFAULT,
+                device=device,
+                precision=precision,
+                batch_size=batch_size,
+            )
         except ImportError:
             info_logger("sentence-transformers not available; falling back to fastembed (ONNX)")
-            return _FastEmbedder(batch_size=batch_size)
-    return _LocalEmbedder(spec, batch_size=batch_size)
+            return _FastEmbedder(device=device, precision=precision, batch_size=batch_size)
+    return _LocalEmbedder(spec, device=device, precision=precision, batch_size=batch_size)
 
 
 class EmbeddingPipeline:
@@ -320,6 +479,8 @@ class EmbeddingPipeline:
         self.driver = driver
         # An explicit argument wins; otherwise read CGC_EMBEDDING_BATCH_SIZE.
         self.batch_size = resolve_embedding_batch_size(batch_size)
+        self.device = resolve_embedding_device()
+        self.precision = resolve_embedding_precision()
         self._backend = detect_graph_backend(driver)
 
     def _ensure_vector_index(self, dim: int) -> None:
@@ -413,7 +574,12 @@ class EmbeddingPipeline:
 
     def run(self, repo_path: str, model_spec: Optional[str] = None) -> None:
         """Generate and persist embeddings for all un-embedded Function nodes in repo."""
-        embedder = _get_embedder(model_spec, batch_size=self.batch_size)
+        embedder = _get_embedder(
+            model_spec,
+            device=self.device,
+            precision=self.precision,
+            batch_size=self.batch_size,
+        )
         self._ensure_vector_index(embedder.dim)
 
         info_logger(f"[EMBED] Fetching un-embedded functions for {repo_path} ...")
@@ -426,14 +592,28 @@ class EmbeddingPipeline:
         total = 0
         batch_num = 0
         t0 = time.time()
+        index = 0
         n_batches = (len(nodes) + self.batch_size - 1) // self.batch_size
-        for i in range(0, len(nodes), self.batch_size):
-            batch = nodes[i : i + self.batch_size]
+        while index < len(nodes):
+            batch = nodes[index : index + self.batch_size]
             texts = [_build_text({"name": name, **props}) for _path, name, props in batch]
             try:
                 vectors = embedder.embed_batch(texts, batch_size=self.batch_size)
             except Exception as e:
+                # A CUDA OOM is recoverable: halve the batch and retry the same
+                # slice instead of dropping the functions it covers.
+                if _is_cuda_out_of_memory(e) and self.batch_size > 1:
+                    reduced = max(1, self.batch_size // 2)
+                    warning_logger(
+                        f"[EMBED] CUDA out of memory at batch_size={self.batch_size}; "
+                        f"reducing to {reduced} and retrying"
+                    )
+                    self.batch_size = reduced
+                    _clear_cuda_cache()
+                    n_batches = batch_num + (len(nodes) - index + self.batch_size - 1) // self.batch_size
+                    continue
                 error_logger(f"[EMBED] Batch {batch_num + 1}/{n_batches} failed: {e}")
+                index += len(batch)
                 batch_num += 1
                 continue
 
@@ -442,6 +622,7 @@ class EmbeddingPipeline:
                     f"[EMBED] Batch {batch_num + 1}/{n_batches} length mismatch: "
                     f"got {len(vectors)} vectors for {len(batch)} inputs; skipping batch"
                 )
+                index += len(batch)
                 batch_num += 1
                 continue
 
@@ -456,6 +637,7 @@ class EmbeddingPipeline:
             ]
             self._write_embeddings(write_rows)
             total += len(write_rows)
+            index += len(batch)
             batch_num += 1
 
             if batch_num % 10 == 0 or batch_num == n_batches:

@@ -132,6 +132,8 @@ DEFAULT_CONFIG = {
     "ENABLE_VECTOR_RESOLVE": "false",
     "CGC_EMBEDDING_MODEL": "local",
     "CGC_EMBEDDING_BATCH_SIZE": "256",
+    "CGC_EMBEDDING_DEVICE": "auto",
+    "CGC_EMBEDDING_PRECISION": "float32",
     # Default fuzzy matching behavior for `cgc find name` (overridable per-command with --fuzzy/--no-fuzzy)
     "FUZZY_SEARCH": "true",
     "REDACT_SECRETS": "false",
@@ -226,6 +228,16 @@ CONFIG_DESCRIPTIONS = {
         "Number of function texts to embed per batch when ENABLE_VECTOR_RESOLVE=true. "
         "Larger values are faster but use more RAM/VRAM. Must be a positive integer up to 8192. "
         "Default: 256. Reduce to 64 if you hit memory errors."
+    ),
+    "CGC_EMBEDDING_DEVICE": (
+        "Execution device for local embeddings: 'auto' (default, preserve the backend's own device choice), "
+        "'cpu', 'cuda', or 'cuda:N' for a specific GPU. Explicit CUDA requests fail with a clear error when "
+        "CUDA is not available. No effect on the openai/litellm backends."
+    ),
+    "CGC_EMBEDDING_PRECISION": (
+        "Numeric precision for local sentence-transformers embeddings: 'float32' (default) or 'float16'. "
+        "float16 is only applied on CUDA; requests on CPU warn and keep float32. fastembed ignores this and "
+        "uses its packed model precision."
     ),
     "FUZZY_SEARCH": (
         "Enable fuzzy matching by default for `cgc find name` (true|false). "
@@ -628,6 +640,16 @@ def validate_config_value(key: str, value: str) -> tuple[bool, Optional[str]]:
             return False, "CGC_EMBEDDING_BATCH_SIZE must be a positive integer"
         if batch_size <= 0 or batch_size > 8192:
             return False, "CGC_EMBEDDING_BATCH_SIZE must be between 1 and 8192"
+
+    if key == "CGC_EMBEDDING_DEVICE":
+        device = value.lower()
+        if device not in ("auto", "cpu", "cuda"):
+            if not (device.startswith("cuda:") and device[5:].isdigit()):
+                return False, "CGC_EMBEDDING_DEVICE must be auto, cpu, cuda, or cuda:N"
+
+    if key == "CGC_EMBEDDING_PRECISION":
+        if value.lower() not in ("float32", "float16"):
+            return False, "CGC_EMBEDDING_PRECISION must be float32 or float16"
 
     if key == "MAX_TOOL_RESPONSE_TOKENS":
         try:
