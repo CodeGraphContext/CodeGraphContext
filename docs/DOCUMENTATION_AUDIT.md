@@ -77,6 +77,28 @@ The broader fast suite was not rerun for this documentation follow-up. The origi
 
 ## Publishing and follow-up
 
+### Browser review on 6 December 2026
+
+All 28 pages in the currently published documentation navigation were opened in
+the browser, together with the PR's rendered README and the public website.
+Every documentation page had its expected heading; no broken page images or
+missing same-page anchors were found in the reference-page checks. This was a
+review of the currently deployed `main` documentation, not a claim that the
+unmerged refresh had already reached either public host.
+
+The review found and corrected a remaining six-backend claim in prerequisites,
+two CLI backend lists missing `relate`, and three lists that rendered as
+paragraphs because of missing blank lines. The HTTP ownership guidance now
+explicitly permits Relate read-only snapshots alongside its writer. The offline
+registry check now covers the CLI guide as well as README and the backend guide.
+Strict MkDocs, the 44-document/1,981-reference checker, lint and whitespace checks
+passed after these corrections.
+
+The existing PR checks passed, including documentation, database parity and the
+Relate OS/Python matrix. The Vercel branch-preview link leads to a normal sign-in
+page; no rendered branch-website pass is claimed without that authentication.
+The public website and docs still show the older content until merge/deployment.
+
 The source changes are prepared for review on a documentation branch. The existing `main` workflows publish the technical documentation; the website's configured hosting integration publishes its frontend. A branch or successful local build does not update the live sites.
 
 PR #1972 is merged, so this draft targets `main` without a pending implementation dependency. After merge, verify the new cookbook/defaults/Relate pages, navigation/search, setup links, platform/Python matrices, and website privacy/setup copy on the public hosts.

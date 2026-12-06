@@ -149,10 +149,11 @@ def check():
 
     config_source = ROOT / "src/codegraphcontext/cli/config_manager.py"
     backends = literal_assignment(config_source, "CONFIG_VALIDATORS")["DEFAULT_DATABASE"]
-    backend_doc = (ROOT / "docs/docs/concepts/backends.md").read_text(encoding="utf-8")
-    for backend in backends:
-        if f"`{backend}`" not in readme or f"`{backend}`" not in backend_doc:
-            errors.append(f"Backend {backend} missing from README or backend guide")
+    for path in ("README.md", "docs/docs/concepts/backends.md", "docs/docs/reference/cli.md"):
+        backend_doc = (ROOT / path).read_text(encoding="utf-8")
+        for backend in backends:
+            if f"`{backend}`" not in backend_doc:
+                errors.append(f"Backend {backend} missing from {path}")
 
     if errors:
         raise SystemExit("Documentation checks failed:\n" + "\n".join(sorted(set(errors))))

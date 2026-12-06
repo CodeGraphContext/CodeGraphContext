@@ -33,6 +33,7 @@ cgc stats
 ```
 
 The command returns metrics showing:
+
 - Total number of files parsed
 - Count of code nodes (functions, classes, modules)
 - Count of resolved relationships (Containment, Invocations, Imports, Variables)

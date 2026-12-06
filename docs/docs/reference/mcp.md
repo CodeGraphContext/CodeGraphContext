@@ -2,9 +2,8 @@
 
 CodeGraphContext's MCP server is an interface to the same Python package used
 by the CLI. It accepts tool calls, schedules indexing jobs, and delegates
-parsing, graph writes and queries to shared components. It is not a CSV model
-training or forecasting service. Source repositories and portable graph
-bundles are its primary inputs.
+parsing, graph writes and queries to shared components. Source repositories
+and portable graph bundles are its primary inputs.
 
 ## Discover the installed contract
 

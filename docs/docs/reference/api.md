@@ -60,6 +60,6 @@ The REST bridge wraps results in `status`, `data`, `message`, and/or `error`. In
 
 ## Ownership and client integration
 
-The gateway owns its server's database connection. Keep independent processes from opening the same embedded store. On supported POSIX systems, `cgc list` and `cgc stats` can read through an authoritative local gateway with matching context, backend, path, and API-key configuration. This does not provide general write delegation. See the [integration guide](https://github.com/CodeGraphContext/CodeGraphContext/blob/main/docs/INTEGRATION_GUIDE.md#local-cli-reads-while-the-gateway-owns-an-embedded-database).
+The gateway owns its server's database connection. Keep competing writers from opening the same embedded store. Pure-read Relate commands can open a snapshot beside its writer; Kuzu/Ladybug stores require one owning process. On supported POSIX systems, `cgc list` and `cgc stats` can read through an authoritative local gateway with matching context, backend, path, and API-key configuration. This does not provide general write delegation. See the [integration guide](https://github.com/CodeGraphContext/CodeGraphContext/blob/main/docs/INTEGRATION_GUIDE.md#local-cli-reads-while-the-gateway-owns-an-embedded-database).
 
 For MCP argument schemas and workflows, see the [generated catalog](mcp-catalog.md) and [cookbook](../cookbook.md). Hosted client support and authentication methods depend on that client; verify its current remote-MCP requirements before exposing the gateway.

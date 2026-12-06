@@ -28,7 +28,7 @@ CodeGraphContext (CGC) can run locally with an embedded graph engine or connect 
 
 CGC supports multiple database engines. You only need to set up the engine that fits your requirements.
 
-Choose an embedded engine for local use or configure a server connection. [Database Backends](../concepts/backends.md) describes all six supported identifiers, platform constraints and the actual fallback order. Install CGC with its declared dependency constraints rather than upgrading native drivers independently.
+Choose an embedded engine for local use or configure a server connection. [Database Backends](../concepts/backends.md) lists the supported identifiers, platform constraints and the actual fallback order. Install CGC with its declared dependency constraints rather than upgrading native drivers independently.
 
 ---
 

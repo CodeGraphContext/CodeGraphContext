@@ -97,6 +97,7 @@ This is **off by default** — pass `--sync-on-start` to enable it. Without it, 
 To prevent compiling bloated indices or parsing build artifacts, define ignore rules in a `.cgcignore` file in the root of your repository or context directory.
 
 ### Glob Pattern Rules:
+
 - Lines starting with `#` are treated as comments.
 - Directories should terminate with a trailing slash `/`.
 - Supports wildcards (`*`) and recursive matches (`**/`).

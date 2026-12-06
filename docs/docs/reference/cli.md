@@ -12,7 +12,7 @@ Root options precede the command, for example `cgc --database ladybugdb --db-pat
 
 | Option | Shorthand | Description |
 | :--- | :--- | :--- |
-| `--database` | `--db`, `-db` | Override the active backend for this invocation (`neo4j`, `falkordb`, `falkordb-remote`, `kuzudb`, `nornic`, `ladybugdb`). |
+| `--database` | `--db`, `-db` | Override the active backend for this invocation (`relate`, `neo4j`, `falkordb`, `falkordb-remote`, `kuzudb`, `nornic`, `ladybugdb`). |
 | `--db-path` | `--path` | Override the on-disk storage directory for embedded engines. |
 | `--visual` | `--viz`, `-V` | Open results in the interactive graph visualization UI. |
 | `--version` | `-v` | Print package version and exit. |
@@ -148,7 +148,7 @@ cgc config db <backend>
 cgc config reset
 ```
 
-Valid backends: `kuzudb`, `ladybugdb`, `falkordb`, `falkordb-remote`, `neo4j`, `nornic`. See [Configuration Reference](config.md).
+Valid backends: `relate`, `kuzudb`, `ladybugdb`, `falkordb`, `falkordb-remote`, `neo4j`, `nornic`. See [Configuration Reference](config.md).
 
 ---
 
