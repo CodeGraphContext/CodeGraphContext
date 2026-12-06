@@ -214,7 +214,9 @@ CONFIG_DESCRIPTIONS = {
     ),
     "CGC_EMBEDDING_MODEL": (
         "Embedding backend for ENABLE_VECTOR_RESOLVE. "
-        "'local' uses fastembed (BAAI/bge-small-en-v1.5, 384-dim, runs on CPU, no GPU or API key needed). "
+        "'local' uses sentence-transformers all-MiniLM-L6-v2 when installed, otherwise it falls back to "
+        "fastembed BAAI/bge-small-en-v1.5 (384-dim, no API key needed). "
+        "'fastembed' forces the fastembed ONNX backend. "
         "'openai' uses OpenAI text-embedding-3-small (requires OPENAI_API_KEY env var, costs money per token). "
         "'litellm/<provider>/<model>' uses any LiteLLM embedding model, e.g. "
         "litellm/bedrock/amazon.titan-embed-text-v2:0 (requires the litellm extra and that provider's credentials). "
@@ -222,7 +224,8 @@ CONFIG_DESCRIPTIONS = {
     ),
     "CGC_EMBEDDING_BATCH_SIZE": (
         "Number of function texts to embed per batch when ENABLE_VECTOR_RESOLVE=true. "
-        "Larger values are faster but use more RAM. Default: 256. Reduce to 64 if you hit memory errors."
+        "Larger values are faster but use more RAM/VRAM. Must be a positive integer up to 8192. "
+        "Default: 256. Reduce to 64 if you hit memory errors."
     ),
     "FUZZY_SEARCH": (
         "Enable fuzzy matching by default for `cgc find name` (true|false). "
@@ -617,6 +620,14 @@ def validate_config_value(key: str, value: str) -> tuple[bool, Optional[str]]:
                 return False, "PARALLEL_WORKERS must be between 1 and 32"
         except ValueError:
             return False, "PARALLEL_WORKERS must be a number"
+
+    if key == "CGC_EMBEDDING_BATCH_SIZE":
+        try:
+            batch_size = int(value)
+        except ValueError:
+            return False, "CGC_EMBEDDING_BATCH_SIZE must be a positive integer"
+        if batch_size <= 0 or batch_size > 8192:
+            return False, "CGC_EMBEDDING_BATCH_SIZE must be between 1 and 8192"
 
     if key == "MAX_TOOL_RESPONSE_TOKENS":
         try:

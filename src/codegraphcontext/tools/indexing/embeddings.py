@@ -20,6 +20,10 @@ Model selection (via env var CGC_EMBEDDING_MODEL):
                         litellm/bedrock/amazon.titan-embed-text-v2:0
                         (requires the ``litellm`` extra)
   - any HF model ID  → loaded via sentence-transformers
+
+Batching (optional, CPU default):
+  - CGC_EMBEDDING_BATCH_SIZE  number of texts per embedding call (default 256,
+                              clamped to 8192; invalid values fall back to 256).
 """
 
 from __future__ import annotations
@@ -38,6 +42,52 @@ _DIM_BGE_SMALL = 384
 _VECTOR_INDEX_NAME = "function_embeddings"
 
 _LITELLM_PREFIX = "litellm/"
+
+_EMBEDDING_MODEL_DEFAULT = "sentence-transformers/all-MiniLM-L6-v2"
+_FASTEMBED_MODEL_DEFAULT = "BAAI/bge-small-en-v1.5"
+
+_DEFAULT_EMBEDDING_BATCH_SIZE = 256
+# A single encode/embed call beyond this is almost certainly a configuration
+# mistake and risks exhausting RAM/VRAM, so the runtime clamps it.
+_MAX_EMBEDDING_BATCH_SIZE = 8192
+
+
+def _config_value(key: str, default: str) -> str:
+    """Read a CGC config value using the normal env > .env > default order."""
+    try:
+        from ...cli.config_manager import get_config_value
+
+        value = get_config_value(key)
+    except Exception:
+        value = os.environ.get(key)
+    if value is None:
+        return default
+    value = str(value).strip()
+    return value or default
+
+
+def resolve_embedding_batch_size(value: Any = None) -> int:
+    """Return a safe embedding batch size from *value* or CGC config.
+
+    Explicit constructor arguments win. Missing, non-numeric, or non-positive
+    values fall back to 256; oversized values are clamped to 8192.
+    """
+    if value is None:
+        value = _config_value("CGC_EMBEDDING_BATCH_SIZE", str(_DEFAULT_EMBEDDING_BATCH_SIZE))
+    try:
+        size = int(str(value).strip())
+    except (TypeError, ValueError):
+        warning_logger(f"[EMBED] Invalid CGC_EMBEDDING_BATCH_SIZE={value!r}; using {_DEFAULT_EMBEDDING_BATCH_SIZE}.")
+        return _DEFAULT_EMBEDDING_BATCH_SIZE
+    if size <= 0:
+        warning_logger(f"[EMBED] CGC_EMBEDDING_BATCH_SIZE must be positive; using {_DEFAULT_EMBEDDING_BATCH_SIZE}.")
+        return _DEFAULT_EMBEDDING_BATCH_SIZE
+    if size > _MAX_EMBEDDING_BATCH_SIZE:
+        warning_logger(
+            f"[EMBED] CGC_EMBEDDING_BATCH_SIZE={size} exceeds the supported maximum; using {_MAX_EMBEDDING_BATCH_SIZE}."
+        )
+        return _MAX_EMBEDDING_BATCH_SIZE
+    return size
 
 
 def detect_graph_backend(driver: Any) -> str:
@@ -93,37 +143,57 @@ class _OpenAIEmbedder:
         self.model = model
         self.dim = _DIM_OPENAI
 
-    def embed_batch(self, texts: List[str]) -> List[List[float]]:
+    def embed_batch(self, texts: List[str], batch_size: Optional[int] = None) -> List[List[float]]:
+        # The caller already split ``texts`` into one API request; the knob has
+        # no separate meaning for the hosted endpoint.
         response = self.client.embeddings.create(input=texts, model=self.model)
         return [item.embedding for item in response.data]
 
 
 class _LocalEmbedder:
-    def __init__(self, model_name: str = "sentence-transformers/all-MiniLM-L6-v2"):
+    def __init__(
+        self,
+        model_name: str = _EMBEDDING_MODEL_DEFAULT,
+        batch_size: Optional[int] = None,
+    ):
         try:
             from sentence_transformers import SentenceTransformer
         except ImportError:
             raise ImportError("sentence-transformers package required: pip install sentence-transformers")
+        self.batch_size = batch_size
         self.model = SentenceTransformer(model_name)
         self.dim = self.model.get_sentence_embedding_dimension()
 
-    def embed_batch(self, texts: List[str]) -> List[List[float]]:
-        return self.model.encode(texts, show_progress_bar=False).tolist()
+    def embed_batch(self, texts: List[str], batch_size: Optional[int] = None) -> List[List[float]]:
+        kwargs: Dict[str, Any] = {"show_progress_bar": False}
+        size = batch_size or self.batch_size
+        if size:
+            kwargs["batch_size"] = size
+        return self.model.encode(texts, **kwargs).tolist()
 
 
 class _FastEmbedder:
     """ONNX-based embedder via fastembed — no torch required, works on Python 3.13."""
 
-    def __init__(self, model_name: str = "BAAI/bge-small-en-v1.5"):
+    def __init__(
+        self,
+        model_name: str = _FASTEMBED_MODEL_DEFAULT,
+        batch_size: Optional[int] = None,
+    ):
         try:
             from fastembed import TextEmbedding
         except ImportError:
             raise ImportError("fastembed package required: pip install fastembed")
+        self.batch_size = batch_size
         self._model = TextEmbedding(model_name=model_name)
         self.dim = _DIM_BGE_SMALL
 
-    def embed_batch(self, texts: List[str]) -> List[List[float]]:
-        return [vec.tolist() for vec in self._model.embed(texts)]
+    def embed_batch(self, texts: List[str], batch_size: Optional[int] = None) -> List[List[float]]:
+        kwargs: Dict[str, Any] = {}
+        size = batch_size or self.batch_size
+        if size:
+            kwargs["batch_size"] = size
+        return [vec.tolist() for vec in self._model.embed(texts, **kwargs)]
 
 
 def _item_field(item: Any, key: str) -> Any:
@@ -174,7 +244,8 @@ class _LiteLLMEmbedder:
             self._dim = size
         return self._dim
 
-    def embed_batch(self, texts: List[str]) -> List[List[float]]:
+    def embed_batch(self, texts: List[str], batch_size: Optional[int] = None) -> List[List[float]]:
+        # The caller already split ``texts`` into one provider request.
         response = self._litellm.embedding(model=self.model, input=texts, drop_params=True, **self._kwargs)
         items = sorted(response.data, key=lambda item: _item_field(item, "index"))
         if len(items) != len(texts):
@@ -223,30 +294,32 @@ def probe_embedding_backend(model_spec: Optional[str] = None):
     )
 
 
-def _get_embedder(model_spec: Optional[str] = None):
+def _get_embedder(model_spec: Optional[str] = None, batch_size: Optional[int] = None):
     """Return the appropriate embedder based on CGC_EMBEDDING_MODEL env var."""
     spec = model_spec or os.environ.get("CGC_EMBEDDING_MODEL", "local")
+    batch_size = resolve_embedding_batch_size(batch_size)
     if spec.startswith(_LITELLM_PREFIX):
         return _LiteLLMEmbedder(spec[len(_LITELLM_PREFIX) :])
     if spec == "openai":
         return _OpenAIEmbedder()
     if spec == "fastembed":
-        return _FastEmbedder()
+        return _FastEmbedder(batch_size=batch_size)
     if spec == "local":
         try:
-            return _LocalEmbedder("sentence-transformers/all-MiniLM-L6-v2")
+            return _LocalEmbedder(_EMBEDDING_MODEL_DEFAULT, batch_size=batch_size)
         except ImportError:
             info_logger("sentence-transformers not available; falling back to fastembed (ONNX)")
-            return _FastEmbedder()
-    return _LocalEmbedder(spec)
+            return _FastEmbedder(batch_size=batch_size)
+    return _LocalEmbedder(spec, batch_size=batch_size)
 
 
 class EmbeddingPipeline:
     """Reads Function nodes, generates embeddings, and writes them back."""
 
-    def __init__(self, driver: Any, batch_size: int = 256):
+    def __init__(self, driver: Any, batch_size: Optional[int] = None):
         self.driver = driver
-        self.batch_size = batch_size
+        # An explicit argument wins; otherwise read CGC_EMBEDDING_BATCH_SIZE.
+        self.batch_size = resolve_embedding_batch_size(batch_size)
         self._backend = detect_graph_backend(driver)
 
     def _ensure_vector_index(self, dim: int) -> None:
@@ -340,7 +413,7 @@ class EmbeddingPipeline:
 
     def run(self, repo_path: str, model_spec: Optional[str] = None) -> None:
         """Generate and persist embeddings for all un-embedded Function nodes in repo."""
-        embedder = _get_embedder(model_spec)
+        embedder = _get_embedder(model_spec, batch_size=self.batch_size)
         self._ensure_vector_index(embedder.dim)
 
         info_logger(f"[EMBED] Fetching un-embedded functions for {repo_path} ...")
@@ -358,7 +431,7 @@ class EmbeddingPipeline:
             batch = nodes[i : i + self.batch_size]
             texts = [_build_text({"name": name, **props}) for _path, name, props in batch]
             try:
-                vectors = embedder.embed_batch(texts)
+                vectors = embedder.embed_batch(texts, batch_size=self.batch_size)
             except Exception as e:
                 error_logger(f"[EMBED] Batch {batch_num + 1}/{n_batches} failed: {e}")
                 batch_num += 1
