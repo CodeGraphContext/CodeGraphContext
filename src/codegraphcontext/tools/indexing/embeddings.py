@@ -108,7 +108,9 @@ class _LocalEmbedder:
         self.dim = self.model.get_sentence_embedding_dimension()
 
     def embed_batch(self, texts: List[str]) -> List[List[float]]:
-        return self.model.encode(texts, show_progress_bar=False).tolist()
+        return self.model.encode(
+            texts, batch_size=max(len(texts), 1), show_progress_bar=False
+        ).tolist()
 
 
 class _FastEmbedder:
@@ -123,7 +125,7 @@ class _FastEmbedder:
         self.dim = _DIM_BGE_SMALL
 
     def embed_batch(self, texts: List[str]) -> List[List[float]]:
-        return [vec.tolist() for vec in self._model.embed(texts)]
+        return [vec.tolist() for vec in self._model.embed(texts, batch_size=max(len(texts), 1))]
 
 
 def _item_field(item: Any, key: str) -> Any:
@@ -241,12 +243,28 @@ def _get_embedder(model_spec: Optional[str] = None):
     return _LocalEmbedder(spec)
 
 
+def _configured_batch_size(default: int = 256) -> int:
+    """Read CGC_EMBEDDING_BATCH_SIZE, falling back to ``default`` when unset or invalid."""
+    from ...cli.config_manager import get_config_value
+
+    raw = get_config_value("CGC_EMBEDDING_BATCH_SIZE")
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        warning_logger(f"[EMBED] Invalid CGC_EMBEDDING_BATCH_SIZE={raw!r}; using {default}")
+        return default
+    if value < 1:
+        warning_logger(f"[EMBED] CGC_EMBEDDING_BATCH_SIZE must be >= 1, got {value}; using {default}")
+        return default
+    return value
+
+
 class EmbeddingPipeline:
     """Reads Function nodes, generates embeddings, and writes them back."""
 
-    def __init__(self, driver: Any, batch_size: int = 256):
+    def __init__(self, driver: Any, batch_size: Optional[int] = None):
         self.driver = driver
-        self.batch_size = batch_size
+        self.batch_size = batch_size if batch_size is not None else _configured_batch_size()
         self._backend = detect_graph_backend(driver)
 
     def _ensure_vector_index(self, dim: int) -> None:
