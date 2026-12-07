@@ -86,14 +86,13 @@ CodeGraphContext indexes source code into a property graph of files, symbols, ca
 
 ## Quick start
 
-> **Release availability:** PyPI 0.6.13 does not include Relate. Use the
-> [source installation](docs/docs/guides/relate.md) for Relate and its new defaults
-> until a new release is published and verified.
+Relate support and the default database policy below require **CodeGraphContext
+0.6.14 or later**. PyPI 0.6.13 does not include Relate; upgrade older installations.
 
 Use **Python 3.10+**. Install in an active virtual environment:
 
 ```bash
-pip install codegraphcontext
+pip install --upgrade 'codegraphcontext>=0.6.14'
 cgc version
 cgc doctor
 

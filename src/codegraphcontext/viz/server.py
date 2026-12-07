@@ -1,7 +1,6 @@
 from __future__ import annotations
 # src/codegraphcontext/viz/server.py
-from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.staticfiles import StaticFiles
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, FileResponse
 from pathlib import Path
@@ -13,7 +12,7 @@ import re
 import requests
 import traceback
 from pydantic import BaseModel
-from typing import Optional, List, Dict, Any, TYPE_CHECKING
+from typing import Optional, Dict, Any, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from ..core.database import DatabaseManager
@@ -94,10 +93,22 @@ def set_db_manager(manager: DatabaseManager):
     db_manager = manager
 
 def _get_eid(element):
-    if element is None: return None
+    if element is None:
+        return None
     if isinstance(element, (int, str)):
         return str(element)
     
+    # Driver identity takes precedence over user properties, including for
+    # mapping subclasses such as RelateNode and RelateRelationship.
+    for attr in ['element_id', 'id', '_id']:
+        if hasattr(element, attr):
+            val = getattr(element, attr)
+            if val is not None:
+                # KuzuDB objects if any
+                if isinstance(val, dict):
+                    return f"{val.get('table', 0)}_{val.get('offset', 0)}"
+                return str(val)
+
     # If element is a dict (like Neo4j returned items or KuzuDB/Ladybug node/rel
     # dicts). KùzuDB spells its internal id field '_id'; LadybugDB spells the
     # same field '_ID' (uppercase) — confirmed against a live query on each
@@ -117,15 +128,6 @@ def _get_eid(element):
                     return str(val)
         return str(id(element))
         
-    # Try various ways to get ID (Neo4j, FalkorDB, etc. objects)
-    for attr in ['element_id', 'id', '_id']:
-        if hasattr(element, attr):
-            val = getattr(element, attr)
-            if val is not None:
-                # KuzuDB objects if any
-                if isinstance(val, dict):
-                    return f"{val.get('table', 0)}_{val.get('offset', 0)}"
-                return str(val)
     return str(id(element))
 
 
@@ -146,8 +148,6 @@ async def get_graph(repo_path: Optional[str] = None, cypher_query: Optional[str]
     if not db_manager:
         raise HTTPException(status_code=500, detail="Database not initialized")
     
-    get_eid = _get_eid
-
     try:
         nodes_dict = {}
         edges = []
@@ -194,127 +194,20 @@ async def get_graph(repo_path: Optional[str] = None, cypher_query: Optional[str]
             for record in result:
                 record_count += 1
                 # Use .get() to avoid KeyError if the query doesn't return all fields (n, rel, m)
-                for key in ['n', 'm']:
+                for key in ('n', 'm'):
                     try:
                         node = record.get(key)
-                        if node:
-                            eid = get_eid(node)
-                            if eid and eid not in nodes_dict:
-                                # Extract labels
-                                labels = []
-                                if isinstance(node, dict):
-                                    # KuzuDB node label is under '_label' (LadybugDB: '_LABEL')
-                                    meta_label = _meta(node, 'label')
-                                    if meta_label is not None:
-                                        labels = [meta_label]
-                                    elif 'label' in node:
-                                        labels = [node['label']]
-                                else:
-                                    for label_attr in ['_labels', 'labels']:
-                                        if hasattr(node, label_attr):
-                                            attr_val = getattr(node, label_attr)
-                                            if attr_val:
-                                                labels = list(attr_val)
-                                                break
-                                
-                                # Extract properties
-                                props = {}
-                                if isinstance(node, dict):
-                                    props = {k: v for k, v in node.items() if not k.startswith('_')}
-                                else:
-                                    for prop_attr in ['properties', '_properties']:
-                                        if hasattr(node, prop_attr):
-                                            attr_val = getattr(node, prop_attr)
-                                            if attr_val:
-                                                props = dict(attr_val)
-                                                break
-                                                
-                                    # Fallback if props still empty but node acts like dict
-                                    if not props and hasattr(node, 'items'):
-                                        try:
-                                            props = dict(node.items())
-                                        except: pass
-                                
-                                # Extract name/label for frontend
-                                # Prefer 'name' property, fallback to 'label', then 'path' or 'Unknown'
-                                display_name = str(props.get('name', props.get('label', props.get('path', 'Unknown'))))
-                                if display_name == "<module>":
-                                    _fpath = str(props.get('path', props.get('file', '')))
-                                    if _fpath:
-                                        # Same plain-filename label as the payload builders in
-                                        # cli_helpers/visualize_graph, so one node cannot
-                                        # render two different names in different views.
-                                        display_name = os.path.basename(_fpath)
-                                        props['name'] = display_name
-                                        props['label'] = display_name
-                                
-                                nodes_dict[eid] = {
-                                    "id": eid,
-                                    "name": display_name,
-                                    "label": display_name,
-                                    "type": str(labels[0]).capitalize() if labels else "Other",
-                                    "file": str(props.get('path', props.get('file', ''))),
-                                    "val": 4 if (labels and labels[0] in ['Repository', 'Class', 'Interface', 'Trait']) else 2,
-                                    "properties": props
-                                }
+                        if node is not None:
+                            parse_node(node, nodes_dict)
                     except Exception as e:
                         print(f"DEBUG: Error parsing node: {e}", file=sys.stderr, flush=True)
-                        continue
-                
+
                 try:
                     rel = record.get('rel')
                     if rel is not None:
-                        # One-shot debug: print type and keys/attrs of first rel
-                        if not edges:
-                            if isinstance(rel, dict):
-                                print(f"DEBUG rel (dict): keys={list(rel.keys())}", file=sys.stderr, flush=True)
-                            else:
-                                print(f"DEBUG rel (obj): type={type(rel).__name__}, attrs={[a for a in dir(rel) if not a.startswith('__')]}", file=sys.stderr, flush=True)
-
-                        # FalkorDB / KuzuDB may return rels as dicts OR objects
-                        if isinstance(rel, dict):
-                            rid = get_eid(rel)
-                            # KuzuDB uses _src/_dst (LadybugDB: _SRC/_DST), FalkorDB uses src_node/dest_node
-                            src = _meta(rel, 'src')
-                            if src is None:
-                                src = rel.get('src_node')
-                            dst = _meta(rel, 'dst')
-                            if dst is None:
-                                dst = rel.get('dest_node')
-
-                            source = get_eid(src) if src is not None else None
-                            target = get_eid(dst) if dst is not None else None
-                            rel_type = str(_meta(rel, 'label') or rel.get('relation', rel.get('type', 'RELATED'))).upper()
-                        else:
-                            rid = get_eid(rel)
-                            start_node = None
-                            end_node = None
-                            for src_attr in ['start_node', 'src_node', '_src_node']:
-                                if hasattr(rel, src_attr):
-                                    start_node = getattr(rel, src_attr)
-                                    break
-                            for dest_attr in ['end_node', 'dest_node', '_dest_node']:
-                                if hasattr(rel, dest_attr):
-                                    end_node = getattr(rel, dest_attr)
-                                    break
-                            source = get_eid(start_node) if start_node is not None else None
-                            target = get_eid(end_node) if end_node is not None else None
-                            rel_type = "RELATED"
-                            for rel_attr in ['type', 'relation', '_relation']:
-                                if hasattr(rel, rel_attr):
-                                    rel_type = str(getattr(rel, rel_attr)).upper()
-                                    break
-
-                        if source and target:
-                            edges.append({
-                                "id": rid,
-                                "source": source,
-                                "target": target,
-                                "type": rel_type
-                            })
+                        parse_rel(rel, edges)
                 except Exception as e:
                     print(f"DEBUG: Error parsing relationship: {e}", file=sys.stderr, flush=True)
-                    pass
 
         print(f"DEBUG: Processed {record_count} records. extracted {len(nodes_dict)} nodes and {len(edges)} edges.", file=sys.stderr, flush=True)
 
@@ -547,20 +440,18 @@ def parse_node(node, nodes_dict):
         return
         
     labels = []
-    if isinstance(node, dict):
+    for label_attr in ('_labels', 'labels'):
+        attr_val = getattr(node, label_attr, None)
+        if attr_val:
+            labels = list(attr_val)
+            break
+    if not labels and isinstance(node, dict):
         meta_label = _meta(node, 'label')
         if meta_label is not None:
             labels = [meta_label]
         elif 'label' in node:
             labels = [node['label']]
-    else:
-        for label_attr in ['_labels', 'labels']:
-            if hasattr(node, label_attr):
-                attr_val = getattr(node, label_attr)
-                if attr_val:
-                    labels = list(attr_val)
-                    break
-                    
+
     props = {}
     if isinstance(node, dict):
         props = {k: v for k, v in node.items() if not k.startswith('_')}
@@ -574,7 +465,8 @@ def parse_node(node, nodes_dict):
         if not props and hasattr(node, 'items'):
             try:
                 props = dict(node.items())
-            except: pass
+            except Exception:
+                pass
             
     display_name = str(props.get('name', props.get('label', props.get('path', 'Unknown'))))
     if display_name == "<module>":
@@ -597,7 +489,7 @@ def parse_node(node, nodes_dict):
 
 def parse_rel(rel, edges):
     rid = _get_eid(rel)
-    if isinstance(rel, dict):
+    if isinstance(rel, dict) and not hasattr(rel, 'start_node') and not hasattr(rel, 'src_node'):
         src = _meta(rel, 'src')
         if src is None:
             src = rel.get('src_node')
@@ -694,7 +586,6 @@ async def ai_query(request: AIQueryRequest):
         )
         
     query = request.query
-    repo_path = request.repo_path
     
     translation_prompt = """You are an expert graph database administrator. Translate the user's natural language question about a codebase into a valid read-only Cypher query.
 
