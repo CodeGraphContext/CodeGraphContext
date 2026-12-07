@@ -64,9 +64,11 @@ Optional arguments are `max_files`, `max_symbols`, `max_relationships` and
   "truncated": true,
   "focus": {"input": "AuthService", "kind": "symbol", "target": "src/auth/service.py::AuthService"},
   "ranking": {
-    "algorithm": "personalized-pagerank+weighted-indegree",
+    "algorithm": "blended-personalized-pagerank+weighted-indegree",
     "damping": 0.85,
-    "iterations": 30,
+    "iterations": 146,
+    "iteration_cap": 200,
+    "converged": true,
     "files_considered": 214,
     "symbols_considered": 96,
     "edges_considered": 388
@@ -129,9 +131,11 @@ With a focus, two personalized walks are blended 60/40: forward PageRank
 implementors). Each walk is max-normalized, the blend is re-normalized, and the
 5% uniform floor keeps the surrounding architecture visible. This surfaces both
 what the focus depends on and what depends on it. Power iteration stops on an
-L1 residual below 1e-10 (damping 0.85, safety cap 200); `ranking.converged`
-reports whether it did. Symbol scores combine incoming edge weight, outgoing
-weight and a symbol-type prior.
+L1 residual below 1e-10 (damping 0.85, safety cap 200). `ranking.iterations`
+reports the slowest walk actually executed, `ranking.iteration_cap` is the
+safety cap, and `ranking.converged` reports whether the residual target was
+reached. Symbol scores combine incoming edge weight, outgoing weight and a
+symbol-type prior.
 
 ## Focus resolution
 

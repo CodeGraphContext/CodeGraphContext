@@ -116,18 +116,6 @@ cgc report --repo /path/to/project --output CGC_REPORT.md
 cgc report --java
 ```
 
-#### `map`
-Print a graph-ranked, token-budgeted repository map (see
-[Repository map](../guides/repository-map.md)). Also available over MCP as
-`get_repository_map`.
-
-```bash
-cgc map .
-cgc map . --budget 4000 --focus AuthService
-cgc map . --focus src/auth/service.py --format text
-cgc map . --format json --max-files 10 --max-symbols 5
-```
-
 #### `visualize`
 Launch the React force-directed graph UI (shortcut: `cgc v`).
 
