@@ -1692,7 +1692,9 @@ class GraphWriter:
         multiple node labels is not supported." So, like
         write_inheritance_links, we try each declared pair per row; a MATCH
         against the wrong label simply matches nothing and that pair's
-        MERGE is a no-op for the row.
+        MERGE is a no-op for the row. All three pairs are declared in the
+        schema, so a binder error here is a real write failure and must
+        propagate rather than silently dropping the binding.
 
         A row carries only name/path, not a label, and Kotlin does not
         qualify `name` by enclosing scope (kotlin.py:1394-1436) -- a
@@ -1713,35 +1715,29 @@ class GraphWriter:
                 for source_label, target_label in label_pairs:
                     source_cypher = _cypher_label(source_label, backend)
                     target_cypher = _cypher_label(target_label, backend)
-                    try:
-                        result = session.run(
-                            f"""
-                            MATCH (source:{source_cypher} {{name: $source_name, path: $source_path}})
-                            MATCH (target:{target_cypher} {{name: $target_name, path: $target_path}})
-                            MERGE (source)-[r:BINDS]->(target)
-                            SET r.line_number = $line_number,
-                                r.provider = $provider,
-                                r.confidence_label = coalesce($confidence_label, 'EXTRACTED')
-                            RETURN r
-                            """,
-                            source_name=row["source_name"],
-                            source_path=row["source_path"],
-                            target_name=row["target_name"],
-                            target_path=row["target_path"],
-                            line_number=row.get("line_number"),
-                            provider=row.get("provider"),
-                            confidence_label=row.get("confidence_label"),
-                        )
-                    except Exception as e:
-                        if _is_binder_exception(e):
-                            continue
-                        raise e
-                    else:
-                        if result.single() is not None:
-                            # This pair matched real endpoints -- do not let a
-                            # coincidentally same-named node under another
-                            # label add a second edge for this row.
-                            break
+                    result = session.run(
+                        f"""
+                        MATCH (source:{source_cypher} {{name: $source_name, path: $source_path}})
+                        MATCH (target:{target_cypher} {{name: $target_name, path: $target_path}})
+                        MERGE (source)-[r:BINDS]->(target)
+                        SET r.line_number = $line_number,
+                            r.provider = $provider,
+                            r.confidence_label = coalesce($confidence_label, 'EXTRACTED')
+                        RETURN r
+                        """,
+                        source_name=row["source_name"],
+                        source_path=row["source_path"],
+                        target_name=row["target_name"],
+                        target_path=row["target_path"],
+                        line_number=row.get("line_number"),
+                        provider=row.get("provider"),
+                        confidence_label=row.get("confidence_label"),
+                    )
+                    if result.single() is not None:
+                        # This pair matched real endpoints -- do not let a
+                        # coincidentally same-named node under another
+                        # label add a second edge for this row.
+                        break
 
         execute_write_operation(self.driver, backend, _work)
         info_logger(f"[BINDS] Complete: {len(binds_batch)} Hilt binding links processed.")
