@@ -65,6 +65,6 @@ jobs:
       - name: Prepare parser grammars
         run: python -c "import tree_sitter_language_pack as p; p.prefetch(['python','javascript'])"
       - name: Check driver and application workflows
-        run: python -m pytest tests/unit/core/test_database_relate.py tests/unit/core/test_backend_defaults.py tests/integration/test_relate_indexing.py tests/e2e/test_gateway_cli_reads.py -q -rs
+        run: python -m pytest tests/unit/core/test_database_relate.py tests/unit/core/test_backend_defaults.py tests/unit/viz/test_server_graph_parsing.py tests/integration/test_relate_indexing.py tests/e2e/test_gateway_cli_reads.py -q -rs
       - name: Check native migration to and from Relate
         run: python -m pytest tests/integration/test_backend_migration_native.py -k relate -q -rs
