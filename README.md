@@ -86,6 +86,10 @@ CodeGraphContext indexes source code into a property graph of files, symbols, ca
 
 ## Quick start
 
+> **Release availability:** PyPI 0.6.13 does not include Relate. Use the
+> [source installation](docs/docs/guides/relate.md) for Relate and its new defaults
+> until a new release is published and verified.
+
 Use **Python 3.10+**. Install in an active virtual environment:
 
 ```bash
