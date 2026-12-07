@@ -88,10 +88,13 @@ be a class/module disambiguator. It is not a database-context switch.
   `repo_path` filters data in the active store; it does not select another
   store. `list_graphs` can return an explicit unsupported message on a
   single-graph engine. Context switching is blocked while indexing is active.
-- **Reports and visualization:** `get_repository_stats`, `generate_report`,
-  `visualize_graph_query`. A generated Playground URL does not establish that
-  a visualization server is running. Reports inherit stored graph omissions
-  and metric limitations; report output paths obey the root policy.
+- **Reports, maps and visualization:** `get_repository_stats`,
+  `get_repository_map`, `generate_report`, `visualize_graph_query`. A generated
+  Playground URL does not establish that a visualization server is running.
+  Reports inherit stored graph omissions and metric limitations; report output
+  paths obey the root policy. `get_repository_map` ranks stored relationships
+  under a hard token budget and reports `truncated`/`omitted`; treat a
+  truncated map as a ranked starting point, not a complete inventory.
 - **Java and datasources:** `find_java_spring_endpoints`,
   `find_java_spring_beans`, `find_datasource_nodes`. These query stored graph
   metadata. They do not establish live MySQL/Cassandra/Redis connectivity.

@@ -371,6 +371,13 @@ class MCPServer:
     def find_code_tool(self, **args) -> Dict[str, Any]:
         return analysis_handlers.find_code(self.code_finder, **args)
 
+    def get_repository_map_tool(self, **args) -> Dict[str, Any]:
+        if not args.get("repo_path"):
+            # The MCP server may run with a different process cwd than the
+            # workspace it serves; the map must scope to the workspace.
+            args = {**args, "repo_path": str(self.cwd)}
+        return analysis_handlers.get_repository_map(self.code_finder, **args)
+
     def list_indexed_repositories_tool(self, **args) -> Dict[str, Any]:
         return management_handlers.list_indexed_repositories(self.code_finder, **args)
 
@@ -785,6 +792,7 @@ class MCPServer:
             "add_package_to_graph": self.add_package_to_graph_tool,
             "find_dead_code": self.find_dead_code_tool,
             "find_code": self.find_code_tool,
+            "get_repository_map": self.get_repository_map_tool,
             "analyze_code_relationships": self.analyze_code_relationships_tool,
             "watch_directory": self.watch_directory_tool,
             "execute_cypher_query": self.execute_cypher_query_tool,

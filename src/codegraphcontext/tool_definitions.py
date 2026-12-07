@@ -363,6 +363,59 @@ TOOLS = {
         }
     },
 
+    "get_repository_map": {
+        "name": "get_repository_map",
+        "description": (
+            "Graph-ranked, token-budgeted map of an indexed repository: the most "
+            "important files and symbols, their relationships, and an optional focus "
+            "slice. Returns structured JSON with ranking scores, selection reasons, "
+            "truncation state and token accounting. Use it once instead of several "
+            "exploratory search/caller/callee calls."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "repo_path": {
+                    "type": "string",
+                    "description": "Indexed repository root, name, or a path inside it. Defaults to the MCP server workspace cwd."
+                },
+                "budget": {
+                    "type": "integer",
+                    "default": 4000,
+                    "minimum": 256,
+                    "maximum": 200000,
+                    "description": "Hard maximum for the estimated tokens of the serialized map (deterministic model-independent estimate; see docs)."
+                },
+                "focus": {
+                    "type": "string",
+                    "description": "Optional symbol name, 'path::Name', file path, or directory to personalize ranking around."
+                },
+                "max_files": {
+                    "type": "integer",
+                    "default": 20,
+                    "minimum": 1,
+                    "maximum": 200,
+                    "description": "Maximum file entries in the map."
+                },
+                "max_symbols": {
+                    "type": "integer",
+                    "default": 8,
+                    "minimum": 0,
+                    "maximum": 50,
+                    "description": "Maximum symbols per file entry."
+                },
+                "max_relationships": {
+                    "type": "integer",
+                    "default": 30,
+                    "minimum": 0,
+                    "maximum": 500,
+                    "description": "Maximum cross-file symbol relationships in the map."
+                },
+                "graph_name": _GRAPH_NAME_PROP
+            }
+        }
+    },
+
     "discover_codegraph_contexts": {
         "name": "discover_codegraph_contexts",
         "description": "Discover .codegraphcontext folders.",
