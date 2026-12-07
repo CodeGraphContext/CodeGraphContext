@@ -6,10 +6,10 @@ CGC translates source code into a persistent property graph, then exposes the sa
 flowchart TD
     source["Source files"] --> ingest["Tree-sitter or SCIP ingestion"]
     ingest --> writer["Graph writers and reference resolution"]
-    writer --> graph["Selected graph backend"]
-    graph --> cli["CLI queries and reports"]
-    graph --> mcp["MCP tools"]
-    graph --> viz["Local visualization server"]
+    writer --> store["Selected graph backend"]
+    store --> cli["CLI queries and reports"]
+    store --> mcp["MCP tools"]
+    store --> viz["Local visualization server"]
     mcp --> stdio["Local stdio clients"]
     mcp --> http["HTTP gateway clients"]
 ```
