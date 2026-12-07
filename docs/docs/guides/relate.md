@@ -1,9 +1,8 @@
 # Relate embedded backend
 
-> **Source install only:** PyPI 0.6.13 does not include the Relate extra or
-> dependency. Until 0.6.14 is published and its wheel passes a clean install,
-> use the source installation below. The default policy on this page describes
-> the merged source, not the 0.6.13 wheel.
+> **Requires CodeGraphContext 0.6.14 or later.** PyPI 0.6.13 does not include
+> the Relate extra or dependency. Upgrade an older installation before using
+> the commands and default policy on this page.
 
 Relate is an in-process Cypher database and CGC's default on Windows and Python
 3.10/3.11. A standard installation includes its driver in those environments.
@@ -19,14 +18,14 @@ default FalkorDB Lite.
 To explicitly select a persistent Relate graph:
 
 ```bash
-python -m pip install 'codegraphcontext[relate] @ git+https://github.com/CodeGraphContext/CodeGraphContext.git@7dc8e6abd8ccf583aafb506dc08c84660abfdba6'
+python -m pip install --upgrade 'codegraphcontext[relate]>=0.6.14'
 cgc --database relate --db-path ./code-graph index ./src
 cgc --database relate --db-path ./code-graph analyze callers my_function
 ```
 
 For a source checkout use `pip install -e '.[relate]'`. This integration uses
 `relate-db>=1.5.0,<1.6`; the Python import is `relate`. Upstream publishes native
-wheels for Linux x86-64/ARM64, macOS ARM64 and Windows x86-64. An unsupported
+wheels for Linux x86-64/ARM64, macOS x86-64/ARM64 and Windows x86-64. An unsupported
 platform should use another supported CGC backend.
 
 ## Configuration and storage
