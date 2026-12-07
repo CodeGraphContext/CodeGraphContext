@@ -3,7 +3,15 @@
 Relate is an in-process Cypher database and CGC's default on Windows and Python
 3.10/3.11. A standard installation includes its driver in those environments.
 On Linux/macOS with Python 3.12+, install the extra to select it instead of the
-default FalkorDB Lite:
+default FalkorDB Lite.
+
+| Platform | Python 3.10 / 3.11 | Python 3.12+ |
+| --- | --- | --- |
+| Windows | Relate (included) | Relate (included) |
+| Linux | Relate (included) | FalkorDB Lite; Relate via extra |
+| macOS | Relate (included) | FalkorDB Lite; Relate via extra |
+
+To explicitly select a persistent Relate graph:
 
 ```bash
 pip install 'codegraphcontext[relate]'
@@ -44,8 +52,9 @@ same Relate adapter. Configure the selected MCP process with
 `CGC_RUNTIME_DB_TYPE=relate` and optionally `CGC_RUNTIME_DB_PATH`.
 
 One connection-owning worker executes database work on its own thread; parser
-workers remain parallel. Managed indexing transactions run atomically and roll
-back on failure. Native values are detached before returning to callers.
+workers remain parallel. Each managed indexing transaction runs atomically and
+rolls back on failure; a full repository index can span multiple transactions.
+Native values are detached before returning to callers.
 
 A persistent Relate store allows one writer. Pure-read CLI commands open a
 native read-only snapshot, so they can run beside a watcher or MCP writer.

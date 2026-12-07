@@ -35,6 +35,12 @@ A standard CGC installation resolves the drivers permitted by its Python and pla
 
 On Windows and on Python 3.10/3.11, CGC includes and selects Relate by default. On Linux/macOS with Python 3.12+, CGC tries available FalkorDB Lite first. If Lite is unavailable there, it considers available KuzuDB and LadybugDB engines before configured graph servers. Kuzu is excluded from CGC installs on macOS/Windows with Python 3.14+, where Ladybug provides an embedded alternative. Saved choices and existing contexts are preserved. See [Database Backends](../concepts/backends.md) and run `cgc doctor` to verify the actual engine.
 
+| Platform | Python 3.10 / 3.11 | Python 3.12+ |
+| --- | --- | --- |
+| Windows | Relate | Relate |
+| Linux | Relate | FalkorDB Lite |
+| macOS | Relate | FalkorDB Lite |
+
 Native parser grammars can require a first-use download. Prepare them before an offline demo using the [grammar cache guidance](../reference/mcp-operating-notes.md#first-use-grammars-and-offline-work).
 
 ---

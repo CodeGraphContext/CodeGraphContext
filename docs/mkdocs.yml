@@ -2,6 +2,7 @@ hooks:
   - hooks/mcp_catalog.py
 
 site_name: CodeGraphContext
+site_url: https://codegraphcontext.github.io/
 repo_url: https://github.com/CodeGraphContext/CodeGraphContext
 repo_name: CodeGraphContext/CodeGraphContext
 theme:
@@ -40,6 +41,7 @@ nav:
     - Configuration Contexts: guides/contexts.md
     - Relate Backend: guides/relate.md
     - Portable CGC Bundles: guides/bundles.md
+    - Website Playground: guides/playground.md
     - Migrate Between Backends: guides/migrate-between-backends.md
     - Interactive Visualization: guides/visualization.md
     - Datasource Indexing: guides/datasource-indexing.md
@@ -48,9 +50,11 @@ nav:
     - CLI Reference: reference/cli.md
     - HTTP API Reference: reference/api.md
     - MCP Workflows: reference/mcp.md
+    - MCP Cookbook: cookbook.md
     - MCP Input Schemas: reference/mcp-catalog.md
     - MCP Operating Notes: reference/mcp-operating-notes.md
     - Configuration: reference/config.md
+    - All Configuration Defaults: reference/config-defaults.md
     - Troubleshooting: reference/troubleshooting.md
   - Community:
     - Contributing: contributing.md

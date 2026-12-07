@@ -25,7 +25,7 @@ cgc index ./src/main.py
 ```
 
 ### Overwriting the Index
-CGC tracks modification timestamps and file hashes to perform incremental scans. To force a full re-index of all files, bypass the cache with the `--force` flag:
+The CLI can skip an already-indexed repository when its indexed file count satisfies discovery. Re-running `index` is not a guarantee that changed file contents were refreshed. Use `cgc update .` (a rebuild), a running watcher, or explicitly delete and rebuild the repository index with `--force`:
 
 ```bash
 cgc index --force
@@ -97,6 +97,7 @@ This is **off by default** — pass `--sync-on-start` to enable it. Without it, 
 To prevent compiling bloated indices or parsing build artifacts, define ignore rules in a `.cgcignore` file in the root of your repository or context directory.
 
 ### Glob Pattern Rules:
+
 - Lines starting with `#` are treated as comments.
 - Directories should terminate with a trailing slash `/`.
 - Supports wildcards (`*`) and recursive matches (`**/`).
