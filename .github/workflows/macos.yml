@@ -2,58 +2,70 @@ name: macOS CI
 
 on:
   push:
-    branches: [ main ]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
-# Cancel superseded runs of the SAME pull request only; pushes to main and
-# scheduled runs are never cancelled (#1326).
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   macos:
-    runs-on: macos-latest
-
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            python: "3.12"
+          - os: macos-latest
+            python: "3.14"
+          - os: macos-15-intel
+            python: "3.12"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      CGC_REQUIRE_NATIVE_SMOKE: "1"
+      CGC_EMBEDDED_BUFFER_POOL_MB: "256"
+      SCIP_INDEXER: "false"
+      ENABLE_VECTOR_RESOLVE: "false"
+      PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v4
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
-          python-version: "3.14"
-          cache: 'pip'
-
-      - name: Install system deps
-        run: |
-          brew update
-          brew install ripgrep || true
-
-      - name: Install CodeGraphContext
-        run: |
-          pip install -e .
-
-      - name: Debug info
+          python-version: ${{ matrix.python }}
+          cache: pip
+      - name: Install CodeGraphContext and native backends
+        run: python -m pip install -e '.[dev,relate]'
+      - name: Prepare Python grammar
+        run: python -c "import tree_sitter_language_pack as p; p.prefetch(['python'])"
+      - name: Record runner architecture
         run: |
           uname -a
           python --version
-          which python
-          df -h
-
-      - name: Run index (verbose)
-        run: |
-          cgc index -f --debug || true
-
-      - name: Try find
-        run: |
-          cgc find content "def" --debug || true
-
-      - name: Upload logs
+          python -c "import platform; print(platform.machine())"
+      - name: Require real CLI indexing, search and database reopen
+        run: python -m pytest tests/integration/test_native_cli_smoke.py -v -rs --junitxml=macos-cli.xml
+      - name: Check watcher burst handling and shutdown
+        run: >-
+          python -m pytest tests/unit/core/test_watcher_bursts.py
+          tests/unit/core/test_watcher_rename_and_concurrency.py
+          tests/unit/core/test_watcher_cgcignore.py
+          tests/unit/core/test_watcher_stop_state.py
+          tests/unit/core/test_shutdown_quiescence.py
+          tests/unit/core/test_falkordb_failed_startup.py
+          tests/unit/core/test_falkordb_shutdown.py
+          tests/unit/cli/test_mcp_startup_failures.py
+          -q -rs --junitxml=macos-watcher.xml
+      - name: Check second MCP process against a live database owner
+        run: python -m pytest tests/integration/test_mcp_startup_lock.py -v -rs --junitxml=macos-mcp.xml
+      - name: Check real native and polling watcher events
+        run: python -m pytest tests/integration/test_watcher_watch_first.py -q -rs --junitxml=macos-live.xml
+      - name: Upload test evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: macos-logs
-          path: |
-            ~/.codegraphcontext
-            *.log
+          name: macos-${{ matrix.os }}-python-${{ matrix.python }}
+          path: macos-*.xml
+          if-no-files-found: warn

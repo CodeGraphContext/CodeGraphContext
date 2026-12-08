@@ -36,22 +36,18 @@ def test_unwatch_drains_callback_that_has_already_started(tmp_path):
     assert not value.timers
 
 
-def test_replaced_timer_cannot_run_a_stale_action(tmp_path, monkeypatch):
+def test_replaced_pending_action_cannot_run_stale_work(tmp_path):
     value = handler(tmp_path)
-    timers = []
-    class ControlledTimer:
-        def __init__(self, interval, callback):
-            self.callback = callback
-            timers.append(self)
-        def cancel(self): pass
-        def start(self): pass
-    monkeypatch.setattr("codegraphcontext.core.watcher.threading.Timer", ControlledTimer)
     seen = []
-    value._debounce("a.py", lambda: seen.append("old"))
-    value._debounce("a.py", lambda: seen.append("new"))
-    timers[0].callback()
-    timers[1].callback()
-    assert seen == ["new"]
+    finished = threading.Event()
+    value.debounce_interval = 0.05
+    try:
+        value._debounce("a.py", lambda: seen.append("old"))
+        value._debounce("a.py", lambda: (seen.append("new"), finished.set()))
+        assert finished.wait(5)
+        assert seen == ["new"]
+    finally:
+        value.cancel_timers()
 
 
 def test_pool_rejects_new_sessions_and_waits_for_borrowed_connection():

@@ -18,6 +18,9 @@ def _handler(tmp_path):
     handler.debounce_interval = 0.01
     handler.timers = {}
     handler._timers_lock = threading.Lock()
+    handler._debounce_condition = threading.Condition(handler._timers_lock)
+    handler._debounce_thread = None
+    handler._stopped = False
     handler._update_lock = threading.RLock()
     handler.imports_map = {}
     handler.all_file_data = []
@@ -104,6 +107,7 @@ def test_fired_timers_are_removed_from_the_registry(tmp_path):
         time.sleep(0.01)
 
     assert handler.timers == {}, "fired timer left behind in self.timers"
+    handler.cancel_timers()
 
 
 def test_debounce_replaces_a_pending_timer(tmp_path):
@@ -114,6 +118,7 @@ def test_debounce_replaces_a_pending_timer(tmp_path):
     time.sleep(0.3)
 
     assert calls == [2], "the superseded timer should have been cancelled"
+    handler.cancel_timers()
 
 
 def test_modification_handler_is_serialised(tmp_path):
