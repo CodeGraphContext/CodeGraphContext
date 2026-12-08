@@ -22,13 +22,19 @@ logger = logging.getLogger("falkor_worker")
 # Global to handle shutdown
 db_instance = None
 
-def handle_signal(signum, frame):
-    logger.info(f"Received signal {signum}. Stopping FalkorDB worker...")
-    if db_instance is not None:
+def _shutdown_owned_database():
+    global db_instance
+    database, db_instance = db_instance, None
+    if database is not None:
         try:
-            db_instance.shutdown(save=True)
+            database.shutdown(save=True)
         except Exception as exc:
             logger.warning(f"Could not save FalkorDB before shutdown: {exc}")
+
+
+def handle_signal(signum, frame):
+    logger.info(f"Received signal {signum}. Stopping FalkorDB worker...")
+    _shutdown_owned_database()
     sys.exit(0)
 
 def get_falkordb_port(socket_path: str | None = None) -> int:
@@ -78,7 +84,7 @@ def run_worker():
     # Ensure dir exists
     Path(db_path).parent.mkdir(parents=True, exist_ok=True)
     
-    logger.info(f"Starting FalkorDB Lite worker...")
+    logger.info("Starting FalkorDB Lite worker...")
     logger.info(f"DB Path: {db_path}")
     logger.info(f"Socket: {socket_path}")
     
@@ -175,6 +181,11 @@ def run_worker():
         import traceback
         traceback.print_exc()
         sys.exit(1)
+    finally:
+        # sys.exit(2) after a failed GRAPH.QUERY used to abandon a live Redis
+        # daemon. Release only the server this worker actually constructed;
+        # early returns connecting to an existing server never set db_instance.
+        _shutdown_owned_database()
 
 if __name__ == '__main__':
     signal.signal(signal.SIGTERM, handle_signal)

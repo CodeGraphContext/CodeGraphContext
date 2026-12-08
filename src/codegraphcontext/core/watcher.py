@@ -5,6 +5,7 @@ It observes directories for changes and triggers updates to the code graph.
 
 import os
 import threading
+import time
 from pathlib import Path
 import typing
 
@@ -49,9 +50,11 @@ class RepositoryEventHandler(FileSystemEventHandler):
         self.debounce_interval = debounce_interval
         self.timers = {}
         self._stopped = False
-        # Guards self.timers, and serialises the graph updates that the
-        # per-path debounce timers would otherwise run concurrently.
+        # One pending action per path and one worker per repository, regardless
+        # of event volume. A Timer per path exhausts macOS threads on bursts.
         self._timers_lock = threading.Lock()
+        self._debounce_condition = threading.Condition(self._timers_lock)
+        self._debounce_thread = None
         self._update_lock = threading.RLock()
 
         self.ignore_root = self.repo_path
@@ -210,40 +213,55 @@ class RepositoryEventHandler(FileSystemEventHandler):
         info_logger("Sync complete")
 
     def _debounce(self, event_path, action):
-        # Timers are keyed per path, so N files changed inside the debounce
-        # window fire N handler threads concurrently. Those handlers do
-        # read-modify-write on the shared imports_map and interleave
-        # delete/add/delete_outgoing_calls for overlapping caller sets, so one
-        # can delete edges another just created. A branch switch or `git pull`
-        # is the normal trigger. _handle_modification now takes _update_lock.
-        def _run():
-            # Drop the fired timer: entries were never removed, so self.timers
-            # grew without bound for the life of the watcher.
-            with self._update_lock:
-                with self._timers_lock:
-                    if getattr(self, "_stopped", False) or self.timers.get(event_path) is not timer:
-                        return
-                    del self.timers[event_path]
-                action()
-
-        with self._timers_lock:
-            if getattr(self, "_stopped", False):
+        with self._debounce_condition:
+            if self._stopped:
                 return
-            existing = self.timers.get(event_path)
-            if existing is not None:
-                existing.cancel()
-            timer = threading.Timer(self.debounce_interval, _run)
-            self.timers[event_path] = timer
-        timer.start()
+            self.timers[event_path] = (time.monotonic() + self.debounce_interval, action)
+            if self._debounce_thread is None:
+                self._debounce_thread = threading.Thread(
+                    target=self._run_debounced_actions, name="cgc-watch-debounce", daemon=True,
+                )
+                self._debounce_thread.start()
+            self._debounce_condition.notify()
+
+    def _run_debounced_actions(self):
+        while True:
+            with self._debounce_condition:
+                while not self._stopped:
+                    now = time.monotonic()
+                    ready = [(path, item) for path, item in self.timers.items() if item[0] <= now]
+                    if ready:
+                        break
+                    delay = min((item[0] - now for item in self.timers.values()), default=None)
+                    self._debounce_condition.wait(timeout=delay)
+                if self._stopped:
+                    return
+            # Drain a ready batch without re-scanning the pending map per file.
+            # Events can replace a ready path while a prior update is running;
+            # identity-check it again before taking ownership of its action.
+            for path, item in ready:
+                with self._update_lock:
+                    with self._debounce_condition:
+                        if self._stopped:
+                            return
+                        if self.timers.get(path) is not item:
+                            continue
+                        del self.timers[path]
+                    try:
+                        item[1]()
+                    except Exception as exc:
+                        error_logger(f"Watcher update failed for {path}: {exc}")
 
     def cancel_timers(self):
-        with self._timers_lock:
+        with self._debounce_condition:
             self._stopped = True
-            for t in self.timers.values():
-                t.cancel()
             self.timers.clear()
-        # Timer.cancel() cannot stop a callback that has already begun. Wait
-        # for that callback before allowing unwatch/shutdown to close its DB.
+            self._debounce_condition.notify_all()
+            worker = self._debounce_thread
+        # Join outside _timers_lock: an in-flight callback needs it to finish.
+        # This also drains owned work before unwatch/shutdown closes its DB.
+        if worker is not None and worker is not threading.current_thread():
+            worker.join()
         with self._update_lock:
             pass
 

@@ -151,6 +151,16 @@ def mcp_start():
     try:
         server = MCPServer(loop=loop, cwd=Path.cwd())
         loop.run_until_complete(server.run())
+    except RuntimeError as e:
+        if "could not set lock on file" not in str(e).lower():
+            raise
+        console.print(
+            "[bold red]Embedded database already in use.[/bold red] "
+            "Another CGC process already has this database open. "
+            "Use the owning gateway's MCP/HTTP interface, stop the owner, "
+            "or configure a separate database path for this MCP instance."
+        )
+        raise typer.Exit(code=1) from e
     except ValueError as e:
         # This typically happens if credentials are still not found after all checks.
         console.print(f"[bold red]Configuration Error:[/bold red] {e}")
