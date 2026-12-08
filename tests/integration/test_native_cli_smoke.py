@@ -21,6 +21,9 @@ with patch.object(pathlib.Path, 'home', return_value=pathlib.Path(os.environ['CG
         if requested != 'default':
             assert manager.get_backend_type() == requested, 'backend silently substituted'
         print('SMOKE_BACKEND=' + manager.get_backend_type(), flush=True)
+        # Relate managers are independent owners, unlike the Kuzu singleton.
+        # Release the probe writer before the CLI opens its own connection.
+        manager.close_driver()
         sys.argv = ['cgc'] + sys.argv[1:]
         app()
     finally:

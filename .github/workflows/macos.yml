@@ -48,6 +48,7 @@ jobs:
       - name: Require real CLI indexing, search and database reopen
         run: python -m pytest tests/integration/test_native_cli_smoke.py -v -rs --basetemp=/tmp/cgc-native-cli --junitxml=macos-cli.xml
       - name: Check watcher burst handling and shutdown
+        if: ${{ !cancelled() }}
         run: >-
           python -m pytest tests/unit/core/test_watcher_bursts.py
           tests/unit/core/test_watcher_rename_and_concurrency.py
@@ -59,8 +60,10 @@ jobs:
           tests/unit/cli/test_mcp_startup_failures.py
           -q -rs --junitxml=macos-watcher.xml
       - name: Check second MCP process against a live database owner
+        if: ${{ !cancelled() }}
         run: python -m pytest tests/integration/test_mcp_startup_lock.py -v -rs --junitxml=macos-mcp.xml
       - name: Check real native and polling watcher events
+        if: ${{ !cancelled() }}
         run: python -m pytest tests/integration/test_watcher_watch_first.py -q -rs --junitxml=macos-live.xml
       - name: Upload test evidence
         if: always()
