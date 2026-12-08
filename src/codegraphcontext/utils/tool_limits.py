@@ -49,6 +49,8 @@ _BUILTIN_DEFAULTS: dict[str, int] = {
     "find_complexity": 20,
     "find_functions_by_argument": 20,
     "find_functions_by_decorator": 20,
+    # Ceiling for every list in any tool response (see bound_response_lists).
+    "response_list": 100,
 }
 
 
@@ -89,6 +91,31 @@ def get_tool_result_limit(tool_name: str, default: Optional[int] = None) -> Opti
         return default
 
     return _BUILTIN_DEFAULTS.get(tool_name)
+
+
+def bound_response_lists(value, cap: int):
+    """Cut every list in a tool response to *cap* entries, at any depth (#1855).
+
+    Row caps bound one list per tool; sibling lists and lists inside rows
+    (a ``definition_paths`` with 611 entries) stay unbounded, and the text cap
+    then turns them into an unparseable prefix. A cut list keeps its first
+    entries and gains a ``<key>_total`` sibling holding the full length.
+    Returns *value* itself when nothing needed cutting.
+    """
+    if isinstance(value, dict):
+        out, changed = {}, False
+        for key, item in value.items():
+            bounded = bound_response_lists(item, cap)
+            if isinstance(item, list) and len(item) > cap:
+                out[f"{key}_total"] = len(item)
+            changed = changed or bounded is not item
+            out[key] = bounded
+        return out if changed else value
+    if isinstance(value, list):
+        items = [bound_response_lists(item, cap) for item in value[:cap]]
+        if len(value) > cap or any(new is not old for new, old in zip(items, value)):
+            return items
+    return value
 
 
 # ── per-tool read-query time ceilings ─────────────────────────────────────────

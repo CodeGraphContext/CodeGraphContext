@@ -16,6 +16,7 @@ from dataclasses import asdict
 from typing import Any, Dict, Coroutine, Optional, List, Set
 
 from .utils.gcf_encoder import encode_response
+from .utils.tool_limits import bound_response_lists, get_tool_result_limit
 
 from .prompts import LLM_SYSTEM_PROMPT, build_system_prompt
 from .core import get_database_manager
@@ -844,6 +845,10 @@ class MCPServer:
                     result["_context_discovery_note"] = note
                 self._context_note_pending = False
 
+            if isinstance(result, dict):
+                # Never below an explicit TOOL_RESULT_LIMITS raise for this tool or query type.
+                cap = max(get_tool_result_limit(name) or 0 for name in ("response_list", tool_name, args.get("query_type")))
+                result = bound_response_lists(result, cap)
             return result
         else:
             return {"error": f"Unknown tool: {tool_name}"}
