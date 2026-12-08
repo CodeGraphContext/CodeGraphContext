@@ -1,4 +1,6 @@
 from unittest.mock import MagicMock
+from types import SimpleNamespace
+import sys
 
 import pytest
 
@@ -15,6 +17,25 @@ def test_worker_signal_saves_embedded_database_before_exiting(monkeypatch):
 
     assert exc_info.value.code == 0
     database.shutdown.assert_called_once_with(save=True)
+
+
+@pytest.mark.parametrize("health_failure", [True, False])
+def test_worker_failure_shuts_down_redis_it_started(tmp_path, monkeypatch, health_failure):
+    """The Redis daemon must not survive a failed worker's health check."""
+    database = MagicMock()
+    if health_failure:
+        database.select_graph.return_value.query.side_effect = RuntimeError("unknown command GRAPH.QUERY")
+    monkeypatch.setenv("FALKORDB_PATH", str(tmp_path / "graph.db"))
+    monkeypatch.setenv("FALKORDB_SOCKET_PATH", str(tmp_path / "graph.sock"))
+    monkeypatch.setattr(falkor_worker, "is_port_in_use", lambda *args: False)
+    monkeypatch.setattr(falkor_worker, "db_instance", None)
+    monkeypatch.setitem(sys.modules, "redislite.falkordb_client", SimpleNamespace(FalkorDB=lambda *a, **k: database))
+    monkeypatch.setattr(falkor_worker.time, "sleep", MagicMock(side_effect=RuntimeError("forced worker failure")))
+    with pytest.raises(SystemExit) as exc_info:
+        falkor_worker.run_worker()
+    assert exc_info.value.code == (2 if health_failure else 1)
+    database.shutdown.assert_called_once_with(save=True)
+    assert falkor_worker.db_instance is None
 
 
 def test_manager_shutdown_saves_server_before_terminating_worker(monkeypatch):

@@ -46,7 +46,7 @@ jobs:
           python --version
           python -c "import platform; print(platform.machine())"
       - name: Require real CLI indexing, search and database reopen
-        run: python -m pytest tests/integration/test_native_cli_smoke.py -v -rs --junitxml=macos-cli.xml
+        run: python -m pytest tests/integration/test_native_cli_smoke.py -v -rs --basetemp=/tmp/cgc-native-cli --junitxml=macos-cli.xml
       - name: Check watcher burst handling and shutdown
         run: >-
           python -m pytest tests/unit/core/test_watcher_bursts.py
