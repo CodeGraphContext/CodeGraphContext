@@ -64,6 +64,10 @@ jobs:
           echo "Timed out waiting for Neo4j"
           exit 1
 
+      - name: Check shared-database BINDS edges and write failures
+        run: |
+          pytest tests/integration/test_multi_project_binds_parity.py tests/unit/tools/test_binds_write_errors.py -v -rs
+
       - name: Run E2E Database Parity Verification
         env:
           CGC_PARITY_DIAGNOSTICS_DIR: ${{ runner.temp }}/cgc-parity-diagnostics
