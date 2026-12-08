@@ -136,6 +136,34 @@ def analyze_code_relationships(code_finder: CodeFinder, **args) -> Dict[str, Any
         return {"error": f"Failed to analyze relationships: {str(e)}"}
 
 
+def _bound_find_code_results(results: Dict[str, Any], ranked: list, limit):
+    """Bound every list in a find_code payload, not only ``ranked_results`` (#1855).
+
+    ``ranked_results`` is the answer, so it is emitted first: a text-cap preview
+    is a prefix of the JSON and would otherwise cut it off. The per-source lists
+    it was built from are capped at *limit* (a cut list gains ``<key>_total``),
+    and a row that ``ranked_results`` already carries is replaced by
+    ``{"ranked_results_index": i}`` so no row is serialized twice. Positions
+    and list lengths are kept. Returns the payload and whether any list was cut.
+    """
+    ranked_index = {id(row): i for i, row in enumerate(ranked)}
+    bounded: Dict[str, Any] = {"ranked_results": ranked}
+    cut = False
+    for key, value in results.items():
+        if key == "ranked_results":
+            continue
+        if isinstance(value, list):
+            if limit and len(value) > limit:
+                if f"{key}_total" not in results:
+                    bounded[f"{key}_total"] = len(value)
+                value = value[:limit]
+                cut = True
+            value = [{"ranked_results_index": ranked_index[id(row)]} if id(row) in ranked_index else row
+                     for row in value]
+        bounded[key] = value
+    return bounded, cut
+
+
 def find_code(code_finder: CodeFinder, **args) -> Dict[str, Any]:
     """Tool to find relevant code snippets"""
     query = args.get("query")
@@ -158,7 +186,9 @@ def find_code(code_finder: CodeFinder, **args) -> Dict[str, Any]:
             ranked = ranked[:limit]
             truncated = True
 
-        response = {"success": True, "query": query, "results": {**results, "ranked_results": ranked}}
+        bounded, cut = _bound_find_code_results(results, ranked, limit)
+        truncated = truncated or cut
+        response = {"success": True, "query": query, "results": bounded}
         if truncated:
             response["result_limit"] = limit
             response["truncated"] = True

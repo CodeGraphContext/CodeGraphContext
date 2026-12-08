@@ -220,7 +220,7 @@ CGC resolves configuration keys in the following hierarchical priority (highest 
 | --- | --- | --- |
 | `MAX_TOOL_RESPONSE_TOKENS` | `0` | Approximate response budget, using four characters per token; `0` disables it. |
 | `MAX_PROMPT_CHARS` | `0` | Serialized character budget; the stricter nonzero response budget wins. |
-| `TOOL_RESULT_LIMITS` | `{}` | JSON map of per-tool result-count limits and ceilings for supported relationship queries. Missing entries use tool defaults. |
+| `TOOL_RESULT_LIMITS` | `{}` | JSON map of per-tool result-count limits and ceilings for supported relationship queries. Missing entries use tool defaults. Two special keys cap every list in every tool response: `response_list` (default `100`) for envelope and row lists, and `nested_list` (default `20`) for lists inside rows. Each cut list gains a `<key>_total` sibling holding its full length, and the response gets `truncated: true`. A tool, query type or per-call `result_limit` above `response_list` keeps its limit for its row list. `execute_cypher_query` results are not rewritten, because their row shape comes from the query. |
 | `TOOL_QUERY_TIMEOUTS` | `{}` | JSON map of per-statement read ceilings in seconds, enforced for Neo4j/Nornic/Relate. `0` disables an applicable ceiling. |
 
 MCP clients can set `result_limit` to a positive integer for `find_callers`,

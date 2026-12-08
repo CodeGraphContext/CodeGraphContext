@@ -144,3 +144,145 @@ def test_serialized_limit_includes_escaping_and_wrapper(monkeypatch, budget):
     result = _apply_response_token_limit("find_code", json.dumps({"source": '\\"\n漢字' * 1000}))
     assert len(result) <= budget
     json.loads(result)
+
+
+def _limits(**values):
+    return lambda name, default=None: values.get(name)
+
+
+def test_every_list_in_a_tool_response_is_bounded_and_the_response_stays_json(monkeypatch):
+    # #1855: sibling lists and lists inside rows were unbounded; the text cap then cut the JSON mid-string.
+    monkeypatch.setattr("codegraphcontext.utils.tool_limits.get_tool_result_limit", _limits(response_list=3))
+    value = server()
+    value.find_code_tool.return_value = {
+        "success": True,
+        "results": {"extra": list(range(10)), "rows": [{"definition_paths": list(range(611))}] * 5},
+    }
+    result = asyncio.run(value.handle_tool_call("find_code", {"query": "x"}))
+    assert result["results"]["extra"] == [0, 1, 2] and result["results"]["extra_total"] == 10
+    assert len(result["results"]["rows"]) == 3 and result["results"]["rows_total"] == 5
+    assert result["truncated"] is True  # the cut is reported, not only the sibling total
+    assert result["results"]["rows"][0]["definition_paths_total"] == 611
+    assert len(json.dumps(result)) < 1000
+
+
+def test_lists_inside_rows_use_the_smaller_nested_cap(monkeypatch):
+    monkeypatch.setattr("codegraphcontext.utils.tool_limits.get_tool_result_limit", _limits(response_list=100, nested_list=20))
+    value = server()
+    value.find_code_tool.return_value = {
+        "success": True,
+        "results": [{"definition_paths": list(range(611))}] * 50,
+    }
+    result = asyncio.run(value.handle_tool_call("find_code", {"query": "x"}))
+    assert len(result["results"]) == 50 and "results_total" not in result
+    assert len(result["results"][0]["definition_paths"]) == 20
+    assert result["results"][0]["definition_paths_total"] == 611
+
+
+def test_response_cap_never_undercuts_an_explicit_tool_limit(monkeypatch):
+    monkeypatch.setattr("codegraphcontext.utils.tool_limits.get_tool_result_limit", _limits(response_list=3, find_code=5))
+    value = server()
+    value.find_code_tool.return_value = {"success": True, "results": list(range(10))}
+    result = asyncio.run(value.handle_tool_call("find_code", {"query": "x"}))
+    assert result["results"] == [0, 1, 2, 3, 4] and result["results_total"] == 10
+
+
+def test_a_query_type_limit_raises_the_cap_for_analyze_code_relationships(monkeypatch):
+    monkeypatch.setattr("codegraphcontext.utils.tool_limits.get_tool_result_limit",
+                        _limits(response_list=3, find_all_callers=8))
+    value = server()
+    value.analyze_code_relationships_tool = MagicMock(return_value={"success": True, "results": list(range(10))})
+    result = asyncio.run(value.handle_tool_call(
+        "analyze_code_relationships", {"query_type": "find_all_callers", "target": "f"}))
+    assert result["results"] == list(range(8)) and result["results_total"] == 10
+
+
+def _callers_response(monkeypatch, requested, config='{"find_callers": 20, "find_callers_max": 500}', total=300):
+    """find_callers through the real handler, with `total` rows available behind it."""
+    from codegraphcontext.tools.code_finder import CodeFinder
+
+    monkeypatch.setattr("codegraphcontext.cli.config_manager.get_config_value",
+                        {"TOOL_RESULT_LIMITS": config}.get)
+    value = server()
+    finder = CodeFinder(MagicMock())
+    rows = [{"caller_function": f"f{i}", "target_file_path": "a.py"} for i in range(total)]
+    finder.who_calls_function = MagicMock(side_effect=lambda *a, limit, **k: [dict(r) for r in rows[:limit]])
+    value.code_finder = finder
+    args = {"query_type": "find_callers", "target": "t", "result_limit": requested}
+    return asyncio.run(value.handle_tool_call("analyze_code_relationships", args))
+
+
+def test_a_per_call_result_limit_above_the_response_cap_is_not_cut_again(monkeypatch):
+    # #2005 lets a client raise result_limit past response_list. The dispatcher must not re-cut those rows
+    # while the envelope still says result_limit=300, truncated=false.
+    result = _callers_response(monkeypatch, requested=300)
+    assert len(result["results"]["results"]) == 300
+    assert result["result_limit"] == 300 and result["truncated"] is False
+    assert "results_total" not in result["results"]
+
+
+def test_a_per_call_result_limit_above_the_ceiling_is_still_bounded_by_the_ceiling(monkeypatch):
+    result = _callers_response(monkeypatch, requested=10_000, config='{"find_callers_max": 150}', total=400)
+    assert len(result["results"]["results"]) == 150
+    assert result["result_limit"] == 150 and result["result_limit_requested"] == 10_000
+    assert result["truncated"] is True and "results_total" not in result["results"]
+
+
+def test_cypher_rows_keep_the_shape_the_query_returned(monkeypatch):
+    monkeypatch.setattr("codegraphcontext.utils.tool_limits.get_tool_result_limit", _limits(response_list=3, nested_list=2))
+    value = server()
+    payload = {"success": True, "results": [{"names": list(range(50))}] * 10}
+    value.execute_cypher_query_tool = MagicMock(return_value=payload)
+    result = asyncio.run(value.handle_tool_call("execute_cypher_query", {"cypher_query": "RETURN 1"}))
+    assert result is payload
+
+
+def test_small_responses_are_returned_untouched():
+    value = server()
+    payload = {"success": True, "results": [1, 2, 3]}
+    value.find_code_tool.return_value = payload
+    assert asyncio.run(value.handle_tool_call("find_code", {"query": "x"})) is payload
+
+
+def _minimal_valid_args(schema):
+    """Smallest arguments that satisfy a tool's input schema."""
+    samples = {"string": "x", "integer": 1, "number": 1, "boolean": False, "array": [], "object": {}}
+    args = {}
+    for name in schema.get("required", []):
+        prop = schema["properties"][name]
+        args[name] = prop["enum"][0] if "enum" in prop else samples[prop.get("type", "string")]
+    return args
+
+
+@pytest.mark.parametrize("tool", sorted(TOOLS))
+def test_every_registered_tool_response_is_bounded_by_the_dispatcher(tool, monkeypatch):
+    # #1855: a tool cannot skip the bound, because it is applied in handle_tool_call itself.
+    monkeypatch.setattr("codegraphcontext.utils.tool_limits.get_tool_result_limit", _limits(response_list=5, nested_list=4))
+    value = server()
+    handler = MagicMock(return_value={
+        "success": True,
+        "envelope": list(range(1000)),
+        "results": [{"definition_paths": list(range(611))}] * 1000,
+    })
+    setattr(value, f"{tool}_tool", handler)
+    result = asyncio.run(value.handle_tool_call(tool, _minimal_valid_args(TOOLS[tool]["inputSchema"])))
+    handler.assert_called_once()
+    if tool == "execute_cypher_query":  # rows are shaped by the caller's query, see the dedicated test
+        assert len(result["envelope"]) == 1000
+        return
+    assert len(result["envelope"]) == 5 and result["envelope_total"] == 1000
+    assert len(result["results"]) == 5 and result["results_total"] == 1000
+    assert len(result["results"][0]["definition_paths"]) == 4
+    assert len(json.dumps(result)) < 1000
+
+
+@pytest.mark.parametrize("extra", [
+    {"query_type": ["x"]}, {"query_type": {"a": 1}}, {"query_type": 7},
+    {"result_limit": ["x"]}, {"result_limit": {"a": 1}}, {"result_limit": "5"},
+])
+def test_unexpected_extra_fields_cannot_break_the_response_bound(extra):
+    # find_code's schema allows extra fields; the bound reads query_type/result_limit from the same args.
+    value = server()
+    value.find_code_tool.return_value = {"success": True, "results": list(range(150))}
+    result = asyncio.run(value.handle_tool_call("find_code", {"query": "x", **extra}))
+    assert len(result["results"]) == 100 and result["results_total"] == 150 and result["truncated"] is True
