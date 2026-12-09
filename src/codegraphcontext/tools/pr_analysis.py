@@ -56,6 +56,20 @@ def normalize_graph(bundle: dict, renames: dict | None = None) -> dict:
     groups are reported because an insertion in such a group can change pairing.
     """
     renames = renames or {}
+    def raw_id(value):
+        return json.dumps(value, sort_keys=True) if isinstance(value, (dict, list)) else str(value)
+
+    raw_nodes = {raw_id(n["_id"]): n for n in bundle["nodes"]}
+    parameter_owners = defaultdict(set)
+    for edge in bundle["edges"]:
+        if edge["type"] == "HAS_PARAMETER":
+            owner = raw_nodes.get(raw_id(edge["from"]))
+            if owner:
+                path = relative_path(owner.get("path", ""))
+                scope = owner.get("context") or owner.get("class_context") or owner.get("module_context") or ""
+                parameter_owners[raw_id(edge["to"])].add(
+                    json.dumps([renames.get(path, path), scope, owner.get("name", "")], sort_keys=True)
+                )
     grouped = defaultdict(list)
     for raw in bundle["nodes"]:
         n = dict(raw)
@@ -63,21 +77,26 @@ def normalize_graph(bundle: dict, renames: dict | None = None) -> dict:
         n["kind"] = next((x for x in n.get("_labels", []) if x in SYMBOL_TYPES),
                          next(iter(n.get("_labels", [])), "Unknown"))
         context = n.get("context") or n.get("class_context") or n.get("module_context") or ""
+        if n["kind"] == "Parameter":
+            # Parameter row order varies between backend exports. Pair it with
+            # its containing function, not the order of every `self` in a file.
+            context = sorted(parameter_owners.get(raw_id(n["_id"]), ()))
         key = json.dumps([n["file"], n["kind"], context, n.get("name", "")], separators=(",", ":"))
         grouped[key].append(n)
     nodes, id_map, ambiguities = {}, {}, []
     for key, group in sorted(grouped.items()):
-        group.sort(key=lambda n: (n.get("line_number") or 0, n.get("occurrence_index") or 0))
+        group.sort(key=lambda n: (n.get("line_number") or n.get("function_line_number") or 0,
+                                  n.get("occurrence_index") or 0))
         if len(group) > 1 and group[0]["kind"] in SYMBOL_TYPES:
             ambiguities.append({"key": key, "count": len(group)})
         for ordinal, node in enumerate(group):
             stable = key + f"#{ordinal}"
             node["id"] = stable
             nodes[stable] = node
-            id_map[str(node["_id"])] = stable
+            id_map[raw_id(node["_id"])] = stable
     edges, dangling = [], 0
     for raw in bundle["edges"]:
-        source, target = id_map.get(str(raw["from"])), id_map.get(str(raw["to"]))
+        source, target = id_map.get(raw_id(raw["from"])), id_map.get(raw_id(raw["to"]))
         if source is None or target is None:
             dangling += 1
             continue

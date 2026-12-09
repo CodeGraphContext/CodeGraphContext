@@ -161,3 +161,30 @@ def test_non_merge_base_snapshots_are_rejected(repo):
     later = commit(repo, "x = 2\n")
     with pytest.raises(ValueError, match="merge base"):
         analyze(repo, later, first, bundle("", later), bundle("", first))
+
+
+def test_parameter_identity_uses_owner_and_survives_export_order_and_line_shifts():
+    nodes = [
+        {"_id": "a", "_labels": ["Function"], "name": "a", "path": "./m.py", "line_number": 1},
+        {"_id": "b", "_labels": ["Function"], "name": "b", "path": "./m.py", "line_number": 4},
+        {"_id": "pa", "_labels": ["Parameter"], "name": "self", "path": "./m.py", "function_line_number": 1},
+        {"_id": "pb", "_labels": ["Parameter"], "name": "self", "path": "./m.py", "function_line_number": 4},
+    ]
+    edges = [{"from": "a", "to": "pa", "type": "HAS_PARAMETER"},
+             {"from": "b", "to": "pb", "type": "HAS_PARAMETER"}]
+    first = normalize_graph({"nodes": nodes, "edges": edges})
+    moved = [dict(n, line_number=(n.get("line_number") or 0) + 10,
+                  function_line_number=(n.get("function_line_number") or 0) + 10) for n in reversed(nodes)]
+    second = normalize_graph({"nodes": moved, "edges": list(reversed(edges))})
+    assert first["nodes"].keys() == second["nodes"].keys()
+    assert {(e["source"], e["target"]) for e in first["edges"]} == {
+        (e["source"], e["target"]) for e in second["edges"]}
+
+
+def test_backend_dictionary_ids_ignore_property_order():
+    nodes = [{"_id": {"table": 1, "offset": 1}, "_labels": ["Function"], "name": "a", "path": "./m.py"},
+             {"_id": {"table": 1, "offset": 2}, "_labels": ["Function"], "name": "b", "path": "./m.py"}]
+    edges = [{"from": {"offset": 1, "table": 1}, "to": {"offset": 2, "table": 1}, "type": "CALLS"}]
+    graph = normalize_graph({"nodes": nodes, "edges": edges})
+    assert graph["dangling_edges"] == 0
+    assert len(graph["edges"]) == 1
