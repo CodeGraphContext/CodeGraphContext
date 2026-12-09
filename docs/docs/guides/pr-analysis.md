@@ -116,6 +116,13 @@ signature adapters remain future work. Class and nested-function containers can
 overlap changed methods. Same-name same-scope duplicate symbols are paired by
 source order and explicitly reported as ambiguous.
 
+Python source scopes refine identities at exact indexed spans, including classes
+nested inside functions whose parser context may be flattened. Parameter
+identities use their owning function rather than backend export order. Reports
+with no named callable/class changes explicitly require file-level review:
+an empty symbol graph does not establish low behavioral risk. Recognized
+configuration surfaces include deployment settings such as `vercel.json`.
+
 The bundle's recorded Repository commit must match the requested immutable SHA.
 That checks provenance consistency, not an authenticated signature: use bundles
 from a trusted indexing job. Bundle SHA-256 hashes are recorded for reproducibility.

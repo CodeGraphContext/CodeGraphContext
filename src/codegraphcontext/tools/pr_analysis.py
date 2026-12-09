@@ -49,13 +49,25 @@ def relative_path(path: str) -> str:
     return path[2:] if path.startswith("./") else path
 
 
-def normalize_graph(bundle: dict, renames: dict | None = None) -> dict:
+def normalize_graph(bundle: dict, renames: dict | None = None, source_scopes: dict | None = None) -> dict:
     """Match symbols across DBs/worktrees without treating moved lines as new IDs.
 
     Same-name occurrences within the same scope use source order. Ambiguous
     groups are reported because an insertion in such a group can change pairing.
     """
     renames = renames or {}
+    source_scopes = source_scopes or {}
+
+    def kind_of(node):
+        return next((x for x in node.get("_labels", []) if x in SYMBOL_TYPES),
+                    next(iter(node.get("_labels", [])), "Unknown"))
+
+    def scope_of(node):
+        path = relative_path(node.get("path", ""))
+        path = renames.get(path, path)
+        fallback = node.get("context") or node.get("class_context") or node.get("module_context") or ""
+        return source_scopes.get((path, kind_of(node), node.get("name", ""), node.get("line_number")), fallback)
+
     def raw_id(value):
         return json.dumps(value, sort_keys=True) if isinstance(value, (dict, list)) else str(value)
 
@@ -66,7 +78,7 @@ def normalize_graph(bundle: dict, renames: dict | None = None) -> dict:
             owner = raw_nodes.get(raw_id(edge["from"]))
             if owner:
                 path = relative_path(owner.get("path", ""))
-                scope = owner.get("context") or owner.get("class_context") or owner.get("module_context") or ""
+                scope = scope_of(owner)
                 parameter_owners[raw_id(edge["to"])].add(
                     json.dumps([renames.get(path, path), scope, owner.get("name", "")], sort_keys=True)
                 )
@@ -74,9 +86,8 @@ def normalize_graph(bundle: dict, renames: dict | None = None) -> dict:
     for raw in bundle["nodes"]:
         n = dict(raw)
         n["file"] = renames.get(relative_path(n.get("path", "")), relative_path(n.get("path", "")))
-        n["kind"] = next((x for x in n.get("_labels", []) if x in SYMBOL_TYPES),
-                         next(iter(n.get("_labels", [])), "Unknown"))
-        context = n.get("context") or n.get("class_context") or n.get("module_context") or ""
+        n["kind"] = kind_of(n)
+        context = scope_of(n)
         if n["kind"] == "Parameter":
             # Parameter row order varies between backend exports. Pair it with
             # its containing function, not the order of every `self` in a file.
@@ -156,6 +167,7 @@ def python_symbols(source: str) -> tuple[list[dict], str | None]:
                 signature = ast.dump(child.args, include_attributes=False) if hasattr(child, "args") else ""
                 returns = ast.dump(child.returns, include_attributes=False) if getattr(child, "returns", None) else ""
                 result.append({"name": child.name, "scope": ".".join(scope), "line": child.lineno,
+                               "kind": "Class" if isinstance(child, ast.ClassDef) else "Function",
                                "end": child.end_lineno, "signature": signature + returns,
                                "ast": ast.dump(child, include_attributes=False)})
                 visit(child, (*scope, child.name))
@@ -205,8 +217,6 @@ def analyze(repo: Path, base: str, head: str, base_bundle: dict, head_bundle: di
             raise ValueError(f"Bundle commit mismatch: expected {expected}, found {sorted(str(c) for c in commits)}")
     files = changed_files(repo, base, head)
     renames = {f["old_path"]: f["path"] for f in files if f["status"].startswith("R")}
-    bg, hg = normalize_graph(base_bundle, renames), normalize_graph(head_bundle)
-    bn, hn = bg["nodes"], hg["nodes"]
     file_map = {f["path"]: f for f in files}
     source_map, parse_errors = {}, []
     for f in files:
@@ -216,6 +226,15 @@ def analyze(repo: Path, base: str, head: str, base_bundle: dict, head_bundle: di
             source_map[f["path"]] = (b, h)
             if be or he:
                 parse_errors.append({"file": f["path"], "base": be, "head": he})
+
+    # The graph parser can flatten a class nested in a function. Reconstruct
+    # the scope from immutable Python source at the exact indexed symbol span.
+    # Node/edge provenance is retained; only cross-snapshot identity is refined.
+    scopes = [{(path, s["kind"], s["name"], s["line"]): s["scope"]
+               for path, pair in source_map.items() for s in pair[side]} for side in (0, 1)]
+    bg = normalize_graph(base_bundle, renames, scopes[0])
+    hg = normalize_graph(head_bundle, source_scopes=scopes[1])
+    bn, hn = bg["nodes"], hg["nodes"]
 
     changes, signatures, complexities = [], [], []
     for key in sorted(bn.keys() | hn.keys()):
@@ -317,7 +336,7 @@ def analyze(repo: Path, base: str, head: str, base_bundle: dict, head_bundle: di
         f"base groups={len(bg['ambiguous_groups'])}; head groups={len(hg['ambiguous_groups'])}")
     add("Changed Python file index coverage", "incomplete" if missing_from_index or parse_errors else "measured",
         {"missing": missing_from_index, "parse_errors": parse_errors})
-    for name, pattern in [("Configuration changes", r"config|\.env|\.ya?ml$|\.toml$"),
+    for name, pattern in [("Configuration changes", r"config|\.env|\.ya?ml$|\.toml$|(^|/)vercel\.json$|(^|/)(?:ts|js)config(?:\.[^/]*)?\.json$"),
                           ("Documentation changes", r"(^docs/|\.md$)"),
                           ("Dependency manifests", r"(^|/)(pyproject\.toml|package(-lock)?\.json|requirements[^/]*\.txt|uv\.lock)$"),
                           ("CI/workflow changes", r"^\.github/workflows/"),
@@ -350,6 +369,11 @@ def analyze(repo: Path, base: str, head: str, base_bundle: dict, head_bundle: di
                   for i, e in enumerate(edges)
                   if e["source"] in visible and e["target"] in visible and e["type"] in CALL_TYPES]
     return {"schema_version": 1, "base": base, "head": head, "checks": check, "changes": changes,
+            "review_scope": {
+                "symbol_changes_detected": any(c["name"] != "<module>" for c in changes),
+                "assessment": "Review the changed symbols and file-level behavior; static evidence does not grant merge approval."
+                if any(c["name"] != "<module>" for c in changes) else "No changed callable/class symbols were detected. Review the file diff directly; an empty symbol graph cannot establish low behavioral risk.",
+            },
             "complexity_changes": complexities, "signature_changes": signatures,
             "file_changes": [{k: v for k, v in f.items() if k not in {"before", "after"}} for f in files],
             "impact": {"primary": primary, "secondary": secondary, "test_symbols": impacted_tests,
@@ -375,6 +399,8 @@ def markdown_report(report: dict) -> str:
     lines = ["# CodeGraphContext PR analysis", "", f"Base: `{report['base']}`", f"Head: `{report['head']}`", ""]
     if report.get("pr_url"):
         lines += [f"Pull request: {report['pr_url']}", ""]
+    if report.get("review_scope"):
+        lines += ["## Review scope", "", report["review_scope"]["assessment"], ""]
     evidence = report.get("external_evidence", {})
     if evidence:
         lines += ["## Executed checks and review findings", "", "These are supplied runtime/manual evidence, separate from static graph calculations.", ""]

@@ -32,7 +32,7 @@ def bundle(source, revision, path="example.py"):
     assert not error
     nodes = [{"_id": "repo", "_labels": ["Repository"], "path": ".", "name": "fixture", "commit_hash": revision}]
     for i, symbol in enumerate(symbols):
-        nodes.append({"_id": str(i), "_labels": ["Function"], "path": "./" + path, "name": symbol["name"],
+        nodes.append({"_id": str(i), "_labels": [symbol["kind"]], "path": "./" + path, "name": symbol["name"],
                       "context": symbol["scope"], "line_number": symbol["line"], "end_line": symbol["end"]})
     return {"nodes": nodes, "edges": []}
 
@@ -188,3 +188,30 @@ def test_backend_dictionary_ids_ignore_property_order():
     graph = normalize_graph({"nodes": nodes, "edges": edges})
     assert graph["dangling_edges"] == 0
     assert len(graph["edges"]) == 1
+
+
+def test_class_nested_in_function_uses_source_scope_despite_flat_graph_context(repo):
+    before = "def outer():\n    class Inner:\n        def load(self):\n            return 1\n    return Inner\n"
+    after = before.replace("return 1", "return 2")
+    base, head = commit(repo, before), commit(repo, after)
+    b, h = bundle(before, base), bundle(after, head)
+    for snapshot in [b, h]:
+        for node in snapshot["nodes"]:
+            if node.get("name") == "Inner":
+                node["context"] = ""
+            elif node.get("name") == "load":
+                node["context"] = "Inner"
+    result = analyze(repo, base, head, b, h)
+    identities = [json.loads(c["id"].rsplit("#", 1)[0]) for c in result["changes"]]
+    assert ["example.py", "Class", "outer", "Inner"] in identities
+    assert ["example.py", "Function", "outer.Inner", "load"] in identities
+
+
+def test_config_only_pr_is_file_review_not_a_safe_merge_decision(repo):
+    base = commit(repo, '{"git": {}}\n', "website/vercel.json")
+    head = commit(repo, '{"git": {"deploymentEnabled": {"**": false, "main": true}}}\n', "website/vercel.json")
+    result = analyze(repo, base, head, bundle("", base), bundle("", head))
+    config = next(c for c in result["checks"] if c["analysis"] == "Configuration changes")
+    assert config["evidence"] == ["website/vercel.json"]
+    assert not result["review_scope"]["symbol_changes_detected"]
+    assert "empty symbol graph cannot establish low behavioral risk" in result["review_scope"]["assessment"]
