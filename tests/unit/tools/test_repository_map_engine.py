@@ -7,6 +7,9 @@ real query shapes, ranking and payload assembly without a database.
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -286,6 +289,74 @@ def test_result_is_deterministic():
     second, _ = _build(budget=1500, focus="Beta")
     assert serialize_map(first) == serialize_map(second)
     assert json.loads(serialize_map(first)) == first
+
+
+_DETERMINISM_SCRIPT = r"""
+from codegraphcontext.tools.repository_map import (
+    rank_repository_files,
+    select_budgeted_records,
+    serialize_map,
+)
+
+files = [f"pkg/mod_{i:03d}/file_{i:03d}.py" for i in range(40)]
+edges = [(files[i], files[(i * 7 + 3) % 40], 1.0) for i in range(40)]
+edges += [(files[i], files[(i * 11 + 5) % 40], 0.5) for i in range(0, 40, 3)]
+ranking = rank_repository_files(files, edges, focus_files=[files[5]])
+ranked = sorted(files, key=lambda path: (-ranking.scores[path], path))
+records = [
+    {
+        "path": path,
+        "score": round(ranking.scores[path], 4),
+        "rank": index + 1,
+        "reasons": ["central"],
+        "symbols": [
+            {"name": f"symbol_{index}_{n}", "type": "Function", "line": n + 1,
+             "score": 1.0, "in": n, "out": index % 3, "why": "fan-in"}
+            for n in range(4)
+        ],
+        "depends_on": [{"path": ranked[(index + 1) % len(ranked)], "edges": {"CALLS": 2}}],
+    }
+    for index, path in enumerate(ranked)
+]
+base = {
+    "repository": "/determinism/repo",
+    "budget": 1200,
+    "estimated_tokens": 0,
+    "truncated": False,
+    "focus": None,
+    "ranking": {"algorithm": ranking.algorithm, "files_considered": len(files)},
+    "files": [],
+    "relationships": [],
+    "warnings": [],
+}
+print(serialize_map(select_budgeted_records(base, records, [], 1200, max_files=10)))
+"""
+
+
+def test_output_is_byte_identical_across_processes_and_hash_seeds():
+    """Prompt-cache reuse needs byte stability, not just equal dicts.
+
+    Two fresh interpreters with different hash seeds must serialize the same
+    ranked, budgeted map identically.
+    """
+    source_root = Path(__file__).resolve().parents[3] / "src"
+    outputs = []
+    for seed in ("0", "12345"):
+        env = {
+            **os.environ,
+            "PYTHONHASHSEED": seed,
+            "PYTHONPATH": str(source_root) + os.pathsep + os.environ.get("PYTHONPATH", ""),
+        }
+        completed = subprocess.run(
+            [sys.executable, "-c", _DETERMINISM_SCRIPT],
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        assert completed.returncode == 0, completed.stderr
+        outputs.append(completed.stdout.strip())
+    assert outputs[0] == outputs[1]
+    assert json.loads(outputs[0])["estimated_tokens"] <= 1200
 
 
 def test_max_symbols_zero_keeps_files_but_drops_symbols():

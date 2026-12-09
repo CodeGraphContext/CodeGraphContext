@@ -137,6 +137,13 @@ safety cap, and `ranking.converged` reports whether the residual target was
 reached. Symbol scores combine incoming edge weight, outgoing weight and a
 symbol-type prior.
 
+Identical repository snapshots, parameters and backend contents produce a
+byte-identical payload: sorted traversal, fixed tie-breaks, stable key order and
+a fixed-point estimate. That makes the map suitable as a stable prompt-cache
+prefix, but cache reuse also requires the client to keep the map at a stable
+position and the snapshot and parameters unchanged. The budget alone does not
+guarantee cache reuse, and the estimate is not an exact BPE count.
+
 ## Focus resolution
 
 1. Exact file path.
