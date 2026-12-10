@@ -247,6 +247,8 @@ cgc --database relate --db-path ./code-graph analyze callers my_function
 
 Engine storage formats differ; use [bundle migration](docs/docs/guides/migrate-between-backends.md) to move an indexed graph. Relate uses a persistent directory, permits one writer with concurrent read-only snapshots, and requires the graph to fit in memory. See the [Relate guide](docs/docs/guides/relate.md), [change-impact example](examples/relate_impact/README.md), and [reproducible database timing suite](benchmarks/databases/README.md). For KuzuDB/LadybugDB, `CGC_EMBEDDED_BUFFER_POOL_MB` defaults to `4096` MiB; `0` uses the library default. This controls the native buffer pool, not total process memory.
 
+**See it working:** the [narrated Relate demonstration](https://codegraphcontext.github.io/guides/relate-hackathon/) traces a shared function through CGC's own source. The [judge quick start](examples/relate_hackathon/README.md) includes the native graph, raw MCP responses, and commands to reproduce the source and persistence checks without an LLM API key.
+
 See [Database Backends](docs/docs/concepts/backends.md), [Configuration](docs/docs/reference/config.md), and [contexts](docs/docs/guides/contexts.md) for fallback rules, connection keys, and storage paths. Performance depends on the workload and environment; the backend list is not a speed ranking.
 
 ## SCIP indexing (optional)

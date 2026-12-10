@@ -1,0 +1,25 @@
+{
+  "source_commit": "5b60067366cc0e398e8ca0eaac65b5f927fcbff5",
+  "source_scope": "src/codegraphcontext production Python source; tests and website excluded",
+  "cgc_version": "0.6.15",
+  "relate_version": "1.5.0",
+  "backend": "relate",
+  "indexed_files": 155,
+  "failed_files": 0,
+  "nodes": 16523,
+  "relationships": 27446,
+  "index_seconds": 20.341,
+  "independent_ast_callsite_check": {
+    "expected_call_sites": 11,
+    "observed_call_sites": 11,
+    "missing": [],
+    "extra": [],
+    "files": 4,
+    "unique_caller_scopes": 8,
+    "scope": "Only direct calls named default_database in this pinned source tree; not overall graph accuracy, callbacks, runtime reachability or indirect caller completeness."
+  },
+  "persisted_after_reopen": true,
+  "limits": "Static candidates, including heuristic resolution; not proof of runtime impact or complete caller coverage. Depth and result limits apply. One Linux run, not a general speed benchmark.",
+  "mcp_restart_responses_match": true,
+  "mcp_capture_kind": "Actual stdio client/server requests, not a separately invoked LLM session"
+}
