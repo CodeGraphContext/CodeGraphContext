@@ -2343,6 +2343,24 @@ class GraphWriter:
         if key_patterns_len:
             info_logger(f"[DATASOURCE] Written {key_patterns_len} RedisKeyPattern nodes for {ds_name}")
 
+    def clear_framework_links(self, paths: List[str]) -> None:
+        """Invalidate derived links for current files before a watcher refresh.
+
+        Explicit query/MyBatis READS/WRITES are preserved. Only Spring Data
+        relationships carry the provenance used by this invalidation.
+        """
+        backend = get_backend_type(self.driver, self._db_manager)
+        normalized = [_normalize_path(path) for path in paths]
+        def work(session):
+            for start in range(0, len(normalized), 500):
+                batch = normalized[start:start+500]
+                for rel in ("MAPS_TO", "INJECTS"):
+                    session.run(f"MATCH (c:Class)-[r:{rel}]->() WHERE c.path IN $paths DELETE r", paths=batch)
+                for rel in ("READS", "WRITES"):
+                    session.run(f"MATCH (f:Function)-[r:{rel}]->() "
+                                "WHERE f.path IN $paths AND r.source = 'spring_data' DELETE r", paths=batch)
+        execute_write_operation(self.driver, backend, work)
+
     def write_orm_mappings(self, orm_batch: List[Dict[str, Any]]) -> None:
         """Write MAPS_TO edges from Class → DbTable (JPA, Cassandra, Redis)."""
         class_table = [r for r in orm_batch if r.get("kind") == "class_table"]

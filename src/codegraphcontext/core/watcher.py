@@ -408,6 +408,7 @@ class RepositoryEventHandler(FileSystemEventHandler):
         )
         self.graph_builder.link_inheritance(resolution_context, self.imports_map, emit_paths=affected_paths)
         self.graph_builder.link_resolved_imports(resolution_context)
+        self.graph_builder.refresh_framework_links(resolution_context)
 
         try:
             from codegraphcontext.cli.config_manager import get_config_value as _gcv
