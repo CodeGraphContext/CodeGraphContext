@@ -83,6 +83,16 @@ FILES = {
     "backend/app/aaa_meta.py": "class Meta(type):\n    pass\n",
     "backend/app/m1.py": "from app.meta import Meta\n\nclass M1(metaclass=Meta):\n    pass\n",
     "backend/app/errors.py": "class Error(Exception):\n    pass\n",
+    # module-level rebinds of an imported class: wrapping it (`Plugin = register(Plugin)`,
+    # over several lines too) keeps the class; replacing it (`Named = register("Named")`:
+    # the name only in a string) names the Variable
+    "backend/app/registry.py": (
+        "def register(cls):\n    return cls\n\nclass Plugin:\n    pass\n\nPlugin = register(Plugin)\n\n"
+        "class Multi:\n    pass\n\nMulti = register(\n    Multi,\n)\n\n"
+        "class Named:\n    pass\n\nNamed = register(\"Named\")\n"),
+    "backend/app/p16_wrapped.py": (
+        "from app.registry import Multi, Named, Plugin\n\n"
+        "class P16(Plugin):\n    pass\n\nclass P17(Multi):\n    pass\n\nclass P18(Named):\n    pass\n"),
     # ── Java control (FQN path; unchanged) ──
     "java/com/x/Foo.java": "package com.x;\npublic class Foo {}\n",
     "java/com/y/Bar.java": "package com.y;\nimport com.x.Foo;\npublic class Bar extends Foo {}\n",
@@ -164,6 +174,9 @@ EXPECTED = {
     "P14": [("TaskBase", "backend/app/tasks/base.py", "Class")],
     "P15": [("Exception", EXT_ROW, None)],
     "Error": [("Exception", EXT_ROW, None)],
+    "P16": [("Plugin", "backend/app/registry.py", "Class")],
+    "P17": [("Multi", "backend/app/registry.py", "Class")],
+    "P18": [("Named", "backend/app/registry.py", "Variable")],
     "Bar": [("Foo", "java/com/x/Foo.java", "Class")],
     # `class Meta(type)`: a builtin base (the metaclasses of the METACLASS case)
     "Meta": [("type", EXT_ROW, None)] * 2,
@@ -206,6 +219,14 @@ def test_a_dotted_base_never_reaches_a_same_named_class_elsewhere(resolved):
     root, _data, _imap, rows = resolved
     decoy = "backend/aaa_plugin/models/models.py"
     assert not [r for r in rows if _rel(root, r["resolved_parent_file_path"]) == decoy]
+
+
+def test_a_wrapping_rebind_pins_the_wrapped_class(resolved):
+    # `Plugin = register(Plugin)`: the importer sees the class the wrapper returns —
+    # the edge is pinned to the class statement, not the assignment
+    _root, _data, _imap, rows = resolved
+    lines = {r["child_name"]: r.get("parent_line") for r in rows}
+    assert (lines["P16"], lines["P17"], lines["P18"]) == (4, 9, 19)
 
 
 def test_imported_metaclass(resolved):
