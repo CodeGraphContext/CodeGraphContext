@@ -1,10 +1,9 @@
 {
   "ai_assistance": [
     "Codex for development, research, validation, writing and production",
-    "AI-generated original cover illustration",
     "Kokoro ONNX af_heart neutral synthetic narrator; no personal voice clone"
   ],
-  "editing": "Pillow and FFmpeg; captured MCP responses are edited into readable visuals; raw evidence supplied",
+  "editing": "Actual CGC CLI, browser explorer and official MCP Inspector screen recordings, edited with FFmpeg. Indexing excerpt is marked 2x. Some shots are slowed or held for readability. All requests and results are real.",
   "kokoro_model_license": "Apache-2.0",
   "kokoro_wrapper_license": "MIT",
   "kokoro_model_source": "https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.0",
@@ -22,5 +21,9 @@
       "sha256": "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d"
     }
   ],
-  "existing_project": "CGC predates the contest. The entry is the December Relate integration and submission package."
+  "existing_project": "CGC predates the contest. The entry is the December Relate integration and submission package.",
+  "presentation": "Native editable diagrams and text, official CGC logo, actual product screenshots. No generated cover art in the revised deck.",
+  "mcp_client": "Official MCP Inspector 2.18.0. Codex CLI could not initialize in the recording environment because its runtime directory is read-only; no separate LLM session is depicted.",
+  "html_export": "Native CGC Interactive HTML export, with D3 7.9.0 inlined under its ISC license for offline use.",
+  "d3_source": "https://github.com/d3/d3/releases/tag/v7.9.0"
 }
