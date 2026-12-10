@@ -122,6 +122,7 @@ cgc config set ALLOW_DB_DELETION false
 | Config Key | Default | Description |
 | :--- | :--- | :--- |
 | **`MAX_FILE_SIZE_MB`** | `10` | Skips source files exceeding this size limit (in Megabytes). |
+| **`MAX_DEPTH`** | `unlimited` | Maximum directory depth while indexing. `1` keeps only files in the indexed directory; `2` also includes files in its immediate subdirectories. `unlimited` walks the whole tree. A blank, non-numeric, or non-positive value is treated as `unlimited`. |
 | **`IGNORE_TEST_FILES`** | `false` | When `true`, skips files containing test keywords or directories like `tests/`. |
 | **`IGNORE_HIDDEN_FILES`** | `true` | When `true`, skips dotfiles and hidden folders (e.g., `.github/`). |
 | **`INDEX_VARIABLES`** | `true` | Extracts variable assignments into the graph. Set to `false` for smaller graph database sizes. |
