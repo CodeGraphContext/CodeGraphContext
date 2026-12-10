@@ -9,20 +9,20 @@ from codegraphcontext.core.database_falkordb import FalkorDBManager
 
 
 def test_worker_signal_saves_embedded_database_before_exiting(monkeypatch):
-    database = MagicMock()
+    database = MagicMock(spec=["execute_command", "select_graph"])
     monkeypatch.setattr(falkor_worker, "db_instance", database)
 
     with pytest.raises(SystemExit) as exc_info:
         falkor_worker.handle_signal(15, None)
 
     assert exc_info.value.code == 0
-    database.shutdown.assert_called_once_with(save=True)
+    database.execute_command.assert_called_once_with("SAVE")
 
 
 @pytest.mark.parametrize("health_failure", [True, False])
 def test_worker_failure_shuts_down_redis_it_started(tmp_path, monkeypatch, health_failure):
     """The Redis daemon must not survive a failed worker's health check."""
-    database = MagicMock()
+    database = MagicMock(spec=["execute_command", "select_graph"])
     if health_failure:
         database.select_graph.return_value.query.side_effect = RuntimeError("unknown command GRAPH.QUERY")
     monkeypatch.setenv("FALKORDB_PATH", str(tmp_path / "graph.db"))
@@ -34,7 +34,7 @@ def test_worker_failure_shuts_down_redis_it_started(tmp_path, monkeypatch, healt
     with pytest.raises(SystemExit) as exc_info:
         falkor_worker.run_worker()
     assert exc_info.value.code == (2 if health_failure else 1)
-    database.shutdown.assert_called_once_with(save=True)
+    database.execute_command.assert_called_once_with("SAVE")
     assert falkor_worker.db_instance is None
 
 
