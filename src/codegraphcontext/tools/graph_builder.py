@@ -283,6 +283,10 @@ class GraphBuilder:
     ) -> None:
         self.link_function_calls(all_file_data, imports_map, file_class_lookup)
 
+    def link_resolved_imports(self, all_file_data: list[Dict]) -> None:
+        """Refresh repository-local file and definition import relationships."""
+        self._writer.write_resolved_import_links(all_file_data)
+
     def link_inheritance(self, all_file_data: list[Dict], imports_map: dict,
                          emit_paths: Optional[set[str]] = None) -> None:
         """Resolve and persist INHERITS / C# IMPLEMENTS / Go IMPLEMENTS relationships.

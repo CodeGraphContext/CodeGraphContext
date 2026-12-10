@@ -146,6 +146,8 @@ def _rebase_bundle_path(val: str, dest_root: str) -> str:
 _SPECIFIER_PROPERTIES: Dict[str, frozenset] = {
     "Module": frozenset({"name", "full_import_name"}),
     "IMPORTS": frozenset({"imported_name", "full_import_name", "alias"}),
+    "IMPORTS_FROM": frozenset({"imported_name", "alias"}),
+    "IMPORTS_SYMBOL": frozenset({"imported_name", "alias"}),
 }
 
 

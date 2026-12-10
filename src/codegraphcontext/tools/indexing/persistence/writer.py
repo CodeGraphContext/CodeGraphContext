@@ -362,6 +362,43 @@ def _is_binder_exception(e: Exception) -> bool:
 class GraphWriter:
     """Persists repository/file/symbol nodes and relationships via the Neo4j-like driver API."""
 
+    def write_resolved_import_links(self, all_file_data: List[Dict[str, Any]]) -> None:
+        """Replace derived imports for the supplied source files only.
+
+        The watcher supplies every current file, so changing a definition or a
+        re-export also refreshes unchanged importers. Raw IMPORTS are untouched.
+        """
+        from ..resolution.imports import build_resolved_import_links
+
+        files = [fd for fd in all_file_data if fd.get("path") and "error" not in fd]
+        paths = sorted({_normalize_path(fd["path"]) for fd in files})
+        if not paths:
+            return
+        file_rows, symbol_rows = build_resolved_import_links(files)
+        backend = get_backend_type(self.driver, self._db_manager)
+
+        def work(session):
+            for start in range(0, len(paths), 500):
+                for rel in ("IMPORTS_FROM", "IMPORTS_SYMBOL"):
+                    session.run(f"MATCH (f:File)-[r:{rel}]->() WHERE f.path IN $paths DELETE r",
+                                paths=paths[start:start + 500])
+            groups = [("IMPORTS_FROM", "File", file_rows)]
+            for label in ("Function", "Class", "Variable", "Interface", "Struct", "Enum", "Trait", "Record", "Object"):
+                groups.append(("IMPORTS_SYMBOL", label, [r for r in symbol_rows if r["target_label"] == label]))
+            for rel, label, rows in groups:
+                match = "{path: row.target_path}" if label == "File" else (
+                    "{name: row.target_name, path: row.target_path, line_number: row.target_line}")
+                guard = "" if label == "File" else "WHERE coalesce(t.occurrence_index, 0) = row.target_occurrence_index"
+                for start in range(0, len(rows), 500):
+                    session.run(f"""
+                        UNWIND $batch AS row
+                        MATCH (f:File {{path: row.source_path}}), (t:`{label}` {match})
+                        {guard}
+                        MERGE (f)-[r:{rel} {{line_number: row.line_number, imported_name: row.imported_name, alias: row.alias}}]->(t)
+                        SET r.lang = row.lang
+                    """, batch=rows[start:start + 500])
+        execute_write_operation(self.driver, backend, work)
+
     def __init__(self, driver: Any, db_manager: Any = None):
         self.driver = driver
         self._db_manager = db_manager

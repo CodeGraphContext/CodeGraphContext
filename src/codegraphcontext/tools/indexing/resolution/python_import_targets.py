@@ -233,8 +233,7 @@ def record_bindings(file_data: Dict[str, Any]) -> List[Binding]:
     ``from M import n as a`` -> ``a ↦ (M, n)``; ``import a.b`` -> ``a ↦ (a,
     None)``; ``import a.b as m`` -> ``m ↦ (a.b, None)`` — scoped by the record's
     ``context`` (a function's import binds in that function; a class-body import binds
-    no name). Records keep one import per module and file, so an import repeated in a
-    second function is seen in the first only."""
+    no name). Repeated bindings retain their aliases and enclosing scopes."""
     spans: Dict[str, List[Tuple[int, int]]] = defaultdict(list)
     for fn in file_data.get("functions") or ():
         s, e = fn.get("line_number"), fn.get("end_line")
@@ -551,6 +550,23 @@ class PythonImportTargets:
         return got
 
     # ── resolution ──
+    def module(self, file_data: Dict[str, Any], spec: str) -> Any:
+        """Resolve an import's module spec against this repository's files."""
+        return self._spec_module(spec, _resolved_posix(file_data["path"]))
+
+    def resolve_import(self, file_data: Dict[str, Any], record: Dict[str, Any]) -> Any:
+        """The target of this import statement, independent of later rebinding.
+
+        Unlike resolving a use of a name, this also works for function- and
+        class-body imports and does not combine separate conditional imports.
+        """
+        name = record.get("imported_name") or record.get("name")
+        source = record.get("source")
+        if source is None:
+            return self.module(file_data, record.get("name") or "")
+        return self._binding_target(_resolved_posix(file_data["path"]), source, name,
+                                    [record.get("alias") or name], 0)
+
     def resolve(self, file_data: Dict[str, Any], dotted: str, line: Optional[int] = None) -> Any:
         """The target of the (dotted) name *dotted* used at *line* of the file: its root
         is looked up in the file's import bindings; UNBOUND when none binds it."""
