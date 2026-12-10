@@ -23,15 +23,39 @@ _GENERIC_FILENAMES: FrozenSet[str] = frozenset({
 })
 
 
+def _index_depth_limit(raw: Optional[str]) -> Optional[int]:
+    """Positive ``MAX_DEPTH``, or None when the walk stays unbounded.
+
+    Depth is the number of directories from the indexed path down to the
+    file: 1 keeps files in that directory only, 2 also keeps files in its
+    immediate subdirectories. ``unlimited``, blank, and non-positive or
+    non-numeric values do not cap the walk (the historical default).
+    """
+    if raw is None:
+        return None
+    text = str(raw).strip().lower()
+    if text in ("", "unlimited"):
+        return None
+    try:
+        depth = int(text)
+    except ValueError:
+        return None
+    if depth <= 0:
+        return None
+    return depth
+
+
 def safe_walk(
     path: Path,
     spec: Optional[Any] = None,
     ignore_dirs: Optional[Set[str]] = None,
     ignore_root: Optional[Path] = None,
+    max_depth: Optional[int] = None,
 ) -> List[Path]:
     """Recursively find files under path while:
     1. Pruning directories early if they match ignore_dirs or spec (avoiding walking into ignored directories).
-    2. Logging and recovering from PermissionError / OSError.
+    2. Stopping at ``max_depth`` directory levels (None = no limit).
+    3. Logging and recovering from PermissionError / OSError.
     """
     if not path.exists():
         return []
@@ -51,6 +75,20 @@ def safe_walk(
 
     for root_str, dirs, files in os.walk(str(path), topdown=True, onerror=onerror):
         root_path = Path(root_str)
+
+        if max_depth is not None:
+            try:
+                rel = root_path.relative_to(path)
+            except ValueError:
+                rel = None
+            if rel is not None:
+                levels_below = 0 if rel == Path(".") else len(rel.parts)
+                # A file in this directory is one level deeper than the directory.
+                if levels_below + 1 > max_depth:
+                    dirs.clear()
+                    continue
+                if levels_below + 1 == max_depth:
+                    dirs.clear()
 
         # Prune ignored directories in-place so os.walk does not descend into them
         i = len(dirs) - 1
@@ -120,7 +158,15 @@ def discover_files_to_index(
     if ignore_dirs_str and path.is_dir():
         ignore_dirs = {d.strip().lower() for d in ignore_dirs_str.split(",") if d.strip()}
 
-    all_files = safe_walk(path, spec=spec, ignore_dirs=ignore_dirs, ignore_root=ignore_root)
+    max_depth = _index_depth_limit(get_config_value("MAX_DEPTH"))
+
+    all_files = safe_walk(
+        path,
+        spec=spec,
+        ignore_dirs=ignore_dirs,
+        ignore_root=ignore_root,
+        max_depth=max_depth,
+    )
 
     if supported_extensions is not None:
         allowed_exts = supported_extensions | _GENERIC_EXTENSIONS
