@@ -419,6 +419,9 @@ async def _run_tree_sitter_phases(
         f"Starting post-processing phase (inheritance + function calls)..."
     )
 
+    with timings.phase("write_imports"):
+        await _operation.run_in_thread(writer.write_resolved_import_links, all_file_data)
+
     if job_id:
         job_manager.update_job(job_id, status_message="Resolving inheritance links...")
     info_logger(f"[INHERITS] Resolving inheritance links across {len(all_file_data)} files...")

@@ -108,6 +108,13 @@ REL_TABLES = [
         confidence_label STRING, source STRING, resolution_method STRING, called_name STRING
     """, True),
     ("IMPORTS", "FROM File TO Module, alias STRING, full_import_name STRING, imported_name STRING, line_number INT64, lang STRING", False),
+    ("IMPORTS_FROM", "FROM File TO File, line_number INT64, imported_name STRING, alias STRING, lang STRING", False),
+    ("IMPORTS_SYMBOL", """
+        FROM File TO Function, FROM File TO Class, FROM File TO Variable,
+        FROM File TO Interface, FROM File TO Struct, FROM File TO Enum,
+        FROM File TO Trait, FROM File TO Record, FROM File TO Object,
+        line_number INT64, imported_name STRING, alias STRING, lang STRING
+    """, True),
     ("PREVIEWS", "FROM Function TO Function, line_number INT64", False),
     ("INHERITS", """
         FROM Class TO Class, FROM Class TO Trait, FROM Class TO Interface, FROM Class TO Struct, FROM Class TO Enum, FROM Class TO `Union`, FROM Class TO Record, FROM Class TO Mixin, FROM Class TO Extension, FROM Class TO Module, FROM Class TO Object, FROM Class TO ExternalClass,

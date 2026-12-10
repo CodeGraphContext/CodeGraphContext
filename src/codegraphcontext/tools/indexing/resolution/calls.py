@@ -2,6 +2,7 @@
 """Heuristic resolution of function calls into CALLS edge payloads (no DB I/O)."""
 
 from collections import defaultdict
+import ast
 from pathlib import Path
 import re
 from typing import Any, Dict, List, Optional, Tuple
@@ -1410,7 +1411,8 @@ def resolve_function_call(
         )
         return None
 
-    if not resolved_path and imported_call_name and imported_call_name in imports_map:
+    if (not resolved_path and imported_call_name and imported_call_name in imports_map
+            and not (caller_lang == "python" and is_type_method_call)):
         possible_paths = imports_map[imported_call_name]
         if possible_paths:
             resolved_path = possible_paths[0]
@@ -1487,7 +1489,8 @@ def resolve_function_call(
         resolved_path = caller_file_path
         resolved_called_context = call.get("enclosing_class")
         resolution_tier = 1
-    elif not resolved_path and lookup_name in local_names and not is_super_call:
+    elif (not resolved_path and lookup_name in local_names and not is_super_call
+          and not (caller_lang == "python" and is_type_method_call)):
         resolved_path = caller_file_path
         resolution_tier = 2
     elif not resolved_path and call.get("inferred_obj_type"):
@@ -1561,6 +1564,17 @@ def resolve_function_call(
     # can never find a matching Function node and the whole edge is silently
     # dropped (see issue #1573).
     is_attribute_lookup = bool(base_obj) and lookup_name == base_obj and lookup_name != called_name
+    if caller_lang == "python" and is_type_method_call and not resolved_path:
+        # A dictionary/unknown receiver's .get() is not a bare get() call.
+        # Keep evidence-backed module, inferred-type and self/super resolution
+        # above, but never turn a remaining member name into a global namesake.
+        if not is_chained_call and class_index.get((_resolved_posix(caller_file_path), base_obj)):
+            resolved_path, resolved_called_line_number, resolved_called_context = method_target_for_type(base_obj, called_name)
+            if resolved_path:
+                resolution_tier = 4
+        if not resolved_path:
+            record_skip("python_receiver_unresolved", receiver=full_call.rsplit(".", 1)[0])
+            return None
     if not resolved_path:
         if lookup_name in local_imports and not is_attribute_lookup:
             resolved_called_name = local_imports[lookup_name]
@@ -1766,7 +1780,19 @@ def _python_import_call_target(
     there, the file rebinds it, or the module is outside the repository — those keep
     the general resolution."""
     name = call.get("name")
-    if not name or (call.get("full_name") or name) != name or call.get("inferred_obj_type"):
+    if not name or call.get("inferred_obj_type"):
+        return None
+    full = call.get("full_name") or name
+    if full != name:
+        # Resolve module-qualified calls through that module's exports, rather
+        # than the first repository definition sharing the member name.
+        root = full.split(".", 1)[0]
+        line = call.get("line_number")
+        if not targets.bindings(file_data, root, line) or _python_name_rebound(file_data, root, line):
+            return None
+        root_target = targets.resolve(file_data, root, line)
+        if isinstance(root_target, Module):
+            return targets.resolve(file_data, full, line)
         return None
     line = call.get("line_number")
     binds = targets.bindings(file_data, name, line)
@@ -2491,6 +2517,21 @@ def build_function_call_groups(
         for variable in file_data.get("variables", []):
             scope = variable_scope(variable)
             variable_line = variable.get("line_number")
+            python_constructor_type = None
+            if caller_lang == "python" and isinstance(variable.get("value"), str):
+                try:
+                    initializer = ast.parse(variable["value"], mode="eval").body
+                except (SyntaxError, ValueError, RecursionError):
+                    initializer = None
+                if isinstance(initializer, ast.Call) and isinstance(initializer.func, ast.Name):
+                    constructor = initializer.func.id
+                    if py_targets is None:
+                        py_targets = PythonImportTargets(all_file_data)
+                    target = py_targets.resolve(file_data, constructor, variable_line)
+                    if isinstance(target, Found) and target.label == "Class":
+                        python_constructor_type = constructor
+                    elif target is UNBOUND and class_index.get((caller_file_path, constructor)):
+                        python_constructor_type = constructor
             record_local_variable_declaration(
                 variable.get("name"),
                 scope,
@@ -2509,6 +2550,7 @@ def build_function_call_groups(
                 variable.get("initializer_inferred_type"),
                 variable_line,
             )
+            add_local_variable_type(variable.get("name"), scope, python_constructor_type, variable_line)
             if variable.get("initializer_receiver_name") and variable.get("initializer_member_name"):
                 pending_variable_member_hints.append(variable)
             if variable.get("initializer_candidate_names"):
@@ -2980,7 +3022,7 @@ def build_function_call_groups(
             context_name = context[0] if context and len(context) == 3 else None
             current_call_scope = call_scope(call)
             call_line = call.get("line_number")
-            if caller_lang in ("kotlin", "dart"):
+            if caller_lang in ("kotlin", "dart", "python"):
                 base_obj = call.get("base_obj")
                 if not base_obj:
                     full_name = call.get("full_name", "")

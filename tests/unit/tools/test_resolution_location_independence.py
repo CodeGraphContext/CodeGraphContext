@@ -175,9 +175,9 @@ def _resolve_pkg(root: Path, caller: str):
 @pytest.mark.parametrize("variant", sorted(PKG_CALLERS))
 def test_package_root_keeps_its_own_name_in_the_match(tmp_path, variant):
     """Root = …/site-packages/mypkg: `import mypkg.adapters` resolves to mypkg/adapters.py
-    (tier 7), not to the first `send` candidate (aaa/wrong.py, tier 8)."""
+    through its module binding (tier 6), not a namesake (tier 8)."""
     root = tmp_path / "site-packages" / "mypkg"
-    assert _resolve_pkg(root, PKG_CALLERS[variant]) == [("adapters.py", 7)]
+    assert _resolve_pkg(root, PKG_CALLERS[variant]) == [("adapters.py", 6)]
 
 
 @pytest.mark.parametrize("variant", sorted(PKG_CALLERS))
@@ -185,4 +185,4 @@ def test_package_root_placement_invariance(tmp_path, variant):
     """The package-root answer does not depend on where the package dir lives."""
     a = _resolve_pkg(tmp_path / "x" / "site-packages" / "mypkg", PKG_CALLERS[variant])
     b = _resolve_pkg(tmp_path / "copy_mypkgq1" / "mypkg", PKG_CALLERS[variant])
-    assert a == b == [("adapters.py", 7)]
+    assert a == b == [("adapters.py", 6)]

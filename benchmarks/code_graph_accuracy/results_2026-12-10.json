@@ -1,0 +1,234 @@
+{
+  "date": "2026-12-10",
+  "baseline_commit": "5b60067366cc0e398e8ca0eaac65b5f927fcbff5",
+  "benchmark_commit": "a16d98c482b810741e82ebc9a7665a467ae26d55",
+  "python": "3.12.16",
+  "backend": "kuzudb",
+  "parser_pack": "1.20.0",
+  "buffer_pool_mib": 1024,
+  "adapter": "benchmarks/code_graph_accuracy/cgc_edges.py (same for both runs)",
+  "scorer": "Unmodified cg_eval.score_against_truth; published answer keys",
+  "results": [
+    {
+      "repository": "requests",
+      "before": {
+        "overall": {
+          "f1": 0.6091015169194866,
+          "fn": 271,
+          "fp": 64,
+          "precision": 0.803076923076923,
+          "recall": 0.4906015037593985,
+          "tp": 261
+        },
+        "by_relation": {
+          "CALLS": {
+            "f1": 0.8306010928961748,
+            "fn": 30,
+            "fp": 63,
+            "precision": 0.7835051546391752,
+            "recall": 0.8837209302325582,
+            "tp": 228
+          },
+          "HERITAGE": {
+            "f1": 0.9850746268656716,
+            "fn": 0,
+            "fp": 1,
+            "precision": 0.9705882352941176,
+            "recall": 1.0,
+            "tp": 33
+          },
+          "IMPORTS": {
+            "f1": null,
+            "fn": 161,
+            "fp": 0,
+            "precision": null,
+            "recall": 0.0,
+            "tp": 0
+          },
+          "IMPORTS_FROM": {
+            "f1": null,
+            "fn": 80,
+            "fp": 0,
+            "precision": null,
+            "recall": 0.0,
+            "tp": 0
+          }
+        },
+        "exit_code": 0,
+        "wall_seconds": 16.943
+      },
+      "after": {
+        "overall": {
+          "f1": 0.9244186046511627,
+          "fn": 55,
+          "fp": 23,
+          "precision": 0.954,
+          "recall": 0.8966165413533834,
+          "tp": 477
+        },
+        "by_relation": {
+          "CALLS": {
+            "f1": 0.9068825910931175,
+            "fn": 34,
+            "fp": 12,
+            "precision": 0.9491525423728814,
+            "recall": 0.8682170542635659,
+            "tp": 224
+          },
+          "HERITAGE": {
+            "f1": 0.9850746268656716,
+            "fn": 0,
+            "fp": 1,
+            "precision": 0.9705882352941176,
+            "recall": 1.0,
+            "tp": 33
+          },
+          "IMPORTS": {
+            "f1": 0.9245283018867924,
+            "fn": 14,
+            "fp": 10,
+            "precision": 0.9363057324840764,
+            "recall": 0.9130434782608695,
+            "tp": 147
+          },
+          "IMPORTS_FROM": {
+            "f1": 0.9542483660130718,
+            "fn": 7,
+            "fp": 0,
+            "precision": 1.0,
+            "recall": 0.9125,
+            "tp": 73
+          }
+        },
+        "exit_code": 0,
+        "wall_seconds": 15.585
+      }
+    },
+    {
+      "repository": "gin",
+      "before": {
+        "overall": {
+          "f1": 0.6268237934904601,
+          "fn": 1242,
+          "fp": 88,
+          "precision": 0.9269709543568465,
+          "recall": 0.473505722763883,
+          "tp": 1117
+        },
+        "by_relation": {
+          "CALLS": {
+            "f1": 0.6268237934904601,
+            "fn": 1242,
+            "fp": 88,
+            "precision": 0.9269709543568465,
+            "recall": 0.473505722763883,
+            "tp": 1117
+          }
+        },
+        "exit_code": 0,
+        "wall_seconds": 23.659
+      },
+      "after": {
+        "overall": {
+          "f1": 0.6268237934904601,
+          "fn": 1242,
+          "fp": 88,
+          "precision": 0.9269709543568465,
+          "recall": 0.473505722763883,
+          "tp": 1117
+        },
+        "by_relation": {
+          "CALLS": {
+            "f1": 0.6268237934904601,
+            "fn": 1242,
+            "fp": 88,
+            "precision": 0.9269709543568465,
+            "recall": 0.473505722763883,
+            "tp": 1117
+          }
+        },
+        "exit_code": 0,
+        "wall_seconds": 26.345
+      }
+    },
+    {
+      "repository": "spring-petclinic",
+      "before": {
+        "overall": {
+          "f1": 0.8406304728546411,
+          "fn": 89,
+          "fp": 2,
+          "precision": 0.9917355371900827,
+          "recall": 0.729483282674772,
+          "tp": 240
+        },
+        "by_relation": {
+          "CALLS": {
+            "f1": 0.8804554079696395,
+            "fn": 61,
+            "fp": 2,
+            "precision": 0.9914529914529915,
+            "recall": 0.7918088737201365,
+            "tp": 232
+          },
+          "HERITAGE": {
+            "f1": 0.8,
+            "fn": 4,
+            "fp": 0,
+            "precision": 1.0,
+            "recall": 0.6666666666666666,
+            "tp": 8
+          },
+          "IMPORTS": {
+            "f1": null,
+            "fn": 24,
+            "fp": 0,
+            "precision": null,
+            "recall": 0.0,
+            "tp": 0
+          }
+        },
+        "exit_code": 1,
+        "wall_seconds": 20.298
+      },
+      "after": {
+        "overall": {
+          "f1": 0.8406304728546411,
+          "fn": 89,
+          "fp": 2,
+          "precision": 0.9917355371900827,
+          "recall": 0.729483282674772,
+          "tp": 240
+        },
+        "by_relation": {
+          "CALLS": {
+            "f1": 0.8804554079696395,
+            "fn": 61,
+            "fp": 2,
+            "precision": 0.9914529914529915,
+            "recall": 0.7918088737201365,
+            "tp": 232
+          },
+          "HERITAGE": {
+            "f1": 0.8,
+            "fn": 4,
+            "fp": 0,
+            "precision": 1.0,
+            "recall": 0.6666666666666666,
+            "tp": 8
+          },
+          "IMPORTS": {
+            "f1": null,
+            "fn": 24,
+            "fp": 0,
+            "precision": null,
+            "recall": 0.0,
+            "tp": 0
+          }
+        },
+        "exit_code": 0,
+        "wall_seconds": 19.749
+      }
+    }
+  ]
+}

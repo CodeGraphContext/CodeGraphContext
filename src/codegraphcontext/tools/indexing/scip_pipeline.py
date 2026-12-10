@@ -410,6 +410,9 @@ def _run_scip_phases(
         check_cancelled()
 
         all_file_data = list(files_data.values())
+        with timings.phase("write_imports"):
+            writer.write_resolved_import_links(all_file_data)
+        check_cancelled()
         info_logger(
             f"[CALLS] Resolving Tree-sitter function calls across {len(all_file_data)} files..."
         )

@@ -448,9 +448,10 @@ class PythonTreeSitterParser:
                         "lang": self.language_name,
                         "is_dependency": False,
                     }
-                    existing = seen_modules.get(full_name)
+                    key = (full_name, alias, tuple(self._get_parent_context(node)))
+                    existing = seen_modules.get(key)
                     if existing is None or import_data["line_number"] < existing["line_number"]:
-                        seen_modules[full_name] = import_data
+                        seen_modules[key] = import_data
                 # For 'import_from_statement'
                 elif capture_name == 'from_import_stmt':
                     module_name_node = node.child_by_field_name('module_name')
@@ -495,9 +496,10 @@ class PythonTreeSitterParser:
                                 "lang": self.language_name,
                                 "is_dependency": False,
                             }
-                            existing = seen_modules.get(full_import_name)
+                            key = (full_import_name, alias, tuple(self._get_parent_context(child)))
+                            existing = seen_modules.get(key)
                             if existing is None or import_data["line_number"] < existing["line_number"]:
-                                seen_modules[full_import_name] = import_data
+                                seen_modules[key] = import_data
 
         imports.extend(sorted(seen_modules.values(), key=lambda item: item["line_number"]))
         return imports

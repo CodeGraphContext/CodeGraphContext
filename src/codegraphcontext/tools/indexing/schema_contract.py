@@ -42,6 +42,8 @@ RELATIONSHIP_TYPES = frozenset({
     "CALLS",
     "HEURISTIC_CALLS",
     "IMPORTS",
+    "IMPORTS_FROM",
+    "IMPORTS_SYMBOL",
     "INHERITS",
     "HAS_PARAMETER",
     "INCLUDES",
@@ -100,3 +102,7 @@ IMPORTS_PROPERTIES = frozenset({
     "full_import_name",  # non-JS languages: the qualified name as written (`app.services.proxy_service`)
     "lang",              # the language of the import statement (a Vue/Svelte script block's)
 })
+
+# Derived repository-local links are refreshed using the full parsed context.
+# IMPORTS keeps its original File -> Module contract for existing consumers.
+RESOLVED_IMPORT_RELATIONSHIPS = frozenset({"IMPORTS_FROM", "IMPORTS_SYMBOL"})
