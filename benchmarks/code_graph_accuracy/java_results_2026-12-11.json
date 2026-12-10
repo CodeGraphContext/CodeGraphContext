@@ -1,0 +1,366 @@
+{
+  "date": "2026-12-11",
+  "baseline_cgc": "9269a4f1e539385399d90a71b9053e81153a1ddc",
+  "subject": "spring-petclinic",
+  "subject_commit": "500158f732419217507c7656904b8e6aa1bcc0d6",
+  "benchmark_commit": "a16d98c482b810741e82ebc9a7665a467ae26d55",
+  "backend": "Kuzu 0.11.3",
+  "python": "3.12.16",
+  "language_pack": "1.20.0",
+  "buffer_pool_mib": 1024,
+  "inheritance_postpass": true,
+  "vector_resolution": false,
+  "scip_indexer": false,
+  "answer_key": "unchanged published SCIP-derived key",
+  "adapter": "same corrected adapter for baseline and candidate",
+  "before": {
+    "overall": {
+      "f1": 0.8406304728546411,
+      "fn": 89,
+      "fp": 2,
+      "precision": 0.9917355371900827,
+      "recall": 0.729483282674772,
+      "tp": 240
+    },
+    "by_relation": {
+      "CALLS": {
+        "f1": 0.8804554079696395,
+        "fn": 61,
+        "fp": 2,
+        "precision": 0.9914529914529915,
+        "recall": 0.7918088737201365,
+        "tp": 232
+      },
+      "HERITAGE": {
+        "f1": 0.8,
+        "fn": 4,
+        "fp": 0,
+        "precision": 1.0,
+        "recall": 0.6666666666666666,
+        "tp": 8
+      },
+      "IMPORTS": {
+        "f1": null,
+        "fn": 24,
+        "fp": 0,
+        "precision": null,
+        "recall": 0.0,
+        "tp": 0
+      }
+    }
+  },
+  "after": {
+    "by_language": {
+      "java": {
+        "f1": 0.9923664122137404,
+        "fn": 4,
+        "fp": 1,
+        "precision": 0.9969325153374233,
+        "recall": 0.9878419452887538,
+        "tp": 325
+      }
+    },
+    "by_relation": {
+      "CALLS": {
+        "f1": 0.9982964224872232,
+        "fn": 0,
+        "fp": 1,
+        "precision": 0.9965986394557823,
+        "recall": 1.0,
+        "tp": 293
+      },
+      "HERITAGE": {
+        "f1": 0.8,
+        "fn": 4,
+        "fp": 0,
+        "precision": 1.0,
+        "recall": 0.6666666666666666,
+        "tp": 8
+      },
+      "IMPORTS": {
+        "f1": 1.0,
+        "fn": 0,
+        "fp": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "tp": 24
+      }
+    },
+    "callback_property": {
+      "edges": 0,
+      "in_key": 0
+    },
+    "false_negatives": [
+      {
+        "cat": "heritage",
+        "from": "src/main/java/org/springframework/samples/petclinic/owner/OwnerRepository.java::OwnerRepository",
+        "note": "scip",
+        "rel": "HERITAGE",
+        "to": "src/main/java/org/springframework/samples/petclinic/owner/Owner.java::Owner"
+      },
+      {
+        "cat": "heritage",
+        "from": "src/main/java/org/springframework/samples/petclinic/owner/PetTypeFormatter.java::PetTypeFormatter",
+        "note": "scip",
+        "rel": "HERITAGE",
+        "to": "src/main/java/org/springframework/samples/petclinic/owner/PetType.java::PetType"
+      },
+      {
+        "cat": "heritage",
+        "from": "src/main/java/org/springframework/samples/petclinic/owner/PetTypeRepository.java::PetTypeRepository",
+        "note": "scip",
+        "rel": "HERITAGE",
+        "to": "src/main/java/org/springframework/samples/petclinic/owner/PetType.java::PetType"
+      },
+      {
+        "cat": "heritage",
+        "from": "src/main/java/org/springframework/samples/petclinic/vet/VetRepository.java::VetRepository",
+        "note": "scip",
+        "rel": "HERITAGE",
+        "to": "src/main/java/org/springframework/samples/petclinic/vet/Vet.java::Vet"
+      }
+    ],
+    "false_positive_reasons": {
+      "unexplained": 1
+    },
+    "false_positives": [
+      {
+        "confidence": "INFERRED",
+        "from": "src/main/java/org/springframework/samples/petclinic/owner/Owner.java::Owner.getPet",
+        "reason": "unexplained",
+        "rel": "CALLS",
+        "to": "src/main/java/org/springframework/samples/petclinic/owner/Owner.java::Owner.getPet"
+      }
+    ],
+    "heritage_relation": {
+      "match": 8
+    },
+    "overall": {
+      "f1": 0.9923664122137404,
+      "fn": 4,
+      "fp": 1,
+      "precision": 0.9969325153374233,
+      "recall": 0.9878419452887538,
+      "tp": 325
+    },
+    "precision_by_confidence": {
+      "EXTRACTED": 1.0,
+      "INFERRED": 0.9965986394557823
+    },
+    "recall_by_category": {
+      "call": 1.0,
+      "ctor": 1.0,
+      "heritage": 0.6666666666666666,
+      "import": 1.0
+    },
+    "without_tests": {
+      "by_language": {
+        "java": {
+          "f1": 0.9748743718592964,
+          "fn": 4,
+          "fp": 1,
+          "precision": 0.9897959183673469,
+          "recall": 0.9603960396039604,
+          "tp": 97
+        }
+      },
+      "by_relation": {
+        "CALLS": {
+          "f1": 0.9937106918238994,
+          "fn": 0,
+          "fp": 1,
+          "precision": 0.9875,
+          "recall": 1.0,
+          "tp": 79
+        },
+        "HERITAGE": {
+          "f1": 0.8,
+          "fn": 4,
+          "fp": 0,
+          "precision": 1.0,
+          "recall": 0.6666666666666666,
+          "tp": 8
+        },
+        "IMPORTS": {
+          "f1": 1.0,
+          "fn": 0,
+          "fp": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "tp": 10
+        }
+      },
+      "callback_property": {
+        "edges": 0,
+        "in_key": 0
+      },
+      "false_negatives": [
+        {
+          "cat": "heritage",
+          "from": "src/main/java/org/springframework/samples/petclinic/owner/OwnerRepository.java::OwnerRepository",
+          "note": "scip",
+          "rel": "HERITAGE",
+          "to": "src/main/java/org/springframework/samples/petclinic/owner/Owner.java::Owner"
+        },
+        {
+          "cat": "heritage",
+          "from": "src/main/java/org/springframework/samples/petclinic/owner/PetTypeFormatter.java::PetTypeFormatter",
+          "note": "scip",
+          "rel": "HERITAGE",
+          "to": "src/main/java/org/springframework/samples/petclinic/owner/PetType.java::PetType"
+        },
+        {
+          "cat": "heritage",
+          "from": "src/main/java/org/springframework/samples/petclinic/owner/PetTypeRepository.java::PetTypeRepository",
+          "note": "scip",
+          "rel": "HERITAGE",
+          "to": "src/main/java/org/springframework/samples/petclinic/owner/PetType.java::PetType"
+        },
+        {
+          "cat": "heritage",
+          "from": "src/main/java/org/springframework/samples/petclinic/vet/VetRepository.java::VetRepository",
+          "note": "scip",
+          "rel": "HERITAGE",
+          "to": "src/main/java/org/springframework/samples/petclinic/vet/Vet.java::Vet"
+        }
+      ],
+      "false_positive_reasons": {
+        "unexplained": 1
+      },
+      "false_positives": [
+        {
+          "confidence": "INFERRED",
+          "from": "src/main/java/org/springframework/samples/petclinic/owner/Owner.java::Owner.getPet",
+          "reason": "unexplained",
+          "rel": "CALLS",
+          "to": "src/main/java/org/springframework/samples/petclinic/owner/Owner.java::Owner.getPet"
+        }
+      ],
+      "heritage_relation": {
+        "match": 8
+      },
+      "overall": {
+        "f1": 0.9748743718592964,
+        "fn": 4,
+        "fp": 1,
+        "precision": 0.9897959183673469,
+        "recall": 0.9603960396039604,
+        "tp": 97
+      },
+      "precision_by_confidence": {
+        "EXTRACTED": 1.0,
+        "INFERRED": 0.9875
+      },
+      "recall_by_category": {
+        "call": 1.0,
+        "ctor": 1.0,
+        "heritage": 0.6666666666666666,
+        "import": 1.0
+      }
+    }
+  },
+  "other_language_regressions": [
+    {
+      "metrics": {
+        "exit_code": 0,
+        "wall_seconds": 17.266,
+        "peak_tree_rss_mib": 755.59
+      },
+      "overall": {
+        "f1": 0.9244186046511627,
+        "fn": 55,
+        "fp": 23,
+        "precision": 0.954,
+        "recall": 0.8966165413533834,
+        "tp": 477
+      },
+      "repo": "requests"
+    },
+    {
+      "metrics": {
+        "exit_code": 0,
+        "wall_seconds": 25.746,
+        "peak_tree_rss_mib": 893.63
+      },
+      "overall": {
+        "f1": 0.6268237934904601,
+        "fn": 1242,
+        "fp": 88,
+        "precision": 0.9269709543568465,
+        "recall": 0.473505722763883,
+        "tp": 1117
+      },
+      "repo": "gin"
+    }
+  ],
+  "watcher_mutations": [
+    {
+      "changed": [
+        "src/main/java/org/springframework/samples/petclinic/owner/Owner.java"
+      ],
+      "drift": {
+        "edges": {
+          "only_fresh": 0,
+          "only_incremental": 0
+        },
+        "nodes": {
+          "only_fresh": 0,
+          "only_incremental": 0
+        }
+      },
+      "removed": [],
+      "stage": "method_rename"
+    },
+    {
+      "changed": [
+        "src/main/java/org/springframework/samples/petclinic/system/FailureController.java",
+        "src/test/java/org/springframework/samples/petclinic/system/CrashControllerTests.java",
+        "src/test/java/org/springframework/samples/petclinic/system/CrashControllerIntegrationTests.java"
+      ],
+      "drift": {
+        "edges": {
+          "only_fresh": 0,
+          "only_incremental": 0
+        },
+        "nodes": {
+          "only_fresh": 0,
+          "only_incremental": 0
+        }
+      },
+      "removed": [
+        "src/main/java/org/springframework/samples/petclinic/system/CrashController.java"
+      ],
+      "stage": "class_file_rename"
+    },
+    {
+      "changed": [],
+      "drift": {
+        "edges": {
+          "only_fresh": 0,
+          "only_incremental": 0
+        },
+        "nodes": {
+          "only_fresh": 0,
+          "only_incremental": 0
+        }
+      },
+      "removed": [
+        "src/test/java/org/springframework/samples/petclinic/system/CrashControllerTests.java"
+      ],
+      "stage": "test_file_delete"
+    }
+  ],
+  "isolated_final_build": {
+    "exit_code": 0,
+    "wall_seconds": 22.35,
+    "peak_tree_rss_mib": 887.53
+  },
+  "fast_suite_checkpoint": {
+    "passed": 3618,
+    "skipped": 11,
+    "failed": 7,
+    "seconds": 1540.27,
+    "failures": "3 baseline HTTP/SSE cases; 4 unavailable FalkorDB cases",
+    "final_refinements": "Subsequent source-identity refinements validated with focused native/parser/writer tests"
+  }
+}

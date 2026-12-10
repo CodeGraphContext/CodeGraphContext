@@ -241,7 +241,7 @@ class JavaTreeSitterParser:
             # ORM / datasource mapping extraction (#843)
             orm_mappings = self._extract_orm_mappings(tree, path, parsed_classes + parsed_interfaces, parsed_functions)
 
-            return {
+            result = {
                 "path": str(path),
                 "functions": parsed_functions,
                 "classes": parsed_classes,
@@ -256,6 +256,9 @@ class JavaTreeSitterParser:
                 "lang": self.language_name,
                 "package_name": package_name,
             }
+            from .java_semantics import enrich
+            enrich(tree, result)
+            return result
 
         except Exception as e:
             error_logger(f"Error parsing Java file {path}: {e}")
@@ -376,6 +379,7 @@ class JavaTreeSitterParser:
                         context_name, context_type, context_line = self._get_parent_context(node)
 
                         func_data = {
+                            "java_offset": node.start_byte,
                             "name": func_name,
                             "parameters": parameters,
                             "args": parameters,
@@ -519,6 +523,7 @@ class JavaTreeSitterParser:
                                     bases.append(self._get_node_text(child))
 
                         class_data = {
+                            "java_offset": node.start_byte,
                             "name": class_name,
                             "line_number": start_line,
                             "end_line": end_line,
@@ -596,6 +601,7 @@ class JavaTreeSitterParser:
                      ctx_name, ctx_type, ctx_line = self._get_parent_context(node)
 
                      variables.append({
+                        "java_offset": node.start_byte,
                         "name": var_name,
                         "type": var_type,
                         "line_number": start_line,
@@ -905,6 +911,7 @@ class JavaTreeSitterParser:
                             "context": (None, None),
                             "lang": self.language_name,
                             "is_dependency": False,
+                            "is_static": bool(re.match(r'import\s+static\s', import_text)),
                         }
                         imports.append(import_data)
                 except Exception as e:

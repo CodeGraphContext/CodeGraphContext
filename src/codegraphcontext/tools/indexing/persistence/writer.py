@@ -651,7 +651,11 @@ class GraphWriter:
                 # Give each one a per-file ordinal so they stay distinct. Labels
                 # merged on name alone are global and keep their old identity.
                 keyed_by_position = label not in _NAME_ONLY_MERGE_LABELS
-                if label in _COALESCE_SAME_KEY_LABELS:
+                # Java emits declarations rather than repeated variable mentions.
+                # Distinct declarations can share a name and line across scopes.
+                java_declarations = label == "Variable" and file_data.get("lang") == "java" and all(
+                    "java_offset" in item for item in item_list)
+                if label in _COALESCE_SAME_KEY_LABELS and not java_declarations:
                     item_list = _coalesce_same_key_items(item_list)
                 occurrence_indices, key_collisions = _assign_occurrence_indices(item_list)
                 if keyed_by_position and key_collisions:
@@ -901,6 +905,20 @@ class GraphWriter:
                             continue
                         raise e
 
+            if file_data.get("lang") == "java":
+                fields = [dict(name=v["name"], line=v["line_number"], owner=v["class_context"],
+                               owner_line=v["java_field_owner_line"], owner_occ=v["java_field_owner_occurrence"],
+                               occurrence=v["java_occurrence_index"])
+                          for v in file_data.get("variables", []) if v.get("java_field_owner_line") is not None]
+                if fields:
+                    session.run("""
+                        UNWIND $fields AS field
+                        MATCH (c:Class {path: $path, name: field.owner, line_number: field.owner_line})
+                        MATCH (v:Variable {path: $path, name: field.name, line_number: field.line})
+                        WHERE coalesce(c.occurrence_index, 0) = field.owner_occ
+                          AND coalesce(v.occurrence_index, 0) = field.occurrence
+                        MERGE (c)-[:CONTAINS]->(v)
+                    """, fields=fields, path=file_path_str)
             if class_fn_batch:
                 for label in ("Class", "Module", "Interface", "Struct", "Record", "Trait", "Object", "Mixin"):
                     try:
@@ -1109,6 +1127,15 @@ class GraphWriter:
             (file_to_interface, "File", "Interface"),
             (file_to_object, "File", "Object"),
         ]
+        # Initializer calls belong to the field Variable rather than a synthetic
+        # Function bearing the enclosing class's name. Keep tuple API compatibility.
+        variable_queries = []
+        for index, (rows, source, target) in enumerate(queries):
+            variable_rows = [r for r in rows if r.get("caller_label") == "Variable"]
+            if variable_rows:
+                variable_queries.append((variable_rows, "Variable", target))
+                queries[index] = ([r for r in rows if r.get("caller_label") != "Variable"], source, target)
+        queries.extend(variable_queries)
         def relationship_label_for_row(row: Dict[str, Any]) -> str:
             tier = row.get("resolution_tier")
             try:
@@ -1131,6 +1158,12 @@ class GraphWriter:
                         continue
 
                     row = dict(row)
+                    for key in ("caller_occurrence_index", "called_occurrence_index"):
+                        try:
+                            value = int(row.get(key))
+                        except (TypeError, ValueError):
+                            value = -1
+                        row[key] = value if value >= 0 else -1
                     if "confidence" not in row or row["confidence"] is None:
                         row["confidence"] = 0.0
                     if "resolution_tier" not in row or row["resolution_tier"] is None:
@@ -1169,9 +1202,11 @@ class GraphWriter:
                         row.get("caller_name", ""),
                         row.get("caller_file_path", ""),
                         row.get("caller_line_number", 0),
+                        row.get("caller_occurrence_index", -1),
                         row.get("called_name", ""),
                         row.get("called_file_path", ""),
                         row.get("called_line_number", 0),
+                        row.get("called_occurrence_index", -1),
                         row.get("called_context", ""),
                         row.get("line_number", 0),
                         row.get("full_call_name", ""),
@@ -1220,6 +1255,8 @@ class GraphWriter:
                     )
                 if called_context_clause:
                     predicates.append(called_context_clause.removeprefix("AND ").strip())
+                if called_label in {"Function", "Class", "Interface", "Variable"}:
+                    predicates.append("(row.called_occurrence_index < 0 OR coalesce(called.occurrence_index, 0) = row.called_occurrence_index)")
                 where_clause = ("WHERE " + "\n                              AND ".join(predicates)) if predicates else ""
 
                 def _write_batch(batch_rows: List[Dict[str, Any]], relation_label: str) -> None:
@@ -1236,31 +1273,44 @@ class GraphWriter:
                             SET call.confidence = row.confidence
                             SET call.resolution_tier = row.resolution_tier
                             SET call.confidence_label = row.confidence_label
+                            RETURN count(call) AS matched
                         """
                     else:
+                        source_clause = where_clause + (" AND " if where_clause else "WHERE ") + (
+                            "(row.caller_occurrence_index < 0 OR coalesce(caller.occurrence_index, 0) = row.caller_occurrence_index)")
                         q = f"""
                             UNWIND $batch AS row
                             MATCH (caller:{caller_label} {{name: row.caller_name, path: row.caller_file_path, line_number: row.caller_line_number}})
                             MATCH (called:{called_label} {{name: row.called_name, path: row.called_file_path}})
-                            {where_clause}
+                            {source_clause}
                             MERGE (caller)-[call:{relation_label} {{line_number: row.line_number, full_call_name: row.full_call_name, args_key: row.args_key}}]->(called)
                             SET call.args = row.args
                             SET call.confidence = row.confidence
                             SET call.resolution_tier = row.resolution_tier
                             SET call.confidence_label = row.confidence_label
+                            RETURN count(call) AS matched
                         """
 
                     t0 = time.time()
                     for i in range(0, len(batch_rows), batch_size):
                         batch = batch_rows[i : i + batch_size]
                         try:
-                            session.run(q, batch=batch)
+                            result = session.run(q, batch=batch)
+                            summary = result.single() if result is not None and hasattr(result, "single") else None
+                            matched = summary.get("matched") if summary is not None else None
+                            if isinstance(matched, int) and matched < len(batch):
+                                warning_logger(
+                                    f"[{relation_label}] {caller_label}-to-{called_label}: "
+                                    f"matched {matched} endpoints for {len(batch)} candidate rows; "
+                                    "some local bindings were not persisted"
+                                )
                         except Exception as e:
                             if _is_binder_exception(e):
+                                warning_logger(f"[{relation_label}] skipped {len(batch)} rows after schema binding failure: {e}")
                                 continue
                             raise e
                     info_logger(
-                        f"[{relation_label}] {caller_label}-to-{called_label}: {len(batch_rows)} edges written in {time.time()-t0:.1f}s"
+                        f"[{relation_label}] {caller_label}-to-{called_label}: {len(batch_rows)} candidate rows processed in {time.time()-t0:.1f}s"
                     )
 
                 _write_batch(precise_batch, "CALLS")

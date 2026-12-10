@@ -23,13 +23,24 @@ The adapter currently reads Kuzu databases. Its absence of a resolved-import
 table on older CGC releases is handled explicitly. It does not index code or
 add a resolution algorithm; all targets come from existing graph relationships.
 
-The first implementation persists derived Python imports only. Package and
+The Python implementation persists derived Python imports. Package and
 module imports, aliases, relative imports, scoped imports, module re-exports,
 and definitions (functions, classes, variables) use CGC's Python import-target
 resolver. Namespace packages with no implementing file and ambiguous or
 external targets do not get invented file/definition edges. Other languages
-still retain their legacy `IMPORTS` records; their resolved import graphs are
-follow-up work.
+still retain their legacy `IMPORTS` records. Java also persists explicit local
+type and static-member imports using declared packages, source roots and repository
+scope. Wildcard imports participate in name resolution without inventing a
+dependency on every member of a package. Unresolved/external/ambiguous Java imports
+retain their raw record without a guessed target.
+
+Java call resolution retains lexical bindings, parameter/return types, generic
+arguments and receiver-expression structure. This covers qualified fields,
+inherited members, primitive/wrapper invocation conversions, overloads, varargs,
+anonymous initializers and field-owned constructor calls. Interface dispatch
+expansion is scoped to the actual interface and matching signature. Unknown
+receivers produce diagnostics instead of global member-name matches. This is a
+repository-local static resolver; unsupported expressions remain unresolved.
 
 Full Tree-sitter/SCIP indexing refreshes these links after writing the source
 nodes. Watcher events refresh them against the complete current parsed context,

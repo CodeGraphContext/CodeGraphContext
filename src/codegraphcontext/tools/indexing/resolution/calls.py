@@ -162,7 +162,7 @@ def resolve_function_call(
     """
     caller_lang = detect_lang_from_path(caller_file_path)
     called_name = call["name"]
-    if called_name in __builtins__:
+    if caller_lang == "python" and called_name in __builtins__:
         return None
 
     resolved_called_name = called_name
@@ -1836,6 +1836,8 @@ def build_function_call_groups(
      fn_to_param, fn_to_file)
     """
     skip_external = (get_config_value("SKIP_EXTERNAL_RESOLUTION") or "false").lower() == "true"
+    from .java_targets import JavaTargets
+    java_targets = JavaTargets(all_file_data)
 
     # Resolved-path memoization is keyed by raw path string; clear it per run so a
     # long-lived process never serves stale results if files move between indexes.
@@ -2935,6 +2937,12 @@ def build_function_call_groups(
             return matches[0] if len(matches) == 1 else None
 
         for call in file_data.get("function_calls", []):
+            if caller_lang == "java" and "java_bindings" in file_data and call.get("java_expression"):
+                resolved_java = java_targets.resolve_call(file_data, call, diagnostics)
+                if resolved_java:
+                    resolved_calls.append(resolved_java)
+                    resolved_calls.extend(java_targets.implementation_calls(file_data, resolved_java))
+                continue
             call_to_resolve = (
                 {**call, "package": caller_package}
                 if caller_package and not call.get("package")
@@ -3329,7 +3337,7 @@ def build_function_call_groups(
             edge["called_file_path"] = _resolved_posix(called_fp)
         called_path = _resolved_posix(edge.get("called_file_path", ""))
         called_name = edge.get("called_name")
-        target_label = file_symbol_labels.get(called_path, {}).get(called_name)
+        target_label = edge.get("target_label") or file_symbol_labels.get(called_path, {}).get(called_name)
 
         if edge.get("type") == "parameter":
             fn_to_param.append(edge)
