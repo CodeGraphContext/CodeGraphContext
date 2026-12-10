@@ -23,6 +23,23 @@ def test_parse_cgcignore_lines_skips_comments_and_blanks():
     assert parse_cgcignore_lines(lines) == ["*.txt", "*.json"]
 
 
+def test_child_wildcard_does_not_prune_parent_before_negated_source(tmp_path):
+    from codegraphcontext.tools.indexing.discovery import discover_files_to_index
+
+    directory = tmp_path / "example"
+    directory.mkdir()
+    (directory / "main.cpp").write_text("int main() { return 0; }\n")
+    (directory / "ignored.cpp").write_text("int ignored() { return 1; }\n")
+    (tmp_path / ".gitignore").write_text("example/*\n!example/main.cpp\n")
+    spec, _ = build_ignore_spec(tmp_path, [])
+    assert not spec.match_file("example/")
+    assert not spec.match_file("example/main.cpp")
+    assert spec.match_file("example/ignored.cpp")
+    files, _ = discover_files_to_index(tmp_path, supported_extensions={".cpp"})
+    assert directory / "main.cpp" in files
+    assert directory / "ignored.cpp" not in files
+
+
 def test_build_ignore_spec_merges_default_and_user_patterns(tmp_path: Path):
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -204,6 +221,7 @@ def test_safe_walk_directory_pruning_and_error_handling(tmp_path: Path, monkeypa
 
     # 3. Test walk error handling / OSError recovery
     import os
+
     original_walk = os.walk
 
     def mock_walk(top, topdown=True, onerror=None, followlinks=False):
@@ -247,6 +265,7 @@ def test_default_patterns_cover_dotnet_obj_dir():
     that silently drifted the C# golden."""
     from codegraphcontext.tools.indexing.constants import DEFAULT_IGNORE_PATTERNS
     from codegraphcontext.cli.config_manager import DEFAULT_CGCIGNORE_PATTERNS
+
     assert "obj/" in DEFAULT_IGNORE_PATTERNS
     assert "obj/" in DEFAULT_CGCIGNORE_PATTERNS.splitlines()
 
@@ -257,5 +276,6 @@ def test_default_patterns_cover_terraform_generated_files(pattern):
     .terragrunt-cache/, and write a provider lock file next to each root module."""
     from codegraphcontext.tools.indexing.constants import DEFAULT_IGNORE_PATTERNS
     from codegraphcontext.cli.config_manager import DEFAULT_CGCIGNORE_PATTERNS
+
     assert pattern in DEFAULT_IGNORE_PATTERNS
     assert pattern in DEFAULT_CGCIGNORE_PATTERNS.splitlines()

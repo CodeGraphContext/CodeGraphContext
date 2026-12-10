@@ -28,3 +28,5 @@
 {"from": {"offset": 0, "table": 0}, "to": {"offset": 2, "table": 1}, "type": "CONTAINS", "properties": {}}
 {"from": {"offset": 0, "table": 0}, "to": {"offset": 1, "table": 1}, "type": "CONTAINS", "properties": {}}
 {"from": {"offset": 0, "table": 0}, "to": {"offset": 0, "table": 1}, "type": "CONTAINS", "properties": {}}
+{"from": {"offset": 1, "table": 1}, "to": {"offset": 2, "table": 1}, "type": "IMPORTS_FROM", "properties": {"line_number": 7, "alias": "", "imported_name": "styles.css", "lang": "html"}}
+{"from": {"offset": 4, "table": 1}, "to": {"offset": 3, "table": 1}, "type": "IMPORTS_FROM", "properties": {"line_number": 7, "alias": "", "imported_name": "tables.css", "lang": "html"}}

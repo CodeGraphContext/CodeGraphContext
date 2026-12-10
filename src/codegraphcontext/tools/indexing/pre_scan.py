@@ -49,7 +49,7 @@ def _register_prescans() -> Dict[str, _PreScanFn]:
 
         return scan
 
-    return {
+    registry = {
         ".py": make_py(".py"),
         ".ipynb": make_py(".ipynb"),
         ".js": make_js(".js"),
@@ -93,6 +93,15 @@ def _register_prescans() -> Dict[str, _PreScanFn]:
         ".tfvars": lambda files, gp: hcl_lang_module.pre_scan_hcl(files, gp(".tfvars")),
         ".hcl": lambda files, gp: hcl_lang_module.pre_scan_hcl(files, gp(".hcl")),
     }
+    # Aliases must participate in pre-scan as well as discovery and parsing;
+    # otherwise they appear as File nodes but disappear from cross-file lookup.
+    for extension in (".cc", ".cxx", ".c++", ".C", ".hxx", ".h++", ".ipp", ".tpp", ".inl"):
+        registry[extension] = registry[".cpp"]
+    registry[".kts"] = registry[".kt"]
+    registry[".t"] = registry[".pl"]
+    registry[".psgi"] = registry[".pl"]
+    registry[".htm"] = registry[".html"]
+    return registry
 
 
 _PRESCAN_REGISTRY: Optional[Dict[str, _PreScanFn]] = None

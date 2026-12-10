@@ -126,7 +126,12 @@ class CGCIgnoreMatcher:
             c = seg[i]
             i += 1
             if c == '*':
-                res += '[^/]*'
+                # A wildcard occupying a whole path component must consume a
+                # name. Otherwise `example/*` matches `example/` itself and
+                # discovery prunes the parent before `!example/main.cpp` can
+                # re-include its tracked source file.
+                whole_component = (i == 1 or seg[i - 2] == '/') and (i == n or seg[i] == '/')
+                res += '[^/]+' if whole_component else '[^/]*'
             elif c == '?':
                 res += '[^/]'
             elif c == '\\':
