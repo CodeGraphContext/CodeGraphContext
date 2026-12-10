@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 
 import pytest
 
@@ -29,6 +30,13 @@ root = Path(sys.argv[1]); repo = root / 'repo'; repo.mkdir()
 (repo/'barrel.py').write_text('from lib import helper\\n')
 (repo/'use.py').write_text('from barrel import helper as h\\ndef run(): return h()\\n')
 manager = get_database_manager(db_path=str(root/'graph.db'))
+actual = manager.get_backend_type()
+if actual != sys.argv[2]:
+    manager.close_driver()
+    if sys.argv[2] == 'falkordb':
+        print('FalkorDB unavailable: factory fell back to ' + actual)
+        sys.exit(77)
+    raise AssertionError('Requested ' + sys.argv[2] + ', selected ' + actual)
 try:
     async def index():
         builder = GraphBuilder(manager, JobManager(), asyncio.get_running_loop())
@@ -71,6 +79,7 @@ try:
     assert ok, message
     manager.close_driver()
     manager = get_database_manager(db_path=str(root/'restored.db'))
+    assert manager.get_backend_type() == sys.argv[2]
     ok, message = CGCBundle(manager).import_from_bundle(bundle)
     assert ok, message
     assert sorted((r['importer'],r['target'],r['name']) for r in symbols()) == expected_symbols
@@ -80,6 +89,10 @@ finally:
     env = {**os.environ, "CGC_RUNTIME_DB_TYPE": backend, "CGC_EMBEDDED_BUFFER_POOL_MB": "256",
            "PYTHONPATH": str(Path(__file__).resolve().parents[2] / "src"),
            "ENABLE_VECTOR_RESOLVE": "false", "ENABLE_INHERIT_RESOLVE": "false", "SCIP_INDEXER": "false"}
-    result = subprocess.run([sys.executable, "-c", script, str(tmp_path)], env=env,
-                            capture_output=True, text=True, timeout=120)
+    # FalkorDB uses a Unix socket; keep its path below the platform limit.
+    with tempfile.TemporaryDirectory(prefix="cgc-import-") as work:
+        result = subprocess.run([sys.executable, "-c", script, work, backend], env=env,
+                                capture_output=True, text=True, timeout=120)
+    if result.returncode == 77:
+        pytest.skip(result.stdout.strip())
     assert result.returncode == 0, result.stdout + result.stderr

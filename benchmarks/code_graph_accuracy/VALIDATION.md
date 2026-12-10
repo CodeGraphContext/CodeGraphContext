@@ -31,7 +31,11 @@ Targeted checks cover scoped/aliased/re-exported Python imports, ambiguous and
 external targets, receiver precision, exact module bindings, watcher refresh,
 pipeline and SCIP integration, exporter recursion/file calls/class ownership,
 and Spring Data fresh/legacy schema migration. The import refresh and bundle
-round-trip test passes separately on Kuzu, Ladybug, Relate, and FalkorDB.
+round-trip test passes on Kuzu, Ladybug, and Relate, with an assertion that the
+selected backend matches the requested one. FalkorDB Lite cannot start in this
+environment; its factory falls back to Kuzu. That case is explicitly skipped,
+not counted as a FalkorDB pass. Existing FalkorDB migration and multi-project
+tests also fail on the unmodified baseline because its native server cannot start.
 
 Resolved imports for languages other than Python, remaining missing Python
 imports, and Go call recall remain follow-up work.
