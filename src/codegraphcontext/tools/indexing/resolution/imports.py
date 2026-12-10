@@ -18,6 +18,10 @@ def build_resolved_import_links(all_file_data: list[dict]) -> tuple[list[dict], 
     files = [fd for fd in all_file_data if fd.get("path") and "error" not in fd]
     python = PythonImportTargets(files)
     file_links, symbol_links = [], []
+    from .java_targets import JavaTargets
+    java_files, java_symbols = JavaTargets(files).import_links()
+    file_links.extend(java_files)
+    symbol_links.extend(java_symbols)
     for fd in files:
         if fd.get("lang") != "python":
             continue

@@ -222,3 +222,37 @@
 {"from": {"offset": 0, "table": 8}, "to": {"offset": 7, "table": 4}, "type": "CONTAINS", "properties": {}}
 {"from": {"offset": 1, "table": 8}, "to": {"offset": 5, "table": 4}, "type": "CONTAINS", "properties": {}}
 {"from": {"offset": 2, "table": 8}, "to": {"offset": 29, "table": 4}, "type": "CONTAINS", "properties": {}}
+{"from": {"offset": 0, "table": 5}, "to": {"offset": 0, "table": 6}, "type": "CONTAINS", "properties": {}}
+{"from": {"offset": 2, "table": 5}, "to": {"offset": 9, "table": 6}, "type": "CONTAINS", "properties": {}}
+{"from": {"offset": 7, "table": 5}, "to": {"offset": 12, "table": 6}, "type": "CONTAINS", "properties": {}}
+{"from": {"offset": 9, "table": 5}, "to": {"offset": 16, "table": 6}, "type": "CONTAINS", "properties": {}}
+{"from": {"offset": 15, "table": 5}, "to": {"offset": 19, "table": 6}, "type": "CONTAINS", "properties": {}}
+{"from": {"offset": 16, "table": 5}, "to": {"offset": 20, "table": 6}, "type": "CONTAINS", "properties": {}}
+{"from": {"offset": 17, "table": 5}, "to": {"offset": 22, "table": 6}, "type": "CONTAINS", "properties": {}}
+{"from": {"offset": 17, "table": 5}, "to": {"offset": 23, "table": 6}, "type": "CONTAINS", "properties": {}}
+{"from": {"offset": 2, "table": 1}, "to": {"offset": 11, "table": 1}, "type": "IMPORTS_FROM", "properties": {"line_number": 3, "alias": "", "imported_name": "com.example.app.service.WorkService", "lang": "java"}}
+{"from": {"offset": 3, "table": 1}, "to": {"offset": 7, "table": 1}, "type": "IMPORTS_FROM", "properties": {"line_number": 3, "alias": "", "imported_name": "com.example.app.model.Role", "lang": "java"}}
+{"from": {"offset": 3, "table": 1}, "to": {"offset": 8, "table": 1}, "type": "IMPORTS_FROM", "properties": {"line_number": 4, "alias": "", "imported_name": "com.example.app.model.User", "lang": "java"}}
+{"from": {"offset": 3, "table": 1}, "to": {"offset": 10, "table": 1}, "type": "IMPORTS_FROM", "properties": {"line_number": 5, "alias": "", "imported_name": "com.example.app.service.GreetingService", "lang": "java"}}
+{"from": {"offset": 3, "table": 1}, "to": {"offset": 12, "table": 1}, "type": "IMPORTS_FROM", "properties": {"line_number": 6, "alias": "", "imported_name": "com.example.app.service.impl.GreetingServiceImpl", "lang": "java"}}
+{"from": {"offset": 3, "table": 1}, "to": {"offset": 13, "table": 1}, "type": "IMPORTS_FROM", "properties": {"line_number": 7, "alias": "", "imported_name": "com.example.app.util.CollectionUtils", "lang": "java"}}
+{"from": {"offset": 3, "table": 1}, "to": {"offset": 14, "table": 1}, "type": "IMPORTS_FROM", "properties": {"line_number": 8, "alias": "", "imported_name": "com.example.app.util.IOHelper", "lang": "java"}}
+{"from": {"offset": 9, "table": 1}, "to": {"offset": 5, "table": 1}, "type": "IMPORTS_FROM", "properties": {"line_number": 3, "alias": "", "imported_name": "com.example.app.annotations.Logged", "lang": "java"}}
+{"from": {"offset": 9, "table": 1}, "to": {"offset": 8, "table": 1}, "type": "IMPORTS_FROM", "properties": {"line_number": 4, "alias": "", "imported_name": "com.example.app.model.User", "lang": "java"}}
+{"from": {"offset": 10, "table": 1}, "to": {"offset": 8, "table": 1}, "type": "IMPORTS_FROM", "properties": {"line_number": 3, "alias": "", "imported_name": "com.example.app.model.User", "lang": "java"}}
+{"from": {"offset": 12, "table": 1}, "to": {"offset": 8, "table": 1}, "type": "IMPORTS_FROM", "properties": {"line_number": 3, "alias": "", "imported_name": "com.example.app.model.User", "lang": "java"}}
+{"from": {"offset": 12, "table": 1}, "to": {"offset": 9, "table": 1}, "type": "IMPORTS_FROM", "properties": {"line_number": 4, "alias": "", "imported_name": "com.example.app.service.AbstractGreeter", "lang": "java"}}
+{"from": {"offset": 12, "table": 1}, "to": {"offset": 10, "table": 1}, "type": "IMPORTS_FROM", "properties": {"line_number": 5, "alias": "", "imported_name": "com.example.app.service.GreetingService", "lang": "java"}}
+{"from": {"offset": 2, "table": 1}, "to": {"offset": 19, "table": 5}, "type": "IMPORTS_SYMBOL", "properties": {"line_number": 3, "alias": "", "imported_name": "com.example.app.service.WorkService", "lang": "java"}}
+{"from": {"offset": 3, "table": 1}, "to": {"offset": 17, "table": 5}, "type": "IMPORTS_SYMBOL", "properties": {"line_number": 4, "alias": "", "imported_name": "com.example.app.model.User", "lang": "java"}}
+{"from": {"offset": 3, "table": 1}, "to": {"offset": 20, "table": 5}, "type": "IMPORTS_SYMBOL", "properties": {"line_number": 6, "alias": "", "imported_name": "com.example.app.service.impl.GreetingServiceImpl", "lang": "java"}}
+{"from": {"offset": 3, "table": 1}, "to": {"offset": 21, "table": 5}, "type": "IMPORTS_SYMBOL", "properties": {"line_number": 7, "alias": "", "imported_name": "com.example.app.util.CollectionUtils", "lang": "java"}}
+{"from": {"offset": 3, "table": 1}, "to": {"offset": 22, "table": 5}, "type": "IMPORTS_SYMBOL", "properties": {"line_number": 8, "alias": "", "imported_name": "com.example.app.util.IOHelper", "lang": "java"}}
+{"from": {"offset": 9, "table": 1}, "to": {"offset": 14, "table": 5}, "type": "IMPORTS_SYMBOL", "properties": {"line_number": 3, "alias": "", "imported_name": "com.example.app.annotations.Logged", "lang": "java"}}
+{"from": {"offset": 9, "table": 1}, "to": {"offset": 17, "table": 5}, "type": "IMPORTS_SYMBOL", "properties": {"line_number": 4, "alias": "", "imported_name": "com.example.app.model.User", "lang": "java"}}
+{"from": {"offset": 10, "table": 1}, "to": {"offset": 17, "table": 5}, "type": "IMPORTS_SYMBOL", "properties": {"line_number": 3, "alias": "", "imported_name": "com.example.app.model.User", "lang": "java"}}
+{"from": {"offset": 12, "table": 1}, "to": {"offset": 17, "table": 5}, "type": "IMPORTS_SYMBOL", "properties": {"line_number": 3, "alias": "", "imported_name": "com.example.app.model.User", "lang": "java"}}
+{"from": {"offset": 12, "table": 1}, "to": {"offset": 18, "table": 5}, "type": "IMPORTS_SYMBOL", "properties": {"line_number": 4, "alias": "", "imported_name": "com.example.app.service.AbstractGreeter", "lang": "java"}}
+{"from": {"offset": 3, "table": 1}, "to": {"offset": 2, "table": 8}, "type": "IMPORTS_SYMBOL", "properties": {"line_number": 5, "alias": "", "imported_name": "com.example.app.service.GreetingService", "lang": "java"}}
+{"from": {"offset": 12, "table": 1}, "to": {"offset": 2, "table": 8}, "type": "IMPORTS_SYMBOL", "properties": {"line_number": 5, "alias": "", "imported_name": "com.example.app.service.GreetingService", "lang": "java"}}
+{"from": {"offset": 3, "table": 1}, "to": {"offset": 1, "table": 11}, "type": "IMPORTS_SYMBOL", "properties": {"line_number": 3, "alias": "", "imported_name": "com.example.app.model.Role", "lang": "java"}}

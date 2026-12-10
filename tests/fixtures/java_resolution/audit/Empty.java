@@ -1,0 +1,1 @@
+package audit; class Empty {}
