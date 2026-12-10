@@ -287,6 +287,26 @@ class GraphBuilder:
         """Refresh repository-local file and definition import relationships."""
         self._writer.write_resolved_import_links(all_file_data)
 
+    def refresh_framework_links(self, file_data: list[Dict]) -> None:
+        """Restore framework links, including unchanged consumers of replaced symbols.
+
+        All entity mappings precede repository/query links, matching full indexing.
+        """
+        self._writer.clear_framework_links([data["path"] for data in file_data if data.get("path")])
+        mappings = [row for data in file_data for row in data.get("orm_mappings", [])]
+        if mappings:
+            self._writer.write_orm_mappings(mappings)
+            self._writer.write_query_links(mappings)
+            self._writer.write_spring_data_repo_links(mappings)
+        injections = [row for data in file_data for row in data.get("spring_injections", [])]
+        if injections:
+            self._writer.write_spring_inject_links(injections)
+        endpoints = [dict(func_name=fn["name"], path=fn["path"], line_number=fn["line_number"],
+                          http_method=fn["http_method"], http_path=fn.get("http_path"))
+                     for data in file_data for fn in data.get("functions", []) if fn.get("http_method")]
+        if endpoints:
+            self._writer.write_spring_endpoint_properties(endpoints)
+
     def link_inheritance(self, all_file_data: list[Dict], imports_map: dict,
                          emit_paths: Optional[set[str]] = None) -> None:
         """Resolve and persist INHERITS / C# IMPLEMENTS / Go IMPLEMENTS relationships.
