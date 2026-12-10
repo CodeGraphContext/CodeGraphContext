@@ -1,13 +1,13 @@
 # CGC + Relate: small change-impact demo
 
-This temporary terminal demo indexes three Python files with CGC's normal
+This small terminal demo indexes three Python files with CGC's normal
 Tree-sitter pipeline and stores the resulting graph in **Relate**. It needs no
 LLM key, Docker container, or database server.
 
-From the repository root, with this branch installed:
+From the repository root, with Python 3.10 or later:
 
 ```bash
-python -m pip install -e '.[relate]'
+python -m pip install 'codegraphcontext[relate]==0.6.15' 'relate-db==1.5.0'
 python examples/relate_impact/demo.py --output /tmp/cgc-relate-demo
 ```
 
@@ -36,8 +36,8 @@ cgc --database relate --db-path /tmp/cgc-relate-demo/graph query 'MATCH (a:Funct
 ```
 
 The graph gives static-analysis candidates for review, not an exhaustive proof
-of runtime impact. This is deliberately a small functional demo; the presentation
-and video format can be replaced later.
+of runtime impact. For a demonstration using CGC's own production source, see
+the [narrated video and judge evidence](../relate_hackathon/README.md).
 
 Observed on Linux with Python 3.12 and Relate 1.5.0 during validation:
 

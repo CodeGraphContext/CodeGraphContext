@@ -1,0 +1,26 @@
+{
+  "ai_assistance": [
+    "Codex for development, research, validation, writing and production",
+    "AI-generated original cover illustration",
+    "Kokoro ONNX af_heart neutral synthetic narrator; no personal voice clone"
+  ],
+  "editing": "Pillow and FFmpeg; captured MCP responses are edited into readable visuals; raw evidence supplied",
+  "kokoro_model_license": "Apache-2.0",
+  "kokoro_wrapper_license": "MIT",
+  "kokoro_model_source": "https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.0",
+  "model_download_provenance": [
+    {
+      "name": "kokoro-v1.0.int8.onnx",
+      "source": "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.int8.onnx",
+      "size": 92361271,
+      "sha256": "6e742170d309016e5891a994e1ce1559c702a2ccd0075e67ef7157974f6406cb"
+    },
+    {
+      "name": "voices-v1.0.bin",
+      "source": "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin",
+      "size": 28214398,
+      "sha256": "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d"
+    }
+  ],
+  "existing_project": "CGC predates the contest. The entry is the December Relate integration and submission package."
+}

@@ -1,0 +1,103 @@
+1
+00:00:00,420 --> 00:00:03,215
+What else needs review when this shared function changes?
+
+2
+00:00:03,335 --> 00:00:08,519
+Code Graph Context gives coding agents connected evidence, stored locally in Relate.
+
+3
+00:00:09,989 --> 00:00:15,343
+Here are one hundred and fifty-five production Python files from CGC's own source.
+
+4
+00:00:15,463 --> 00:00:22,653
+The published package builds a persistent Relate graph with over sixteen thousand nodes and twenty-seven thousand relationships.
+
+5
+00:00:24,123 --> 00:00:26,811
+CGC extracts the code relationships.
+
+6
+00:00:26,931 --> 00:00:31,048
+Relate keeps the graph in a persistent directory inside the application.
+
+7
+00:00:31,168 --> 00:00:35,840
+Normal command-line and MCP tools query it without a separate server.
+
+8
+00:00:37,410 --> 00:00:41,783
+Here is a real MCP request for the callers of default database.
+
+9
+00:00:41,903 --> 00:00:46,853
+It returns eleven direct call sites, across eight caller scopes in four source files.
+
+10
+00:00:46,973 --> 00:00:49,447
+Each result includes the source location.
+
+11
+00:00:51,017 --> 00:00:54,153
+Next, we trace the index command to the shared policy.
+
+12
+00:00:54,273 --> 00:00:58,945
+The graph follows credential loading, the database factory, and the default function.
+
+13
+00:00:59,065 --> 00:01:02,607
+These connections explain which surrounding code deserves review.
+
+14
+00:01:04,477 --> 00:01:06,887
+Open the factory's source at the returned line.
+
+15
+00:01:07,007 --> 00:01:08,351
+The call is right there.
+
+16
+00:01:08,471 --> 00:01:14,594
+An independent Python AST check found the same eleven direct call sites for this specific query.
+
+17
+00:01:14,714 --> 00:01:18,127
+Static paths guide review, while tests verify behavior.
+
+18
+00:01:19,797 --> 00:01:22,784
+Now stop the server and reopen the Relate directory.
+
+19
+00:01:22,904 --> 00:01:25,827
+The graph counts and the same connected paths remain.
+
+20
+00:01:25,947 --> 00:01:28,741
+The context survives the process that created it.
+
+21
+00:01:30,361 --> 00:01:34,052
+Relate now works through normal CGC tools and contexts.
+
+22
+00:01:34,172 --> 00:01:38,865
+It is the default on Windows, and Python three point ten and three point eleven.
+
+23
+00:01:38,985 --> 00:01:42,356
+The wider project has independent agent integrations.
+
+24
+00:01:43,926 --> 00:01:46,742
+Try the key-free example and inspect the evidence.
+
+25
+00:01:46,862 --> 00:01:50,083
+The public repository includes our setup and data.
+
+26
+00:01:50,203 --> 00:01:52,166
+Connected code context you can check.
