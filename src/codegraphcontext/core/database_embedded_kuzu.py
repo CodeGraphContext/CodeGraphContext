@@ -404,6 +404,8 @@ class EmbeddedGraphManager(GraphQueryInterface):
             ("IMPORTS", "full_import_name", "STRING"),
             ("IMPORTS", "imported_name", "STRING"),
             ("IMPORTS", "lang", "STRING"),
+            ("READS", "source", "STRING"),
+            ("WRITES", "source", "STRING"),
             # occurrence_index disambiguates same-name/same-line symbols (#1393)
             ("Function", "occurrence_index", "INT64"),
             ("Class", "occurrence_index", "INT64"),
