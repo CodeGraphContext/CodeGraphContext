@@ -208,7 +208,7 @@ class CGCIgnoreMatcher:
                     parts.append(r'(?:.*/)?' if right else '.*')
                 elif not right:
                     # trailing `/**` — must have at least one child segment
-                    parts.append('/.*')
+                    parts.append('/.+')
                 else:
                     # `a/**/b` — zero or more whole segments between the two
                     parts.append(r'/(?:.*/)?')

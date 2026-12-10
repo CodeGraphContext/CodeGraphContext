@@ -23,14 +23,15 @@ def test_parse_cgcignore_lines_skips_comments_and_blanks():
     assert parse_cgcignore_lines(lines) == ["*.txt", "*.json"]
 
 
-def test_child_wildcard_does_not_prune_parent_before_negated_source(tmp_path):
+@pytest.mark.parametrize("pattern", ["example/*", "example/**"])
+def test_child_wildcard_does_not_prune_parent_before_negated_source(tmp_path, pattern):
     from codegraphcontext.tools.indexing.discovery import discover_files_to_index
 
     directory = tmp_path / "example"
     directory.mkdir()
     (directory / "main.cpp").write_text("int main() { return 0; }\n")
     (directory / "ignored.cpp").write_text("int ignored() { return 1; }\n")
-    (tmp_path / ".gitignore").write_text("example/*\n!example/main.cpp\n")
+    (tmp_path / ".gitignore").write_text(pattern + "\n!example/main.cpp\n")
     spec, _ = build_ignore_spec(tmp_path, [])
     assert not spec.match_file("example/")
     assert not spec.match_file("example/main.cpp")
