@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "CodeGraphContext": {
+      "command": "cgc",
+      "args": ["--db-path", "./graph-live", "mcp", "start"],
+      "env": {
+        "SCIP_INDEXER": "false",
+        "ENABLE_VECTOR_RESOLVE": "false"
+      }
+    }
+  }
+}

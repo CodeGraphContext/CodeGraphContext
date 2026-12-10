@@ -29,7 +29,9 @@ Python files from CGC's pinned source into 16,523 nodes and 27,446 relationships
 A real stdio MCP request finds 11 direct call sites of `default_database` across
 8 caller scopes in 4 files. A second request follows
 `index → _load_credentials → get_database_manager → default_database`.
-The video opens the factory's source at the returned call line.
+The video opens the default policy's source beside the interactive graph.
+It records the normal CLI, automatic Relate selection on Python 3.11, browser
+pan/zoom and file filtering, actual MCP Inspector requests, and an HTML export.
 
 An independent Python AST scan agrees on all 11 direct call sites for this
 specific query. After stopping and restarting the MCP server against the same
@@ -47,9 +49,11 @@ The integration participates in the normal backend selection policy. Relate is
 the standard default on Windows and Python 3.10/3.11. Linux/macOS with Python
 3.12+ continue to use usable FalkorDB Lite. Saved backend choices are preserved.
 
-The proof uses Python 3.12.16, published `codegraphcontext==0.6.15`,
+The original restart-equality proof uses Python 3.12.16, published `codegraphcontext==0.6.15`,
 `relate-db==1.5.0`, Tree-sitter extraction, CGC's code-finder tools, and actual
 MCP client/server requests. It does not require a paid LLM API key.
+The revised screen recording repeats the workflow on Python 3.11.18 to show
+automatic backend selection. A fresh AST scan again matches all 11 caller sites.
 
 ## Challenges we ran into
 
@@ -89,8 +93,9 @@ it does not establish a universal performance lead or measured agent productivit
 
 ## Built with
 
-Relate, Python, CodeGraphContext, Tree-sitter, MCP, Cypher, Codex, Pillow, FFmpeg,
-Kokoro ONNX. CGC is MIT-licensed. See the repository for dependencies and attribution.
+Relate, Python, CodeGraphContext, Tree-sitter, MCP, MCP Inspector, Cypher, Codex,
+Playwright, Pillow, FFmpeg, D3 and Kokoro ONNX. CGC is MIT-licensed. See the repository
+for dependencies and attribution.
 
 ## Existing project and contest contribution disclosure
 
@@ -102,12 +107,16 @@ contest. The integration history is public in PRs #1966 and #1972.
 
 ## AI and tooling disclosure
 
-Codex assisted research, development, validation, writing and production. The
-cover illustration is AI-generated. Kokoro's neutral `af_heart` preset provides
-synthetic narration, without cloning anyone's voice. Pillow and FFmpeg render
-the film. The video is an edited visualization of actual recorded MCP results;
-it is not a recording of a separately invoked LLM session. Raw requests and
-responses are included. No paid model key is required for the judge proof.
+Codex assisted research, development, validation, writing and production.
+The revised deck uses the official CGC logo, actual product screenshots and
+editable diagrams. Kokoro's neutral `af_heart` preset provides synthetic narration,
+without cloning anyone's voice. The film edits actual CGC CLI, browser explorer
+and official MCP Inspector recordings with FFmpeg. Indexing footage is marked
+2x, and some shots are slowed or held for readability. Raw MCP responses are
+included. Codex CLI could not initialize a separate assistant session because
+its runtime directory was read-only in this environment. The film therefore
+depicts MCP tool use through Inspector and no separate LLM session.
+No paid model key is required for the judge proof.
 Optional agent use follows the chosen MCP client's provider/model/key setup.
 
 ## Submission links

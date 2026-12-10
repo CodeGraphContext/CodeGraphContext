@@ -1,0 +1,70 @@
+{
+  "python": "3.11.18",
+  "cgc": "0.6.15",
+  "relate": "1.5.0",
+  "source_commit": "5b60067366cc0e398e8ca0eaac65b5f927fcbff5",
+  "production_files": 155,
+  "nodes": 16523,
+  "relationships": 27446,
+  "failed_files": 0,
+  "call_sites": 11,
+  "call_scopes": 8,
+  "caller_files": 4,
+  "call_chains_max_depth": 3,
+  "call_chains": 6,
+  "ast_matches": [
+    {
+      "file": "cli/config_manager.py",
+      "call_line": 88
+    },
+    {
+      "file": "cli/config_manager.py",
+      "call_line": 1104
+    },
+    {
+      "file": "cli/config_manager.py",
+      "call_line": 1132
+    },
+    {
+      "file": "cli/config_manager.py",
+      "call_line": 1171
+    },
+    {
+      "file": "cli/config_manager.py",
+      "call_line": 1191
+    },
+    {
+      "file": "cli/config_manager.py",
+      "call_line": 1211
+    },
+    {
+      "file": "cli/main.py",
+      "call_line": 286
+    },
+    {
+      "file": "cli/main.py",
+      "call_line": 513
+    },
+    {
+      "file": "cli/main.py",
+      "call_line": 1526
+    },
+    {
+      "file": "core/__init__.py",
+      "call_line": 309
+    },
+    {
+      "file": "server.py",
+      "call_line": 633
+    }
+  ],
+  "graph_visible_nodes": 15,
+  "graph_visible_edges": 22,
+  "offline_html": {
+    "errors": [],
+    "svg": 1,
+    "text": "config_manager.pyFILE\u2212main.pyFILE\u2212__init__.pyFILE\u2212backend_defaults.pyFILE\u2212server.pyFILE\u2212resolve_contextFUNCTIONcreate_contextFUNCTIONcontext_createFUNCTION_load_credentialsFUNCTIONdoctorFUNCTIONindexFUNCTIONget_database_managerFUNCTIONdefault_databaseFUNCTION_switch_context_lockedFUNCTION"
+  },
+  "mcp_client": "MCP Inspector 2.18.0",
+  "codex_status": "Runtime failed before a model or MCP request: read-only file system (os error 30)"
+}

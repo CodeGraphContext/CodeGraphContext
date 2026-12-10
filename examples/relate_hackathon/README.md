@@ -4,17 +4,19 @@
 uses CGC's own source to follow callers and multi-hop call chains through a
 persistent, local Relate graph. The same graph serves normal CGC CLI and MCP tools.
 
-- [Watch the 1:55 narrated demonstration](https://codegraphcontext.github.io/guides/relate-hackathon/)
+- [Watch the 1:58 narrated demonstration](https://codegraphcontext.github.io/guides/relate-hackathon/)
 - [Download the MP4](assets/demo.mp4), [captions](assets/captions.srt), or [native graph and raw evidence](evidence/relate-proof.zip)
 - [Six-slide presentation](assets/presentation.pdf)
+- [Open the interactive HTML graph](https://codegraphcontext.github.io/assets/demos/relate-graph.html) or [download an offline copy](assets/interactive-graph.html)
 - [Submission description and contribution scope](submission.md)
 - [Relate backend documentation](../../docs/docs/guides/relate.md)
 
 ## Run the small example
 
 No model API key, Docker container, or database service is needed. Use Python
-3.10 or later. The recorded environment was Linux, Python 3.12.16, published
-CGC 0.6.15, and Relate 1.5.0.
+3.10 or later. The revised screen recording uses Linux, Python 3.11.18,
+published CGC 0.6.15, and Relate 1.5.0. The original restart-equality proof
+uses Python 3.12.16. Both index the same pinned source and produce the same counts.
 
 ```bash
 git clone https://github.com/CodeGraphContext/CodeGraphContext.git
@@ -70,6 +72,57 @@ or complete indirect-call coverage. Graph paths are static review candidates.
 The recorded indexing phase was 20.341 seconds in one warm-parser run; it is not
 a cold-install measurement or a comparison between database engines.
 
+## Follow the live CLI, browser and MCP workflow
+
+The revised film records working applications rather than a slide playback.
+On Python 3.11, with no saved backend override, these normal commands select Relate:
+
+```bash
+cgc --db-path ./graph-live index ../cgc-relate-source-5b60067/src/codegraphcontext
+cgc --db-path ./graph-live stats
+cgc --db-path ./graph-live analyze callers default_database
+cgc --db-path ./graph-live visualize --port 8734
+```
+
+Use **Flowchart** in the browser, pan or zoom, filter the file tree for
+`backend_defaults`, and open the file's **Code** tab. If the pinned source is
+outside the viewer's working directory, set `CGC_ALLOWED_ROOTS` to that exact
+absolute source directory before starting the viewer. The focused query in
+[focused-view.cypher](assets/focused-view.cypher) limits the picture to the
+default policy and relevant caller relationships.
+
+For the same MCP client shown in the film:
+
+```bash
+npx @modelcontextprotocol/inspector@2.18.0 --web --config examples/relate_hackathon/mcp-demo.json --server CodeGraphContext
+```
+
+The configuration starts `cgc --db-path ./graph-live mcp start` and sets no
+database override. Ensure the Inspector's working directory contains that graph
+and its environment resolves the intended Python 3.11 CGC installation. Stop the
+visualizer first so the MCP server can own the directory's writer connection.
+In **Tools**, execute `analyze_code_relationships` with:
+
+| Field | Direct callers | Call chains |
+| --- | --- | --- |
+| `query_type` | `find_callers` | `call_chain` |
+| `target` | `default_database` | `index->default_database` |
+| `context` | Absolute path to `core/backend_defaults.py` | `3` |
+| `repo_path` | Absolute path to indexed `src/codegraphcontext` | Same source directory |
+
+The recording returns 11 caller rows and six chains within depth three.
+The [actual caller response](evidence/live-mcp-callers.json),
+[chain response](evidence/live-mcp-chain.json), and
+[fresh source check](evidence/live-demo-validation.json) accompany the film.
+The direct-call check again matches all 11 source call sites. The client is the
+official MCP Inspector. A separately invoked Codex session could not initialize
+in this environment because its runtime directory was read-only, so the film
+shows no LLM conversation or generated assistant answer.
+
+**Export → Interactive HTML** creates CGC's native graph export. The supplied
+standalone HTML preserves its data and renderer, with D3 inlined for offline use.
+It opens without a running CGC server and supports pan, zoom and node expansion.
+
 ## Inspect the supplied native Relate graph
 
 Extract `evidence/relate-proof.zip` into a new folder. It contains the actual
@@ -115,9 +168,11 @@ and [default-policy PR #1972](https://github.com/CodeGraphContext/CodeGraphConte
 provide the change history.
 
 Development and production used Codex, Python, Tree-sitter, the CGC MCP SDK,
-Relate, Pillow and FFmpeg. The cover illustration is AI-generated; narration
-uses the neutral Kokoro `af_heart` voice. No person's voice was cloned. Video
-editing shortens paths and displays captured responses; raw evidence is supplied.
+Relate, Playwright, MCP Inspector, Pillow and FFmpeg. The revised presentation
+uses the official CGC logo, real product screens and editable components.
+Narration uses the neutral Kokoro `af_heart` voice. No person's voice was cloned.
+The film edits actual screen recordings, marks the indexing excerpt at 2x, and
+slows or holds some shots for readability. Raw responses are supplied.
 Kokoro model provenance is in `evidence/production-credits.json`. No paid LLM is
 needed to reproduce these checks. Connecting a separate coding agent is optional
 and uses that client's provider/model/key configuration.

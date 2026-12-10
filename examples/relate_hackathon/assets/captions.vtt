@@ -1,105 +1,69 @@
 WEBVTT
 
-1
-00:00:00.420 --> 00:00:03.215
-What else needs review when this shared function changes?
+00:00:00.350 --> 00:00:06.387
+Code Graph Context turns a repository into a graph of files, functions and their
+relationships.
 
-2
-00:00:03.335 --> 00:00:08.519
-Code Graph Context gives coding agents connected evidence. stored locally in Relate.
+00:00:06.507 --> 00:00:09.537
+Coding assistants can query that graph through MCP.
 
-3
-00:00:09.989 --> 00:00:15.343
-Here are one hundred and fifty-five production Python files from CGC's own source.
+00:00:10.350 --> 00:00:12.633
+Let's try it on CGC's own source.
 
-4
-00:00:15.463 --> 00:00:22.653
-The published package builds a persistent Relate graph with over sixteen thousand nodes and twenty-seven thousand relationships.
+00:00:12.753 --> 00:00:14.673
+This is Python three point eleven.
 
-5
-00:00:24.123 --> 00:00:26.811
-CGC extracts the code relationships.
+00:00:14.793 --> 00:00:19.827
+Relate is selected automatically, with no database override or server to start.
 
-6
-00:00:26.931 --> 00:00:31.048
-Relate keeps the graph in a persistent directory inside the application.
+00:00:22.350 --> 00:00:24.163
+I run the normal index command.
 
-7
-00:00:31.168 --> 00:00:35.840
-Normal command-line and MCP tools query it without a separate server.
+00:00:24.283 --> 00:00:31.494
+It parses one hundred and fifty-five production Python files and writes the connected
+graph to a local Relate directory.
 
-8
-00:00:37.410 --> 00:00:41.783
-Here is a real MCP request for the callers of default database.
+00:00:35.350 --> 00:00:38.251
+Next, I open CGC's browser explorer.
 
-9
-00:00:41.903 --> 00:00:46.853
-It returns eleven direct call sites. across eight caller scopes in four source files.
+00:00:38.371 --> 00:00:41.806
+This focused view shows the database policy and its callers.
 
-10
-00:00:46.973 --> 00:00:49.447
-Each result includes the source location.
+00:00:41.926 --> 00:00:46.641
+Files contain functions, and the call edges connect the code we need to inspect.
 
-11
-00:00:51.017 --> 00:00:54.153
-Next. we trace the index command to the shared policy.
+00:00:50.350 --> 00:00:55.385
+I can pan and zoom, filter for backend defaults, and open the source beside the graph.
 
-12
-00:00:54.273 --> 00:00:58.945
-The graph follows credential loading. the database factory. and the default function.
+00:00:55.505 --> 00:00:58.257
+Here is the actual policy that selects Relate.
 
-13
-00:00:59.065 --> 00:01:02.607
-These connections explain which surrounding code deserves review.
+00:01:02.350 --> 00:01:05.699
+A coding assistant uses the same graph through MCP.
 
-14
-00:01:04.477 --> 00:01:06.887
-Open the factory's source at the returned line.
+00:01:05.819 --> 00:01:08.443
+Here I'm using the local MCP Inspector.
 
-15
-00:01:07.007 --> 00:01:08.351
-The call is right there.
+00:01:08.563 --> 00:01:15.091
+I connect Code Graph Context, select relationship analysis, and request the callers of
+default database.
 
-16
-00:01:08.471 --> 00:01:14.594
-An independent Python AST check found the same eleven direct call sites for this specific query.
+00:01:19.350 --> 00:01:22.955
+The result contains caller scopes, source paths and locations.
 
-17
-00:01:14.714 --> 00:01:18.127
-Static paths guide review. while tests verify behavior.
+00:01:23.075 --> 00:01:29.603
+A call-chain request then traces index through credential loading and the database
+factory to the shared default.
 
-18
-00:01:19.797 --> 00:01:22.784
-Now stop the server and reopen the Relate directory.
+00:01:29.723 --> 00:01:32.155
+These are concrete candidates for code review.
 
-19
-00:01:22.904 --> 00:01:25.827
-The graph counts and the same connected paths remain.
+00:01:39.350 --> 00:01:42.657
+Finally, I export an interactive HTML graph.
 
-20
-00:01:25.947 --> 00:01:28.741
-The context survives the process that created it.
+00:01:42.777 --> 00:01:46.681
+The Relate store stays on disk, so this context survives the session.
 
-21
-00:01:30.361 --> 00:01:34.052
-Relate now works through normal CGC tools and contexts.
+00:01:46.801 --> 00:01:50.406
+The repository includes a key-free example and the evidence.
 
-22
-00:01:34.172 --> 00:01:38.865
-It is the default on Windows. and Python three point ten and three point eleven.
-
-23
-00:01:38.985 --> 00:01:42.356
-The wider project has independent agent integrations.
-
-24
-00:01:43.926 --> 00:01:46.742
-Try the key-free example and inspect the evidence.
-
-25
-00:01:46.862 --> 00:01:50.083
-The public repository includes our setup and data.
-
-26
-00:01:50.203 --> 00:01:52.166
-Connected code context you can check.
