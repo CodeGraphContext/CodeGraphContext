@@ -2851,6 +2851,11 @@ def analyze_chain(
     try:
         req_limit = get_tool_result_limit("call_chain")
         results = code_finder.find_function_call_chain(from_func, to_func, max_depth, from_file, to_file, limit=req_limit + 1 if req_limit is not None else None)
+        metadata = getattr(results, "metadata", {})
+        if metadata.get("search_truncated"):
+            analyze_result_console.print("[yellow]Search budget reached; additional call chains may exist.[/yellow]")
+        if metadata.get("page_truncated"):
+            analyze_result_console.print("[yellow]Result page truncated; additional call chains may exist.[/yellow]")
         truncated = bool(req_limit and len(results) > req_limit)
         if truncated:
             results = results[:req_limit]

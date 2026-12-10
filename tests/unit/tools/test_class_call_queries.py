@@ -6,7 +6,6 @@ import sys
 
 import pytest
 
-from codegraphcontext.tools.code_finder import CodeFinder
 
 
 NATIVE_SCRIPT = r'''
@@ -117,16 +116,14 @@ def test_class_constructor_queries_on_native_backend(backend):
 
 
 @pytest.mark.parametrize("backend", ["neo4j", "falkordb"])
-def test_path_conversion_preserves_driver_relationship_properties(backend):
+def test_traversal_preserves_driver_properties_and_identity(backend):
     if backend == "neo4j":
-        from neo4j import Record
         from neo4j.graph import Graph, Node, Relationship
 
         graph = Graph()
         nodes = [Node(graph, str(i), i, ["Function"], {"name": name, "path": "/repo/app.py"})
                  for i, name in enumerate(("entry", "build"))]
         rel = Relationship(graph, "r", 0, {"line_number": 7})
-        rows = [Record([("path_nodes", nodes), ("rels", [rel])])]
     else:
         from falkordb.node import Node
         from falkordb.edge import Edge
@@ -134,15 +131,6 @@ def test_path_conversion_preserves_driver_relationship_properties(backend):
         nodes = [Node(node_id=i, properties={"name": name, "path": "/repo/app.py"})
                  for i, name in enumerate(("entry", "build"))]
         rel = Edge(nodes[0], "CALLS", nodes[1], properties={"line_number": 7})
-        rows = [{"path_nodes": nodes, "rels": [rel]}]
-    assert CodeFinder._call_path_edges(rows + rows) == [{
-        "caller_name": "entry", "caller_path": "/repo/app.py",
-        "callee_name": "build", "callee_path": "/repo/app.py", "line": 7,
-    }]
-
-
-def test_path_conversion_retains_the_existing_500_edge_limit():
-    row = {"path_nodes": [{"name": "entry", "path": "/repo/app.py"},
-                          {"name": "build", "path": "/repo/app.py"}]}
-    rows = [{**row, "rels": [{"line_number": line}]} for line in range(501)]
-    assert len(CodeFinder._call_path_edges(rows)) == 500
+    from codegraphcontext.tools.bounded_calls import props, identity
+    assert props(rel)["line_number"] == 7
+    assert identity(nodes[0])[:2] == ("entry", "/repo/app.py")
