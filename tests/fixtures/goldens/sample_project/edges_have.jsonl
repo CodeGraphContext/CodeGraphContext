@@ -670,3 +670,19 @@
 {"from": {"offset": 7, "table": 5}, "to": {"offset": 6, "table": 5}, "type": "METACLASS", "properties": {"line_number": 24, "confidence_label": "EXTRACTED"}}
 {"from": {"offset": 8, "table": 5}, "to": {"offset": 6, "table": 5}, "type": "METACLASS", "properties": {"line_number": 27, "confidence_label": "EXTRACTED"}}
 {"from": {"offset": 33, "table": 5}, "to": {"offset": 31, "table": 5}, "type": "METACLASS", "properties": {"line_number": 35, "confidence_label": "EXTRACTED"}}
+{"from": {"offset": 7, "table": 1}, "to": {"offset": 8, "table": 1}, "type": "IMPORTS_FROM", "properties": {"line_number": 1, "alias": "", "imported_name": "func2", "lang": "python"}}
+{"from": {"offset": 8, "table": 1}, "to": {"offset": 7, "table": 1}, "type": "IMPORTS_FROM", "properties": {"line_number": 1, "alias": "", "imported_name": "func1", "lang": "python"}}
+{"from": {"offset": 10, "table": 1}, "to": {"offset": 3, "table": 1}, "type": "IMPORTS_FROM", "properties": {"line_number": 2, "alias": "", "imported_name": "advanced_functions", "lang": "python"}}
+{"from": {"offset": 28, "table": 1}, "to": {"offset": 29, "table": 1}, "type": "IMPORTS_FROM", "properties": {"line_number": 2, "alias": "mb", "imported_name": "module_b", "lang": "python"}}
+{"from": {"offset": 28, "table": 1}, "to": {"offset": 29, "table": 1}, "type": "IMPORTS_FROM", "properties": {"line_number": 3, "alias": "", "imported_name": "process_data", "lang": "python"}}
+{"from": {"offset": 31, "table": 1}, "to": {"offset": 29, "table": 1}, "type": "IMPORTS_FROM", "properties": {"line_number": 1, "alias": "", "imported_name": "helper", "lang": "python"}}
+{"from": {"offset": 32, "table": 1}, "to": {"offset": 31, "table": 1}, "type": "IMPORTS_FROM", "properties": {"line_number": 1, "alias": "", "imported_name": "call_helper_twice", "lang": "python"}}
+{"from": {"offset": 39, "table": 1}, "to": {"offset": 37, "table": 1}, "type": "IMPORTS_FROM", "properties": {"line_number": 1, "alias": "", "imported_name": "parent_function", "lang": "python"}}
+{"from": {"offset": 39, "table": 1}, "to": {"offset": 37, "table": 1}, "type": "IMPORTS_FROM", "properties": {"line_number": 1, "alias": "", "imported_name": "ParentClass", "lang": "python"}}
+{"from": {"offset": 7, "table": 1}, "to": {"offset": 41, "table": 4}, "type": "IMPORTS_SYMBOL", "properties": {"line_number": 1, "alias": "", "imported_name": "func2", "lang": "python"}}
+{"from": {"offset": 8, "table": 1}, "to": {"offset": 39, "table": 4}, "type": "IMPORTS_SYMBOL", "properties": {"line_number": 1, "alias": "", "imported_name": "func1", "lang": "python"}}
+{"from": {"offset": 28, "table": 1}, "to": {"offset": 126, "table": 4}, "type": "IMPORTS_SYMBOL", "properties": {"line_number": 3, "alias": "", "imported_name": "process_data", "lang": "python"}}
+{"from": {"offset": 31, "table": 1}, "to": {"offset": 124, "table": 4}, "type": "IMPORTS_SYMBOL", "properties": {"line_number": 1, "alias": "", "imported_name": "helper", "lang": "python"}}
+{"from": {"offset": 32, "table": 1}, "to": {"offset": 129, "table": 4}, "type": "IMPORTS_SYMBOL", "properties": {"line_number": 1, "alias": "", "imported_name": "call_helper_twice", "lang": "python"}}
+{"from": {"offset": 39, "table": 1}, "to": {"offset": 149, "table": 4}, "type": "IMPORTS_SYMBOL", "properties": {"line_number": 1, "alias": "", "imported_name": "parent_function", "lang": "python"}}
+{"from": {"offset": 39, "table": 1}, "to": {"offset": 28, "table": 5}, "type": "IMPORTS_SYMBOL", "properties": {"line_number": 1, "alias": "", "imported_name": "ParentClass", "lang": "python"}}
