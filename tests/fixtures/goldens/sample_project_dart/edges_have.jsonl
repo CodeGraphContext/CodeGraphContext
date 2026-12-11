@@ -68,3 +68,4 @@
 {"from": {"offset": 1, "table": 5}, "to": {"offset": 0, "table": 18}, "type": "INHERITS", "properties": {"confidence_label": "EXTRACTED"}}
 {"from": {"offset": 2, "table": 5}, "to": {"offset": 1, "table": 18}, "type": "INHERITS", "properties": {"confidence_label": "EXTRACTED"}}
 {"from": {"offset": 2, "table": 5}, "to": {"offset": 2, "table": 18}, "type": "INHERITS", "properties": {"confidence_label": "EXTRACTED"}}
+{"from": {"offset": 2, "table": 1}, "to": {"offset": 3, "table": 1}, "type": "IMPORTS_FROM", "properties": {"line_number": 1, "alias": "", "imported_name": "models.dart", "lang": "dart"}}

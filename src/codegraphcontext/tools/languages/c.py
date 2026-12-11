@@ -637,6 +637,7 @@ class CTreeSitterParser:
                 
                 imports.append({
                     "name": path,
+                    "include_kind": "system" if node.type == "system_lib_string" else "quoted",
                     "full_import_name": path,
                     "line_number": node.start_point[0] + 1,
                     "alias": None,

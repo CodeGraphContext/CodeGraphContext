@@ -193,3 +193,4 @@
 {"from": {"offset": 34, "table": 4}, "to": {"offset": 14, "table": 17}, "type": "HAS_PARAMETER", "properties": {}}
 {"from": {"offset": 34, "table": 4}, "to": {"offset": 15, "table": 17}, "type": "HAS_PARAMETER", "properties": {}}
 {"from": {"offset": 36, "table": 4}, "to": {"offset": 18, "table": 17}, "type": "HAS_PARAMETER", "properties": {}}
+{"from": {"offset": 9, "table": 1}, "to": {"offset": 11, "table": 1}, "type": "IMPORTS_FROM", "properties": {"line_number": 4, "alias": "", "imported_name": "function_chain.h", "lang": "cpp"}}

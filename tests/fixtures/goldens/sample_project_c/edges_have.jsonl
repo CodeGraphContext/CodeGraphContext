@@ -141,3 +141,5 @@
 {"from": {"offset": 16, "table": 4}, "to": {"offset": 22, "table": 17}, "type": "HAS_PARAMETER", "properties": {}}
 {"from": {"offset": 17, "table": 4}, "to": {"offset": 23, "table": 17}, "type": "HAS_PARAMETER", "properties": {}}
 {"from": {"offset": 17, "table": 4}, "to": {"offset": 24, "table": 17}, "type": "HAS_PARAMETER", "properties": {}}
+{"from": {"offset": 9, "table": 1}, "to": {"offset": 16, "table": 1}, "type": "IMPORTS_FROM", "properties": {"line_number": 3, "alias": "", "imported_name": "utils.h", "lang": "c"}}
+{"from": {"offset": 15, "table": 1}, "to": {"offset": 16, "table": 1}, "type": "IMPORTS_FROM", "properties": {"line_number": 2, "alias": "", "imported_name": "utils.h", "lang": "c"}}

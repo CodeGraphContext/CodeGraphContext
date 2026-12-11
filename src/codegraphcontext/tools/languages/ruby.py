@@ -440,6 +440,7 @@ class RubyTreeSitterParser:
                 if method_name in ('require', 'require_relative', 'load'):
                     imports.append({
                         "name": path,
+                        "import_kind": method_name,
                         "full_import_name": f"{method_name} '{path}'",
                         "line_number": import_node.start_point[0] + 1,
                         "alias": None,

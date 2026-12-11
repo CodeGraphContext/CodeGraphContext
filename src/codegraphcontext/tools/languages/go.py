@@ -1,5 +1,6 @@
 # src/codegraphcontext/tools/languages/go.py
 from pathlib import Path
+import re
 from typing import Any, Dict, Optional, Tuple
 from codegraphcontext.utils.debug_log import debug_log, info_logger, error_logger, warning_logger
 from codegraphcontext.utils.tree_sitter_manager import execute_query
@@ -368,6 +369,27 @@ class GoTreeSitterParser:
             if self.index_source:
                 function['source'] = self._get_node_text(literal)
             functions.append(function)
+        # Interface method signatures are graph declarations too. Retaining
+        # only their names on the Interface node leaves typed calls without a
+        # Function endpoint (notably Routes.Routes in ordinary router APIs).
+        for name_node, capture in execute_query(self.language, GO_QUERIES['interfaces'], root_node):
+            if capture != 'name':
+                continue
+            owner = self._get_node_text(name_node)
+            body = name_node.parent.child_by_field_name('type')
+            if body is None:
+                continue
+            for method in body.named_children:
+                name = method.child_by_field_name('name')
+                if method.type not in {'method_elem', 'method_spec'} or name is None:
+                    continue
+                params = method.child_by_field_name('parameters')
+                functions.append(dict(name=self._get_node_text(name), line_number=method.start_point[0]+1,
+                                      end_line=method.end_point[0]+1, class_context=owner,
+                                      context=owner, context_type='interface_type', receiver_type=owner,
+                                      args=self._extract_parameters(params) if params is not None else [],
+                                      decorators=[], is_declaration=True, lang=self.language_name,
+                                      is_dependency=False, cyclomatic_complexity=1))
         return functions
 
     def _find_function_node_for_name(self, name_node):
@@ -584,6 +606,47 @@ class GoTreeSitterParser:
 
     def _find_calls(self, root_node):
         calls = []
+        # A receiver spelling (mx, c, e) is a variable, not its declared type.
+        # Keep lexical scopes so an inner parameter/local can shadow the method
+        # receiver without inheriting its type by name.
+        bindings = []
+        binding_query = '''
+            (parameter_declaration) @binding
+            (variadic_parameter_declaration) @binding
+            (short_var_declaration) @binding
+            (var_spec) @binding
+            (range_clause) @binding
+        '''
+        for declaration, _ in execute_query(self.language, binding_query, root_node):
+            scope = declaration.parent
+            while scope is not None and scope.type not in {
+                'block', 'function_declaration', 'method_declaration', 'func_literal',
+                'if_statement', 'for_statement', 'expression_switch_statement',
+                'type_switch_statement', 'communication_case', 'expression_case', 'source_file',
+            }:
+                scope = scope.parent
+            if scope is None:
+                continue
+            typ = declaration.child_by_field_name('type')
+            names = declaration.children_by_field_name('name')
+            if declaration.type in {'short_var_declaration', 'range_clause'}:
+                left = declaration.child_by_field_name('left')
+                names = list(left.named_children) if left is not None else []
+            right = declaration.child_by_field_name('right') or declaration.child_by_field_name('value')
+            values = list(right.named_children) if right is not None and right.type == 'expression_list' else []
+            for index, name_node in enumerate(names):
+                if name_node.type != 'identifier':
+                    continue
+                inferred = typ
+                value = values[index] if index < len(values) else None
+                if value is not None and value.type == 'unary_expression':
+                    value = value.child_by_field_name('operand')
+                if inferred is None and value is not None and value.type in {'composite_literal', 'type_assertion_expression'}:
+                    inferred = value.child_by_field_name('type')
+                bindings.append(dict(name=self._get_node_text(name_node),
+                                     type=self._get_node_text(inferred).lstrip('*') if inferred is not None else None,
+                                     start=scope.start_byte, end=scope.end_byte,
+                                     visible=(scope.start_byte if declaration.type.endswith('parameter_declaration') else declaration.end_byte)))
         # A single-argument generic invocation and a type conversion share a
         # grammar shape. Retain ambiguous candidates explicitly; graph resolution
         # must verify an indexed generic function before creating an edge.
@@ -623,10 +686,18 @@ class GoTreeSitterParser:
             record = {
                 'name': name, 'full_name': full_name,
                 'line_number': call.start_point[0] + 1, 'start_byte': call.start_byte,
-                'args': args, 'inferred_obj_type': receiver,
+                'args': args, 'inferred_obj_type': None,
                 'context': context, 'class_context': None,
                 'lang': self.language_name, 'is_dependency': False,
+                'go_receiver_bound': False,
             }
+            if receiver and re.fullmatch(r'[A-Za-z_]\w*', receiver):
+                visible = [b for b in bindings if b['name'] == receiver
+                           and b['start'] <= call.start_byte < b['end'] and b['visible'] <= call.start_byte]
+                if visible:
+                    nearest = min(visible, key=lambda b: (b['end']-b['start'], -b['visible']))
+                    record['inferred_obj_type'] = nearest['type']
+                    record['go_receiver_bound'] = True
             if candidate:
                 record['call_kind'] = 'generic_or_conversion'
             calls.append(record)

@@ -34,13 +34,21 @@ TS_QUERIES = {
         )
 
         (method_definition
-            name: (property_identifier) @name
+            name: [(property_identifier) (private_property_identifier) (computed_property_name) (string)] @name
             parameters: (formal_parameters) @params
         ) @function_node
         (abstract_method_signature
             name: (property_identifier) @name
             parameters: (formal_parameters) @params
         ) @function_node
+
+        (function_signature name: (identifier) @name parameters: (formal_parameters) @params) @function_node
+        (method_signature name: [(property_identifier) (private_property_identifier) (computed_property_name) (string)] @name parameters: (formal_parameters) @params) @function_node
+        (generator_function_declaration name: (identifier) @name parameters: (formal_parameters) @params) @function_node
+        (function_expression name: (identifier) @name parameters: (formal_parameters) @params) @function_node
+        (generator_function name: (identifier) @name parameters: (formal_parameters) @params) @function_node
+        (pair value: [(arrow_function) (function_expression) (generator_function)] @function_node)
+        (variable_declarator name: (identifier) @name value: (generator_function parameters: (formal_parameters) @params) @function_node)
 
         (assignment_expression
             left: (member_expression
@@ -84,7 +92,7 @@ TS_QUERIES = {
     "calls": """
         (call_expression function: (import)) @dynamic_import
         (call_expression function: (identifier) @name)
-        (call_expression function: (member_expression property: (property_identifier) @name))
+        (call_expression function: (member_expression property: [(property_identifier) (private_property_identifier)] @name))
         (new_expression constructor: (identifier) @name)
         (new_expression constructor: (member_expression property: (property_identifier) @name))
     """,
@@ -97,7 +105,7 @@ TS_QUERIES = {
 }
 
 def is_typescript_file(path: Path) -> bool:
-    return path.suffix in {".ts", ".tsx", ".d.ts"}
+    return path.suffix in {".ts", ".tsx", ".mts", ".cts"}
 
 class TypescriptTreeSitterParser:
     """A TypeScript-specific parser using tree-sitter, encapsulating language-specific logic."""
@@ -111,12 +119,12 @@ class TypescriptTreeSitterParser:
     def _get_node_text(self, node) -> str:
         return node.text.decode('utf-8')
 
-    def _get_parent_context(self, node, types=('function_declaration', 'class_declaration', 'abstract_class_declaration', 'method_definition', 'abstract_method_signature', 'function_expression', 'arrow_function')):
+    def _get_parent_context(self, node, types=('function_declaration', 'generator_function_declaration', 'function_signature', 'method_signature', 'class_declaration', 'abstract_class_declaration', 'interface_declaration', 'method_definition', 'abstract_method_signature', 'function_expression', 'generator_function', 'arrow_function')):
         curr = node.parent
         while curr:
             if curr.type in types:
                 name_node = curr.child_by_field_name('name')
-                if not name_node and curr.type in ('function_expression', 'arrow_function'):
+                if curr.type in ('function_expression', 'generator_function', 'arrow_function'):
                     # Try to find name from variable declaration
                     if curr.parent and curr.parent.type == 'variable_declarator':
                         name_node = curr.parent.child_by_field_name('name')
@@ -128,11 +136,11 @@ class TypescriptTreeSitterParser:
                             name_node = left
                     elif curr.parent and curr.parent.type == 'pair': # property: function
                         name_node = curr.parent.child_by_field_name('key')
-                    elif curr.parent and curr.parent.type in ('public_field_definition', 'field_definition', 'property_definition'):
+                    elif not name_node and curr.parent and curr.parent.type in ('public_field_definition', 'field_definition', 'property_definition'):
                         name_node = curr.parent.child_by_field_name('name') or curr.parent.child_by_field_name('property')
 
                 if name_node:
-                    name_text = self._get_node_text(name_node)
+                    name_text = self._get_node_text(name_node).strip("\"'")
                     if name_text:
                         return name_text, curr.type, curr.start_point[0] + 1
             curr = curr.parent
@@ -230,18 +238,18 @@ class TypescriptTreeSitterParser:
         def _fn_for_name(name_node):
             current = name_node.parent
             while current:
-                if current.type in ('function_declaration', 'function', 'arrow_function', 'method_definition', 'abstract_method_signature', 'function_expression'):
+                if current.type in ('function_declaration', 'generator_function_declaration', 'function_signature', 'method_signature', 'function', 'arrow_function', 'method_definition', 'abstract_method_signature', 'function_expression', 'generator_function'):
                     return current
                 elif current.type in ('variable_declarator', 'assignment_expression'):
                     for child in current.children:
-                        if child.type in ('function', 'arrow_function', 'function_expression'):
+                        if child.type in ('function', 'arrow_function', 'function_expression', 'generator_function'):
                             return child
                 current = current.parent
             return None
         def _fn_for_params(params_node):
             current = params_node.parent
             while current:
-                if current.type in ('function_declaration', 'function', 'arrow_function', 'method_definition', 'abstract_method_signature', 'function_expression'):
+                if current.type in ('function_declaration', 'generator_function_declaration', 'function_signature', 'method_signature', 'function', 'arrow_function', 'method_definition', 'abstract_method_signature', 'function_expression', 'generator_function'):
                     return current
                 current = current.parent
             return None
@@ -251,7 +259,7 @@ class TypescriptTreeSitterParser:
         def _bucket_for(node):
             fid = _key(node)
             return captures_by_function.setdefault(fid, {
-                'node': node, 'name': None, 'params': None, 'single_param': None
+                'node': node, 'name': None, 'params': node.child_by_field_name('parameters'), 'single_param': node.child_by_field_name('parameter')
             })
         for node, capture_name in execute_query(self.language, query_str, root_node):
             if capture_name == 'function_node':
@@ -274,6 +282,17 @@ class TypescriptTreeSitterParser:
         for _, data in captures_by_function.items():
             func_node = data['node']
             name = data.get('name')
+            parent = func_node.parent
+            if parent and parent.type in {'variable_declarator', 'assignment_expression'}:
+                binding = parent.child_by_field_name('name' if parent.type == 'variable_declarator' else 'left')
+                if binding is not None and binding.type == 'member_expression':
+                    binding = binding.child_by_field_name('property')
+                if binding is not None and binding.type in {'identifier', 'property_identifier'}:
+                    name = self._get_node_text(binding)
+            elif parent and parent.type == 'pair':
+                binding = parent.child_by_field_name('key')
+                if binding is not None:
+                    name = self._get_node_text(binding).strip("\"'")
             if not name and func_node.type in ('method_definition', 'abstract_method_signature'):
                 nm = func_node.child_by_field_name('name')
                 if nm:
@@ -286,7 +305,7 @@ class TypescriptTreeSitterParser:
             elif data.get('single_param'):
                 args = [self._get_node_text(data['single_param'])]
             context, context_type, _ = self._get_parent_context(func_node)
-            class_context = context if context_type in ('class_declaration', 'abstract_class_declaration') else None
+            class_context = context if context_type in ('class_declaration', 'abstract_class_declaration', 'interface_declaration') else None
             docstring = None
             decorators = self._collect_preceding_decorators(func_node)
             func_data = {
@@ -521,7 +540,7 @@ class TypescriptTreeSitterParser:
                     if func_node and func_node.type == 'import':
                         continue
 
-                name = self._get_node_text(node)
+                name = self._get_node_text(node).strip("\"'")
 
                 # Improved args extraction
                 args = []
@@ -534,7 +553,14 @@ class TypescriptTreeSitterParser:
                         if arg.type not in ('(', ')', ','):
                             args.append(self._get_node_text(arg))
 
+                callee_node = (call_node.child_by_field_name('function') or call_node.child_by_field_name('constructor')) if call_node else None
+                callee_expression = self._get_node_text(callee_node) if callee_node else name
+                # Optional chaining changes invocation, not receiver identity.
+                callee_expression = callee_expression.replace('?.', '.')
                 call_data = {
+                    "callee_offset": call_node.start_byte if call_node else node.start_byte,
+                    "call_kind": "constructor" if call_node and call_node.type == "new_expression" else "call",
+                    "callee_expression": callee_expression,
                     "name": name,
                     "full_name": self._get_node_text(call_node) if call_node else name,
                     "line_number": node.start_point[0] + 1,
@@ -609,7 +635,7 @@ class TypescriptTreeSitterParser:
         for query_str in query_strings:
             for node, capture_name in execute_query(self.language, query_str, root_node):
                 if capture_name == 'name':
-                    name = self._get_node_text(node)
+                    name = self._get_node_text(node).strip("\"'")
                     # React components usually start with uppercase
                     if name and name[0].isupper():
                         components.append({
@@ -666,7 +692,7 @@ def pre_scan_typescript(files: list[Path], parser_wrapper) -> dict:
                             name_node = node.child_by_field_name('name')
                             value_node = node.child_by_field_name('value')
                             if name_node and value_node:
-                                if value_node.type in ('function', 'function_expression', 'arrow_function'):
+                                if value_node.type in ('function', 'function_expression', 'generator_function', 'arrow_function'):
                                     name = name_node.text.decode('utf-8')
                         
                         elif capture_name == 'method':

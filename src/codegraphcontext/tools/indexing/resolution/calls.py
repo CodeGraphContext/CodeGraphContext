@@ -78,16 +78,17 @@ _SUFFIX_TO_LANG = {
     ".ts": "typescript", ".tsx": "typescript", ".mts": "typescript", ".cts": "typescript",
     ".go": "go",
     ".rs": "rust",
-    ".cpp": "cpp", ".hpp": "cpp", ".hh": "cpp",
+    ".cpp": "cpp", ".cc": "cpp", ".cxx": "cpp", ".c++": "cpp", ".hpp": "cpp", ".hh": "cpp",
+    ".hxx": "cpp", ".h++": "cpp", ".ipp": "cpp", ".tpp": "cpp", ".inl": "cpp",
     ".c": "c", ".h": "c",
     ".cs": "c_sharp",
-    ".kt": "kotlin",
+    ".kt": "kotlin", ".kts": "kotlin",
     ".scala": "scala", ".sc": "scala",
     ".rb": "ruby",
     ".swift": "swift",
     ".php": "php",
     ".dart": "dart",
-    ".pl": "perl", ".pm": "perl",
+    ".pl": "perl", ".pm": "perl", ".t": "perl", ".psgi": "perl",
     ".lua": "lua",
     ".hs": "haskell",
     ".ex": "elixir", ".exs": "elixir",
@@ -105,7 +106,8 @@ _SUFFIX_TO_LANG = {
 def detect_lang_from_path(path: str) -> Optional[str]:
     if not path:
         return None
-    return _SUFFIX_TO_LANG.get(Path(path).suffix.lower())
+    suffix = Path(path).suffix
+    return "cpp" if suffix == ".C" else _SUFFIX_TO_LANG.get(suffix.lower())
 
 def languages_are_compatible(lang1: Optional[str], lang2: Optional[str]) -> bool:
     if not lang1 or not lang2:
@@ -168,7 +170,9 @@ def resolve_function_call(
     resolved_called_name = called_name
     resolved_path = None
     resolution_tier = 9
-    full_call = call.get("full_name", called_name)
+    # JS/TS full_name preserves the complete source invocation for clients.
+    # Receiver lookup needs the callee AST, since arguments may contain dots.
+    full_call = call.get("callee_expression") or call.get("full_name", called_name)
     is_super_call = False
     if caller_lang == "perl":
         if "SUPER::" in full_call:
@@ -256,6 +260,11 @@ def resolve_function_call(
             **details,
         })
 
+    if (caller_lang == "go" and is_type_method_call and call.get("inferred_obj_type")
+            and "." in call["inferred_obj_type"]):
+        record_skip("go_imported_receiver_type_unresolved", receiver_type=call["inferred_obj_type"])
+        return None
+
     if python_import_target is not None:
         if isinstance(python_import_target, Found) and python_import_target.label in ("Function", "Class"):
             resolved_path = python_import_target.path
@@ -264,7 +273,7 @@ def resolve_function_call(
             resolution_tier = 6
         else:
             record_skip(
-                "python_import_target_unresolved",
+                f"{caller_lang}_import_target_unresolved",
                 imported_name=getattr(python_import_target, "name", called_name),
             )
             return None
@@ -1388,7 +1397,7 @@ def resolve_function_call(
                 arg_type_hints=call.get("arg_type_hints", []),
             )
             return None
-        if not resolved_path:
+        if not resolved_path and caller_lang != "go":
             possible_paths = imports_map.get(member_receiver_type, [])
             if possible_paths:
                 resolved_path = possible_paths[0]
@@ -1411,8 +1420,16 @@ def resolve_function_call(
         )
         return None
 
+    bounded_member = caller_lang in {"python", "javascript", "typescript", "go"} and is_type_method_call
+    if not resolved_path and call.get("call_kind") == "constructor":
+        bindings = [c for c in class_index.get((_resolved_posix(caller_file_path), called_name), [])
+                    if c.get("js_binding_expression") == full_call]
+        if len(bindings) == 1:
+            resolved_path = caller_file_path
+            resolved_called_line_number = bindings[0].get("line_number")
+            resolution_tier = 2
     if (not resolved_path and imported_call_name and imported_call_name in imports_map
-            and not (caller_lang == "python" and is_type_method_call)):
+            and not bounded_member):
         possible_paths = imports_map[imported_call_name]
         if possible_paths:
             resolved_path = possible_paths[0]
@@ -1490,7 +1507,7 @@ def resolve_function_call(
         resolved_called_context = call.get("enclosing_class")
         resolution_tier = 1
     elif (not resolved_path and lookup_name in local_names and not is_super_call
-          and not (caller_lang == "python" and is_type_method_call)):
+          and not bounded_member):
         resolved_path = caller_file_path
         resolution_tier = 2
     elif not resolved_path and call.get("inferred_obj_type"):
@@ -1517,7 +1534,7 @@ def resolve_function_call(
             if len(fqn_paths) == 1:
                 resolved_path = fqn_paths[0]
                 resolution_tier = 3
-        if not resolved_path:
+        if not resolved_path and caller_lang != "go":
             possible_paths = imports_map.get(obj_type, [])
             if len(possible_paths) > 0:
                 resolved_path = possible_paths[0]
@@ -1564,7 +1581,7 @@ def resolve_function_call(
     # can never find a matching Function node and the whole edge is silently
     # dropped (see issue #1573).
     is_attribute_lookup = bool(base_obj) and lookup_name == base_obj and lookup_name != called_name
-    if caller_lang == "python" and is_type_method_call and not resolved_path:
+    if bounded_member and not resolved_path:
         # A dictionary/unknown receiver's .get() is not a bare get() call.
         # Keep evidence-backed module, inferred-type and self/super resolution
         # above, but never turn a remaining member name into a global namesake.
@@ -1573,7 +1590,7 @@ def resolve_function_call(
             if resolved_path:
                 resolution_tier = 4
         if not resolved_path:
-            record_skip("python_receiver_unresolved", receiver=full_call.rsplit(".", 1)[0])
+            record_skip(f"{caller_lang}_receiver_unresolved", receiver=full_call.rsplit(".", 1)[0])
             return None
     if not resolved_path:
         if lookup_name in local_imports and not is_attribute_lookup:
@@ -1649,6 +1666,7 @@ def resolve_function_call(
     class_target_key = simple_type_key(resolved_called_name) or resolved_called_name
     target_is_class = bool(
         resolved_path
+        and not (caller_lang == "go" and is_type_method_call)
         and class_index.get((_resolved_posix(resolved_path), class_target_key), [])
     )
     if target_is_class:
@@ -1838,6 +1856,10 @@ def build_function_call_groups(
     skip_external = (get_config_value("SKIP_EXTERNAL_RESOLUTION") or "false").lower() == "true"
     from .java_targets import JavaTargets
     java_targets = JavaTargets(all_file_data)
+    from .go_import_targets import GoImportTargets
+    go_targets = GoImportTargets(all_file_data)
+    from .javascript_import_targets import JavascriptImportTargets
+    js_targets = JavascriptImportTargets(all_file_data)
 
     # Resolved-path memoization is keyed by raw path string; clear it per run so a
     # long-lived process never serves stale results if files move between indexes.
@@ -2253,22 +2275,22 @@ def build_function_call_groups(
             _LANG_EXTS: Dict[str, set] = {
                 "java":       {".java"},
                 "python":     {".py", ".ipynb"},
-                "javascript": {".js", ".jsx", ".mjs", ".cjs"},
-                "typescript": {".ts", ".tsx"},
+                "javascript": {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".vue", ".svelte"},
+                "typescript": {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".vue", ".svelte"},
                 "go":         {".go"},
                 "rust":       {".rs"},
-                "cpp":        {".cpp", ".h", ".hpp", ".hh"},
+                "cpp":        {".cpp", ".cc", ".cxx", ".c++", ".C", ".h", ".hpp", ".hh", ".hxx", ".h++", ".ipp", ".tpp", ".inl"},
                 "c":          {".c", ".h"},
                 "c_sharp":    {".cs"},
                 # Kotlin/JVM projects routinely call Java classes directly; keep
                 # Java targets so explicit Java imports can disambiguate receivers.
-                "kotlin":     {".kt", ".java"},
+                "kotlin":     {".kt", ".kts", ".java"},
                 "scala":      {".scala", ".sc"},
                 "ruby":       {".rb"},
                 "swift":      {".swift"},
                 "php":        {".php"},
                 "dart":       {".dart"},
-                "perl":       {".pl", ".pm"},
+                "perl":       {".pl", ".pm", ".t", ".psgi"},
                 "lua":        {".lua"},
                 "haskell":    {".hs"},
                 "elixir":     {".ex", ".exs"},
@@ -2339,6 +2361,10 @@ def build_function_call_groups(
             for callee_fp, callee_fn in functions_named(callee_name):
                 if not same_language(caller_site_lang, callee_fp):
                     continue
+                if caller_site_lang == "go" and Path(caller_fp).parent != Path(callee_fp).parent:
+                    # Equal function names in different Go packages do not
+                    # share callback parameters or lexical bindings.
+                    continue
                 params = callee_fn.get("args") or callee_fn.get("parameters") or []
                 for param_index, param in enumerate(params):
                     if param_index >= len(call_args):
@@ -2356,6 +2382,9 @@ def build_function_call_groups(
                         ]
                         if same_file:
                             callback_matches = same_file
+                    if caller_site_lang == "go":
+                        callback_matches = [(p, f) for p, f in callback_matches
+                                            if Path(p).parent == Path(caller_fp).parent]
                     for target_fp, target_fn in callback_matches:
                         callback_arg_targets[(callee_fp, callee_name, param)].append(
                             (target_fp, arg_text, target_fn.get("line_number"))
@@ -2364,6 +2393,9 @@ def build_function_call_groups(
     # Python from-import bindings resolve through the imported module's file; built
     # on the first Python file, over every file of the run.
     py_targets: Optional[PythonImportTargets] = None
+    go_package_methods = {}
+    go_package_imports = {}
+    go_file_packages = {_resolved_posix(fd['path']): file_package(fd) for fd in all_file_data if fd.get('lang')=='go'}
 
     for idx, file_data in enumerate(all_file_data):
         caller_file_path = _resolved_posix(file_data["path"])
@@ -2403,8 +2435,23 @@ def build_function_call_groups(
             local_imports["__wildcards__"] = wildcard_imports
 
         caller_lang = file_data.get("lang", "")
-        effective_imports_map = _get_lang_imports(caller_lang) if caller_lang else imports_map
         caller_package = file_package(file_data)
+        effective_imports_map = _get_lang_imports(caller_lang) if caller_lang else imports_map
+        effective_method_index = class_method_index
+        if caller_lang == "go":
+            directory = Path(caller_file_path).parent
+            package_key = (directory, caller_package)
+            if package_key not in go_package_methods:
+                go_package_methods[package_key] = {
+                    key: local for key, candidates in class_method_index.items()
+                    if (local := [fn for fn in candidates if Path(fn["path"]).parent == directory
+                                  and fn.get('package') == caller_package])}
+                go_package_imports[package_key] = {
+                    name: local for name, paths in effective_imports_map.items()
+                    if (local := [p for p in paths if Path(p).parent == directory
+                                  and go_file_packages.get(_resolved_posix(p)) == caller_package])}
+            effective_method_index = go_package_methods[package_key]
+            effective_imports_map = go_package_imports[package_key]
 
         local_variable_types: Dict[Tuple[str, Any], str] = {}
         local_variable_full_types: Dict[Tuple[str, Any], str] = {}
@@ -3211,6 +3258,10 @@ def build_function_call_groups(
                 if py_targets is None:
                     py_targets = PythonImportTargets(all_file_data)
                 python_import_target = _python_import_call_target(py_targets, file_data, call_to_resolve)
+            elif caller_lang == 'go':
+                python_import_target = go_targets.resolve_call(file_data, call_to_resolve)
+            elif caller_lang in {'javascript', 'typescript', 'tsx'}:
+                python_import_target = js_targets.resolve_call(file_data, call_to_resolve)
 
             resolved = resolve_function_call(
                 call_to_resolve,
@@ -3227,7 +3278,7 @@ def build_function_call_groups(
                 class_method_names=class_method_names,
                 function_index=function_index,
                 class_index=class_index,
-                class_method_index=class_method_index,
+                class_method_index=effective_method_index,
                 extension_method_index=extension_method_index,
                 local_class_trait_methods=local_class_trait_methods,
                 diagnostics=diagnostics,
@@ -3236,6 +3287,8 @@ def build_function_call_groups(
             )
             if not resolved:
                 continue
+            if caller_lang == 'go' and resolved.get('called_context'):
+                resolved['target_label'] = 'Function'
             if call_to_resolve.get('call_kind') == 'generic_or_conversion':
                 target_path = resolved.get('called_file_path')
                 definitions = function_index.get((_resolved_posix(target_path), resolved.get('called_name')), []) if target_path else []
