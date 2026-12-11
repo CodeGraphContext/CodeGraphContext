@@ -102,6 +102,7 @@ _BUILTIN_QUERY_TIMEOUTS: dict[str, float] = {
     "find_dead_code": 300.0,
     "generate_report": 300.0,
     "get_repository_stats": 300.0,
+    "get_repository_map": 300.0,
     "export_diagram": 300.0,
     "execute_cypher_query": 300.0,
 }

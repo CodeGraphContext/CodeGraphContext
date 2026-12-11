@@ -187,7 +187,7 @@ CONFIG_DESCRIPTIONS = {
         "runs (Neo4j/Nornic/Relate; the database aborts a statement that runs longer and the tool returns a "
         "timeout error). Names are MCP tool names, plus export_diagram for `cgc export`. Resolution: the "
         "tool's own entry, else its built-in ceiling (300 s for find_dead_code, generate_report, "
-        "get_repository_stats, export_diagram and execute_cypher_query), else \"default\", else 120 s. "
+        "get_repository_stats, get_repository_map, export_diagram and execute_cypher_query), else \"default\", else 120 s. "
         "0 disables the ceiling. Example: {\"default\": 60, \"find_dead_code\": 600}."
     ),
     # Post-indexing resolution phases

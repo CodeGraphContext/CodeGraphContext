@@ -238,7 +238,7 @@ def test_builtin_ceilings(config):
     config(None)
     assert TL.get_tool_query_timeout(None) == 120
     assert TL.get_tool_query_timeout("find_code") == 120
-    for heavy in ("find_dead_code", "generate_report", "get_repository_stats", "export_diagram", "execute_cypher_query"):
+    for heavy in ("find_dead_code", "generate_report", "get_repository_stats", "get_repository_map", "export_diagram", "execute_cypher_query"):
         assert TL.get_tool_query_timeout(heavy) == 300, heavy
 
 

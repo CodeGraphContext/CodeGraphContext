@@ -1867,6 +1867,83 @@ def stats(
         path = str(Path(path).resolve())
     stats_helper(path, context)
 
+
+@app.command("map")
+def map_command(
+    path: Optional[str] = typer.Argument(None, help="Repository path or indexed name. Defaults to the current directory."),
+    budget: int = typer.Option(4000, "--budget", "-b", help="Hard token budget for the serialized map."),
+    focus: Optional[str] = typer.Option(None, "--focus", "-f", help="Symbol name, 'path::Name', file, or directory to focus on."),
+    output_format: str = typer.Option("text", "--format", "-F", help="Output format: text or json."),
+    max_files: int = typer.Option(20, "--max-files", help="Maximum file entries in the map."),
+    max_symbols: int = typer.Option(8, "--max-symbols", help="Maximum symbols per file entry."),
+    max_relationships: int = typer.Option(30, "--max-relationships", help="Maximum cross-file relationships."),
+    context: Optional[str] = typer.Option(None, "--context", "-c", help="Specific context to use"),
+):
+    """
+    Print a graph-ranked, token-budgeted map of an indexed repository.
+
+    Examples:
+        cgc map .
+        cgc map . --budget 4000 --focus AuthService
+        cgc map . --focus src/auth/service.py --format text
+        cgc map . --format json --max-files 10 --max-symbols 5    """
+    _load_credentials()
+    fmt = (output_format or "json").strip().lower()
+    if fmt not in {"json", "text"}:
+        console.print("[bold red]Error:[/bold red] --format must be 'json' or 'text'.")
+        raise typer.Exit(code=1)
+
+    services = _initialize_services(context)
+    if not all(services[:3]):
+        raise typer.Exit(code=1)
+    db_manager = services[0]
+
+    from codegraphcontext.core.read_timeout import ReadQueryTimeout, timeout_error
+    from codegraphcontext.tools.repository_map import (
+        RepositoryMapError,
+        build_repository_map,
+        render_repository_map_text,
+    )
+
+    try:
+        try:
+            payload = build_repository_map(
+                db_manager,
+                repo_path=path,
+                budget=budget,
+                focus=focus,
+                max_files=max_files,
+                max_symbols=max_symbols,
+                max_relationships=max_relationships,
+            )
+        except ReadQueryTimeout as exc:
+            payload = timeout_error(exc)
+        except RepositoryMapError as exc:
+            payload = exc.to_dict()
+
+        if payload.get("error"):
+            console.print(f"[bold red]Error:[/bold red] {payload['error']}")
+            for candidate in (payload.get("candidates") or [])[:10]:
+                if isinstance(candidate, dict):
+                    console.print(
+                        f"  - {candidate.get('type', '?')} {candidate.get('name')} "
+                        f"({candidate.get('path')}:{candidate.get('line')})"
+                    )
+                else:
+                    console.print(f"  - {candidate}")
+            raise typer.Exit(code=1)
+
+        if fmt == "json":
+            import json
+            typer.echo(json.dumps(payload, indent=2, ensure_ascii=False))
+        else:
+            console.print(render_repository_map_text(payload))
+    finally:
+        try:
+            db_manager.close_driver()
+        except Exception:
+            pass
+
 @app.command("setup-scip")
 def setup_scip():
     """
