@@ -348,3 +348,38 @@ def find_datasource_nodes(code_finder: CodeFinder, **args) -> Dict[str, Any]:
         debug_log(f"Error finding datasource nodes: {exc}")
         return {"error": str(exc)}
 
+
+def analyze_diff_impact(code_finder: CodeFinder, **args) -> Dict[str, Any]:
+    """Tool to compute git-diff / PR blast radius against the indexed code graph."""
+    from pathlib import Path
+    from ...utils.path_sandbox import is_path_allowed
+    from ..diff_impact import analyze_diff_impact as _analyze_diff_impact
+
+    repo_path = args.get("repo_path") or args.get("path") or str(Path.cwd())
+    resolved = Path(repo_path).resolve()
+    if not is_path_allowed(resolved):
+        return {
+            "error": (
+                f"Path '{resolved}' is outside allowed roots. "
+                "Set CGC_ALLOWED_ROOTS to analyze additional repositories."
+            )
+        }
+
+    base_ref = args.get("base_ref")
+    staged = bool(args.get("staged", False))
+    depth = args.get("depth", 3)
+    graph_name = args.get("graph_name")
+
+    try:
+        return _analyze_diff_impact(
+            code_finder,
+            repo_path=str(resolved),
+            base_ref=base_ref,
+            staged=staged,
+            depth=depth,
+            graph_name=graph_name,
+        )
+    except Exception as exc:
+        debug_log(f"Error analyzing diff impact: {exc}")
+        return {"error": f"Failed to analyze diff impact: {exc}"}
+

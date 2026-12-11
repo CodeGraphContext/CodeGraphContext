@@ -547,5 +547,34 @@ TOOLS = {
                 }
             }
         }
+    },
+
+    "analyze_diff_impact": {
+        "name": "analyze_diff_impact",
+        "description": "Map git diff changes (working tree, staged, or against a base ref) to indexed symbols and find direct/transitive callers and affected tests.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "repo_path": {
+                    "type": "string",
+                    "description": "Path to the git repository (defaults to current workspace)."
+                },
+                "base_ref": {
+                    "type": "string",
+                    "description": "Optional git ref/range to diff against (e.g. 'main', 'HEAD~1', 'main..HEAD')."
+                },
+                "staged": {
+                    "type": "boolean",
+                    "description": "If true, analyze staged (--cached) changes.",
+                    "default": False
+                },
+                "depth": {
+                    "type": "integer",
+                    "description": "Transitive caller traversal depth (1-10, default: 3).",
+                    "default": 3
+                },
+                "graph_name": _GRAPH_NAME_PROP
+            }
+        }
     }
 }
