@@ -651,7 +651,11 @@ class ScipIndexParser:
 
         for doc in index.documents:
             rel_path = doc.relative_path
-            abs_path = str((project_path / rel_path).resolve())
+            resolved = (project_path / rel_path).resolve()
+            abs_path = str(resolved)
+            # Nodes are stored with Path.resolve().as_posix(). str() keeps
+            # backslashes on Windows, so the CALLS MATCH misses (#2001).
+            call_path = resolved.as_posix()
             source_lines = doc_source_lines.get(rel_path, [])
             position_encoding = _document_position_encoding(doc, index.metadata.tool_info.name)
 
@@ -745,9 +749,10 @@ class ScipIndexParser:
 
                     caller_sym = self._find_enclosing_definition(line, definition_symbols_in_doc)
                     edge = {
-                        "callee_symbol": sym, "callee_file": str((project_path / callee_info["file"]).resolve()),
+                        "callee_symbol": sym,
+                        "callee_file": (project_path / callee_info["file"]).resolve().as_posix(),
                         "callee_line": callee_info["line"], "callee_name": self._name_from_symbol(sym),
-                        "callee_kind": callee_info.get("kind", 0), "ref_line": line, "caller_file": abs_path,
+                        "callee_kind": callee_info.get("kind", 0), "ref_line": line, "caller_file": call_path,
                     }
 
                     if caller_sym:
