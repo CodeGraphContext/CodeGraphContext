@@ -331,3 +331,26 @@ class TestVectorResolver:
 
         result = resolver.resolve_bulk([], "/opt/repos/myapp")
         assert result == {}
+
+
+class TestEmbeddingBatchSizeConfig:
+    def test_env_var_sets_batch_size(self, monkeypatch):
+        from unittest.mock import MagicMock
+        from codegraphcontext.tools.indexing.embeddings import EmbeddingPipeline
+
+        monkeypatch.setenv("CGC_EMBEDDING_BATCH_SIZE", "8")
+        assert EmbeddingPipeline(MagicMock()).batch_size == 8
+
+    def test_invalid_value_falls_back(self, monkeypatch):
+        from unittest.mock import MagicMock
+        from codegraphcontext.tools.indexing.embeddings import EmbeddingPipeline
+
+        monkeypatch.setenv("CGC_EMBEDDING_BATCH_SIZE", "abc")
+        assert EmbeddingPipeline(MagicMock()).batch_size == 256
+
+    def test_explicit_argument_wins(self, monkeypatch):
+        from unittest.mock import MagicMock
+        from codegraphcontext.tools.indexing.embeddings import EmbeddingPipeline
+
+        monkeypatch.setenv("CGC_EMBEDDING_BATCH_SIZE", "8")
+        assert EmbeddingPipeline(MagicMock(), batch_size=3).batch_size == 3
