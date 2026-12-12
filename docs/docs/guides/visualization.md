@@ -128,6 +128,28 @@ precedence over all provider keys. Use only the WorldRouter key and unset
 `LITELLM_MODEL` to select it. AI queries send the question, graph schema and query
 results to the selected provider to generate and explain read-only Cypher queries.
 
+### Natural-language graph queries with Requesty
+
+The AI query feature can also use [Requesty](https://www.requesty.ai/), an
+OpenAI-compatible router in front of OpenAI, Anthropic, Google and other providers.
+Create a key at [app.requesty.ai/api-keys](https://app.requesty.ai/api-keys) and set
+it before starting the server:
+
+```bash
+export REQUESTY_API_KEY="your-requesty-key"
+cgc visualize
+```
+
+The default endpoint is `https://router.requesty.ai/v1` and the default model is
+`openai/gpt-4o-mini`. Set `REQUESTY_MODEL` to another `vendor/model` ID from the
+[model list](https://www.requesty.ai/models), for example
+`REQUESTY_MODEL=anthropic/claude-sonnet-5-5`. Set
+`REQUESTY_API_BASE=https://router.eu.requesty.ai/v1` to use the EU endpoint.
+
+All other provider keys keep their priority over Requesty, and an explicit
+`LITELLM_MODEL` takes precedence over all of them. Use only the Requesty key and
+unset `LITELLM_MODEL` to select it.
+
 ---
 
 ## 3. Neo4j Browser Visualizations (Neo4j Backend Only)
