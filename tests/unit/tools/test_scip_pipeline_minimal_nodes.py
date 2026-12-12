@@ -48,12 +48,14 @@ class _FakeParser:
         }
 
 
-async def _run(repo: Path, writer: MagicMock, supported: set[str]) -> None:
+async def _run(
+    repo: Path, writer: MagicMock, supported: set[str], scip_files: tuple[Path, ...] = ()
+) -> None:
     fake_mod = SimpleNamespace(
         ScipIndexer=_FakeScipIndexer,
         ScipIndexParser=_FakeScipIndexParser,
     )
-    _FakeScipIndexParser.files_data = {}
+    _FakeScipIndexParser.files_data = {str(path): {"path": str(path)} for path in scip_files}
 
     with patch(
         "codegraphcontext.tools.indexing.scip_pipeline.pre_scan_for_imports",
@@ -98,6 +100,23 @@ async def test_generic_files_get_minimal_nodes(tmp_path: Path):
     # Every non-code file is still represented, so the graph File count can
     # reach the number of files discovered on disk.
     assert set(generic) <= minimal, f"missing minimal nodes for {set(generic) - minimal}"
+
+
+@pytest.mark.asyncio
+async def test_ignore_test_files_applies_to_scip_documents_and_supplements(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("IGNORE_TEST_FILES", "true")
+    program, scip_test, supplement, supplement_test = [
+        tmp_path / name for name in ("Program.cs", "test_program.cs", "Utility.cs", "utility_test.cs")
+    ]
+    for file in (program, scip_test, supplement, supplement_test):
+        file.touch()
+
+    writer = MagicMock()
+    await _run(tmp_path, writer, supported={".cs"}, scip_files=(program, scip_test))
+
+    assert {Path(call.args[0]["path"]) for call in writer.add_file_to_graph.call_args_list} == {
+        program, supplement,
+    }
 
 
 @pytest.mark.asyncio
