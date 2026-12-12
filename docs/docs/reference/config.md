@@ -220,7 +220,7 @@ CGC resolves configuration keys in the following hierarchical priority (highest 
 | --- | --- | --- |
 | `MAX_TOOL_RESPONSE_TOKENS` | `0` | Approximate response budget, using four characters per token; `0` disables it. |
 | `MAX_PROMPT_CHARS` | `0` | Serialized character budget; the stricter nonzero response budget wins. |
-| `TOOL_RESULT_LIMITS` | `{}` | JSON map of per-tool result-count limits; missing entries use tool defaults. |
+| `TOOL_RESULT_LIMITS` | `{}` | JSON map of per-tool result-count limits; missing entries use tool defaults. The key `response_list` (default `100`) caps every list in every tool response, including lists nested in rows; each cut list gains a `<key>_total` sibling holding its full length. A tool or query type with a larger explicit limit keeps that limit. |
 | `TOOL_QUERY_TIMEOUTS` | `{}` | JSON map of per-statement read ceilings in seconds, enforced for Neo4j/Nornic/Relate. `0` disables an applicable ceiling. |
 
 Read-timeout resolution uses a tool-specific configured value, then a built-in tool ceiling where defined, then the configured `default`, then the general built-in ceiling. Output limits constrain serialized responses, not native query memory. See [operating notes](mcp-operating-notes.md#memory-response-limits-and-ownership).

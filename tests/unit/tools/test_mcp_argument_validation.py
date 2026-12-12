@@ -86,3 +86,65 @@ def test_serialized_limit_includes_escaping_and_wrapper(monkeypatch, budget):
     result = _apply_response_token_limit("find_code", json.dumps({"source": '\\"\n漢字' * 1000}))
     assert len(result) <= budget
     json.loads(result)
+
+
+def test_every_list_in_a_tool_response_is_bounded_and_the_response_stays_json(monkeypatch):
+    # #1855: sibling lists and lists inside rows were unbounded; the text cap then cut the JSON mid-string.
+    monkeypatch.setattr("codegraphcontext.server.get_tool_result_limit",
+                        lambda name, default=None: {"response_list": 3}.get(name))
+    value = server()
+    value.find_code_tool.return_value = {
+        "success": True,
+        "results": {"extra": list(range(10)), "rows": [{"definition_paths": list(range(611))}] * 5},
+    }
+    result = asyncio.run(value.handle_tool_call("find_code", {"query": "x"}))
+    assert result["results"]["extra"] == [0, 1, 2] and result["results"]["extra_total"] == 10
+    assert len(result["results"]["rows"]) == 3 and result["results"]["rows_total"] == 5
+    assert result["results"]["rows"][0]["definition_paths_total"] == 611
+    assert len(json.dumps(result)) < 1000
+
+
+def test_response_cap_never_undercuts_an_explicit_tool_limit(monkeypatch):
+    limits = {"response_list": 3, "find_code": 5}
+    monkeypatch.setattr("codegraphcontext.server.get_tool_result_limit", lambda name, default=None: limits.get(name))
+    value = server()
+    value.find_code_tool.return_value = {"success": True, "results": list(range(10))}
+    result = asyncio.run(value.handle_tool_call("find_code", {"query": "x"}))
+    assert result["results"] == [0, 1, 2, 3, 4] and result["results_total"] == 10
+
+
+def test_small_responses_are_returned_untouched():
+    value = server()
+    payload = {"success": True, "results": [1, 2, 3]}
+    value.find_code_tool.return_value = payload
+    assert asyncio.run(value.handle_tool_call("find_code", {"query": "x"})) is payload
+
+
+def _minimal_valid_args(schema):
+    """Smallest arguments that satisfy a tool's input schema."""
+    samples = {"string": "x", "integer": 1, "number": 1, "boolean": False, "array": [], "object": {}}
+    args = {}
+    for name in schema.get("required", []):
+        prop = schema["properties"][name]
+        args[name] = prop["enum"][0] if "enum" in prop else samples[prop.get("type", "string")]
+    return args
+
+
+@pytest.mark.parametrize("tool", sorted(TOOLS))
+def test_every_registered_tool_response_is_bounded_by_the_dispatcher(tool, monkeypatch):
+    # #1855: a tool cannot skip the bound, because it is applied in handle_tool_call itself.
+    monkeypatch.setattr("codegraphcontext.server.get_tool_result_limit",
+                        lambda name, default=None: 5 if name == "response_list" else None)
+    value = server()
+    handler = MagicMock(return_value={
+        "success": True,
+        "envelope": list(range(1000)),
+        "results": [{"definition_paths": list(range(611))}] * 1000,
+    })
+    setattr(value, f"{tool}_tool", handler)
+    result = asyncio.run(value.handle_tool_call(tool, _minimal_valid_args(TOOLS[tool]["inputSchema"])))
+    handler.assert_called_once()
+    assert len(result["envelope"]) == 5 and result["envelope_total"] == 1000
+    assert len(result["results"]) == 5 and result["results_total"] == 1000
+    assert len(result["results"][0]["definition_paths"]) == 5
+    assert len(json.dumps(result)) < 1000

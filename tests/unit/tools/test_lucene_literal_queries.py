@@ -95,3 +95,59 @@ def test_content_timeouts_are_not_downgraded_to_partial_success(finder, monkeypa
     monkeypatch.setattr(code, 'find_by_content', MagicMock(side_effect=ReadQueryTimeout('find_code', 1)))
     with pytest.raises(ReadQueryTimeout):
         code.find_related_code('foo_bar', False, 2)
+
+
+def _stub_find_code_sources(code, functions, content):
+    code.find_by_function_name = lambda *args: functions
+    code.find_by_class_name = lambda *args: []
+    code.find_by_variable_name = lambda *args: []
+    code.find_by_content = lambda *args, **kwargs: content
+
+
+def _row(i, **extra):
+    return {'name': f'f{i}', 'path': f'm{i}.py', 'source': f'body {i}', 'is_dependency': False, **extra}
+
+
+def test_find_code_serializes_each_source_body_once(finder):
+    import json
+    from codegraphcontext.tools.handlers.analysis_handlers import find_code
+    code, _ = finder
+    _stub_find_code_sources(code, [], [_row(i) for i in range(20)])
+    results = find_code(code, query='f')['results']
+    assert len(results['ranked_results']) == 15
+    assert all('source' in row for row in results['ranked_results'])
+    # rows ranked already are listed without their body; the 5 unranked keep theirs
+    assert sum('source' in row for row in results['content_matches']) == 5
+    assert json.dumps(results).count('body 0"') == 1
+
+
+def test_find_code_ranked_results_come_first_and_lists_are_capped(finder, monkeypatch):
+    from codegraphcontext.tools.handlers.analysis_handlers import find_code
+    monkeypatch.setattr('codegraphcontext.tools.handlers.analysis_handlers.get_tool_result_limit', lambda name: 3)
+    code, _ = finder
+    _stub_find_code_sources(code, [_row(i) for i in range(5)], [_row(i + 10) for i in range(4)])
+    response = find_code(code, query='f')
+    results = response['results']
+    assert next(iter(results)) == 'ranked_results'
+    assert len(results['functions_by_name']) == 3 and results['functions_by_name_total'] == 5
+    assert len(results['content_matches']) == 3 and results['content_matches_total'] == 4
+    assert 'classes_by_name_total' not in results
+    assert response['truncated'] is True
+
+
+def test_find_code_answer_survives_the_text_cap_and_each_body_is_sent_once(finder, monkeypatch):
+    # #1855: 30 files with ~4.6 KB bodies serialized 35 rows (155 KB), and the cap's prefix preview
+    # held only the per-source lists, never ranked_results.
+    import json
+    from codegraphcontext.server import _apply_response_token_limit
+    from codegraphcontext.tools.handlers.analysis_handlers import find_code
+    from codegraphcontext.utils.gcf_encoder import encode_response
+    code, _ = finder
+    rows = [_row(i, source=f'body_{i} ' + 'x' * 4600) for i in range(30)]
+    _stub_find_code_sources(code, [], rows)
+    text = encode_response(find_code(code, query='handle_request'))
+    assert sum(f'body_{i} ' in text for i in range(30)) == 20 and len(text) < 100_000
+    monkeypatch.setattr('codegraphcontext.cli.config_manager.get_config_value',
+                        lambda key: '5000' if key == 'MAX_TOOL_RESPONSE_TOKENS' else '0')
+    capped = json.loads(_apply_response_token_limit('find_code', text))
+    assert capped['truncated'] is True and '"ranked_results"' in capped['preview']

@@ -127,6 +127,32 @@ def analyze_code_relationships(code_finder: CodeFinder, **args) -> Dict[str, Any
         return {"error": f"Failed to analyze relationships: {str(e)}"}
 
 
+def _bound_find_code_results(results: Dict[str, Any], ranked: list, limit) -> Dict[str, Any]:
+    """Bound every list in a find_code payload, not only ``ranked_results`` (#1855).
+
+    ``ranked_results`` is the answer, so it is emitted first: a text-cap preview
+    is a prefix of the JSON and would otherwise cut it off. The per-source lists
+    it was built from are capped at *limit* (a cut list gains ``<key>_total``),
+    and rows that ``ranked_results`` already carries are sent without their
+    ``source`` body so each body is serialized once.
+    """
+    ranked_ids = {id(row) for row in ranked}
+    bounded: Dict[str, Any] = {"ranked_results": ranked}
+    for key, value in results.items():
+        if key == "ranked_results":
+            continue
+        if isinstance(value, list):
+            if limit and len(value) > limit:
+                bounded[f"{key}_total"] = len(value)
+                value = value[:limit]
+            value = [
+                {k: v for k, v in row.items() if k != "source"} if id(row) in ranked_ids else row
+                for row in value
+            ]
+        bounded[key] = value
+    return bounded
+
+
 def find_code(code_finder: CodeFinder, **args) -> Dict[str, Any]:
     """Tool to find relevant code snippets"""
     query = args.get("query")
@@ -149,7 +175,7 @@ def find_code(code_finder: CodeFinder, **args) -> Dict[str, Any]:
             ranked = ranked[:limit]
             truncated = True
 
-        response = {"success": True, "query": query, "results": {**results, "ranked_results": ranked}}
+        response = {"success": True, "query": query, "results": _bound_find_code_results(results, ranked, limit)}
         if truncated:
             response["result_limit"] = limit
             response["truncated"] = True

@@ -181,7 +181,7 @@ CONFIG_DESCRIPTIONS = {
     "SKIP_EXTERNAL_RESOLUTION": "Skip resolution attempts for external library method calls (recommended for enterprise large Java/Spring codebases)",
     "MAX_TOOL_RESPONSE_TOKENS": "Maximum tokens per MCP tool response (0 = unlimited). Truncates oversized payloads and appends a notice.",
     "MAX_PROMPT_CHARS": "Maximum characters per MCP tool response (0 = unlimited). When set alongside MAX_TOOL_RESPONSE_TOKENS the stricter limit wins. Truncated payloads receive a visible [CGC] notice and a stdout warning is emitted.",
-    "TOOL_RESULT_LIMITS": "JSON object mapping tool names to max result counts, e.g. {\"find_code\": 20, \"analyze_code_relationships\": 10}. Missing keys use built-in defaults.",
+    "TOOL_RESULT_LIMITS": "JSON object mapping tool names to max result counts, e.g. {\"find_code\": 20, \"analyze_code_relationships\": 10}. Missing keys use built-in defaults. The special key \"response_list\" (default 100) caps every list in any tool response; a cut list gains a <key>_total sibling.",
     "TOOL_QUERY_TIMEOUTS": (
         "JSON object mapping tool names to the time ceiling, in seconds, of each read query the tool "
         "runs (Neo4j/Nornic/Relate; the database aborts a statement that runs longer and the tool returns a "
