@@ -130,13 +130,18 @@ def _maven_version_key(version: str) -> tuple:
     """Order Maven version directory names numerically, so 1.10 sorts after 1.9.
 
     The leading dot-separated numbers compare as integers. Among equal
-    numbers, a plain release sorts after one with a qualifier
-    (2.0.0-RC1 < 2.0.0), and qualifiers compare as text.
+    numbers (ignoring trailing zeros, so 2.0 equals 2.0.0), a plain release
+    sorts after one with a qualifier (2.0.0-RC1 < 2.0), and qualifiers
+    compare as text.
     """
     match = re.match(r"(\d+(?:\.\d+)*)(.*)$", version)
     if not match:
         return ((), 0, version)
-    numbers = tuple(int(p) for p in match.group(1).split("."))
+    numbers = [int(p) for p in match.group(1).split(".")]
+    # Trailing zeros don't change a version: 2.0 and 2.0.0 are the same release.
+    while len(numbers) > 1 and numbers[-1] == 0:
+        numbers.pop()
+    numbers = tuple(numbers)
     qualifier = match.group(2)
     return (numbers, 0 if qualifier else 1, qualifier)
 

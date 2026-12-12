@@ -24,6 +24,8 @@ def _artifact(home: Path, versions: list[str]) -> Path:
         (["9.4", "10.0", "2.0"], "10.0"),
         (["2.0.0-RC1", "2.0.0", "1.12.0"], "2.0.0"),
         (["3.1-SNAPSHOT", "3.0", "3.1-RC1"], "3.1-SNAPSHOT"),
+        (["2.0.0-RC1", "2.0", "1.9"], "2.0"),
+        (["2.0", "2.0.1"], "2.0.1"),
     ],
 )
 def test_picks_newest_maven_version(tmp_path, monkeypatch, versions, newest):
