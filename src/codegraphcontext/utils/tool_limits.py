@@ -51,6 +51,23 @@ _BUILTIN_DEFAULTS: dict[str, int] = {
     "find_functions_by_decorator": 20,
 }
 
+# Canonical query keys for the relationship handlers that support per-call limits.
+_RELATIONSHIP_RESULT_LIMITS = {
+    "find_callers": "find_callers",
+    "find_callees": "find_callees",
+    "find_importers": "find_importers",
+    "find_functions_by_argument": "find_functions_by_argument",
+    "find_functions_by_decorator": "find_functions_by_decorator",
+    "who_modifies": "who_modifies",
+    "modifies": "who_modifies",
+    "mutations": "who_modifies",
+    "changes": "who_modifies",
+    "variable_usage": "who_modifies",
+    "overrides": "overrides",
+    "implementations": "overrides",
+    "polymorphism": "overrides",
+}
+
 
 def get_tool_result_limit(tool_name: str, default: Optional[int] = None) -> Optional[int]:
     """Return the configured result-count limit for *tool_name*.
@@ -89,6 +106,21 @@ def get_tool_result_limit(tool_name: str, default: Optional[int] = None) -> Opti
         return default
 
     return _BUILTIN_DEFAULTS.get(tool_name)
+
+
+def resolve_relationship_result_limit(query_type: str, requested: Optional[int]) -> Optional[int]:
+    """Resolve the default or clamp a validated override to the canonical ceiling."""
+    key = _RELATIONSHIP_RESULT_LIMITS.get(query_type)
+    if requested is None:
+        return get_tool_result_limit(key) if key is not None else None
+    if type(requested) is not int or requested < 1:
+        raise ValueError("Invalid 'result_limit' value. Must be a positive integer.")
+    if key is None:
+        raise ValueError(f"'result_limit' is not supported for '{query_type}'.")
+
+    default = get_tool_result_limit(key)
+    ceiling = get_tool_result_limit(f"{key}_max", default=100)
+    return min(requested, max(default, ceiling))
 
 
 # ── per-tool read-query time ceilings ─────────────────────────────────────────

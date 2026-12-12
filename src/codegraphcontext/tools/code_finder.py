@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 from ..core.read_timeout import ReadQueryTimeout, read_driver
 from ..utils.path_ignore import cypher_path_not_under_ignore_dirs
 from ..utils.repo_path import repository_directory_prefix
-from ..utils.tool_limits import get_tool_result_limit
+from ..utils.tool_limits import get_tool_result_limit, resolve_relationship_result_limit
 
 logger = logging.getLogger(__name__)
 
@@ -748,7 +748,7 @@ class CodeFinder:
                 RETURN DISTINCT f.name AS function_name, f.path AS path,
                        f.line_number AS line_number, f.docstring AS docstring,
                        f.is_dependency AS is_dependency
-                ORDER BY is_dependency ASC, path, line_number
+                ORDER BY is_dependency ASC, path, line_number, function_name, docstring
                 {limit_clause}
             """
             result = session.run(query, **params)
@@ -772,7 +772,7 @@ class CodeFinder:
                     WHERE f.path = $path AND $decorator_name IN f.decorators {repo_filter}
                     RETURN f.name AS function_name, f.path AS path, f.line_number AS line_number,
                            f.docstring AS docstring, f.is_dependency AS is_dependency, f.decorators AS decorators
-                    ORDER BY f.is_dependency ASC, f.path, f.line_number
+                    ORDER BY is_dependency ASC, path, line_number, function_name, docstring
                     {limit_clause}
                 """
                 result = session.run(query, **params)
@@ -782,7 +782,7 @@ class CodeFinder:
                     WHERE $decorator_name IN f.decorators {repo_filter}
                     RETURN f.name AS function_name, f.path AS path, f.line_number AS line_number,
                            f.docstring AS docstring, f.is_dependency AS is_dependency, f.decorators AS decorators
-                    ORDER BY f.is_dependency ASC, f.path, f.line_number
+                    ORDER BY is_dependency ASC, path, line_number, function_name, docstring
                     {limit_clause}
                 """
                 result = session.run(query, **params)
@@ -805,37 +805,40 @@ class CodeFinder:
                     MATCH (caller)-[call_edge:CALLS|HEURISTIC_CALLS]->(target {{name: $function_name, path: $path}})
                     WHERE (target:Function OR target:Class) AND (caller:Function OR caller:Class OR caller:File) {repo_filter}
                     OPTIONAL MATCH (caller_file:File)-[:CONTAINS]->(caller)
-                    RETURN DISTINCT
+                    RETURN
                         caller.name as caller_function,
                         COALESCE(caller.path, caller_file.path) as caller_file_path,
                         caller.line_number as caller_line_number,
                         call_edge.line_number as call_line_number,
                         call_edge.args as call_args,
                         caller.is_dependency as caller_is_dependency,
-                        target.path as target_file_path
-                ORDER BY caller_is_dependency ASC, caller_file_path, caller_line_number
+                        target.path as target_file_path,
+                        min(call_edge.args_key) as call_args_key
+                    ORDER BY caller_is_dependency ASC, caller_file_path, caller_line_number,
+                             caller_function, target_file_path, call_line_number, call_args_key
                     {limit_clause}
                 """, **params)
-                
-                results = result.data()
             else:
                 result = session.run(f"""
                     MATCH (caller)-[call_edge:CALLS|HEURISTIC_CALLS]->(target {{name: $function_name}})
                     WHERE (target:Function OR target:Class) AND (caller:Function OR caller:Class OR caller:File) {repo_filter}
                     OPTIONAL MATCH (caller_file:File)-[:CONTAINS]->(caller)
-                    RETURN DISTINCT
+                    RETURN
                         caller.name as caller_function,
                         COALESCE(caller.path, caller_file.path) as caller_file_path,
                         caller.line_number as caller_line_number,
                         call_edge.line_number as call_line_number,
                         call_edge.args as call_args,
                         caller.is_dependency as caller_is_dependency,
-                        target.path as target_file_path
-                ORDER BY caller_is_dependency ASC, caller_file_path, caller_line_number
+                        target.path as target_file_path,
+                        min(call_edge.args_key) as call_args_key
+                    ORDER BY caller_is_dependency ASC, caller_file_path, caller_line_number,
+                             caller_function, target_file_path, call_line_number, call_args_key
                     {limit_clause}
                 """, **params)
-                results = result.data()
-            
+            results = result.data()
+            for row in results:
+                row.pop("call_args_key", None)
             return results
     
     def what_does_function_call(self, function_name: str, path: Optional[str] = None, repo_path: Optional[str] = None, limit: Optional[int] = None) -> List[Dict]:
@@ -856,7 +859,7 @@ class CodeFinder:
                     WHERE (called:Function OR called:Class)
                       AND (called.path STARTS WITH $repo_path OR $repo_path IS NULL)
                     OPTIONAL MATCH (called_file:File)-[:CONTAINS]->(called)
-                    RETURN DISTINCT
+                    RETURN
                         called.name as called_function,
                         called.path as called_file_path,
                         called.line_number as called_line_number,
@@ -864,8 +867,10 @@ class CodeFinder:
                         called.is_dependency as called_is_dependency,
                         call_edge.line_number as call_line_number,
                         call_edge.args as call_args,
-                        call_edge.full_call_name as full_call_name
-                    ORDER BY called_is_dependency ASC, called_function
+                        call_edge.full_call_name as full_call_name,
+                        min(call_edge.args_key) as call_args_key
+                    ORDER BY called_is_dependency ASC, called_function, called_file_path, called_line_number,
+                             call_line_number, full_call_name, called_docstring, call_args_key
                     {limit_clause}
                 """, **params)
             else:
@@ -874,7 +879,7 @@ class CodeFinder:
                     WHERE (called:Function OR called:Class)
                       AND (called.path STARTS WITH $repo_path OR $repo_path IS NULL)
                     OPTIONAL MATCH (called_file:File)-[:CONTAINS]->(called)
-                    RETURN DISTINCT
+                    RETURN
                         called.name as called_function,
                         called.path as called_file_path,
                         called.line_number as called_line_number,
@@ -882,12 +887,16 @@ class CodeFinder:
                         called.is_dependency as called_is_dependency,
                         call_edge.line_number as call_line_number,
                         call_edge.args as call_args,
-                        call_edge.full_call_name as full_call_name
-                    ORDER BY called_is_dependency ASC, called_function
+                        call_edge.full_call_name as full_call_name,
+                        min(call_edge.args_key) as call_args_key
+                    ORDER BY called_is_dependency ASC, called_function, called_file_path, called_line_number,
+                             call_line_number, full_call_name, called_docstring, call_args_key
                     {limit_clause}
                 """, **params)
-            
-            return result.data()
+            results = result.data()
+            for row in results:
+                row.pop("call_args_key", None)
+            return results
     
     def who_imports_module(self, module_name: str, repo_path: Optional[str] = None, limit: Optional[int] = None) -> List[Dict]:
         """Find what files import a specific module using IMPORTS relationships"""
@@ -914,7 +923,7 @@ class CodeFinder:
                     file.is_dependency AS file_is_dependency,
                     repo.name AS repository_name,
                     imports
-                ORDER BY file_is_dependency ASC, path
+                ORDER BY file_is_dependency ASC, path, repository_name, file_name, file_relative_path
                 {limit_clause}
             """, **params)
             
@@ -951,7 +960,8 @@ class CodeFinder:
                     var.value as variable_value,
                     var.context as variable_context,
                     COALESCE(container.is_dependency, file.is_dependency, false) as is_dependency
-                ORDER BY is_dependency ASC, path, variable_line_number
+                ORDER BY is_dependency ASC, path, variable_line_number, container_line_number,
+                         container_type, container_name, variable_context, variable_value
                 {limit_clause}
             """, **params)
             
@@ -1045,7 +1055,8 @@ class CodeFinder:
                     func.docstring as function_docstring,
                     func.is_dependency as is_dependency,
                     file.name as file_name
-                ORDER BY is_dependency ASC, class_name
+                ORDER BY is_dependency ASC, class_name, class_file_path, function_line_number,
+                         file_name, function_docstring
                 {limit_clause}
             """, **params)
             
@@ -1454,10 +1465,24 @@ class CodeFinder:
                 "instances": instances,
             }
 
-    def analyze_code_relationships(self, query_type: str, target: str, context: Optional[str] = None, repo_path: Optional[str] = None, depth: Optional[int] = None, graph_name: str = None) -> Dict[str, Any]:
-        self._graph_context.set(graph_name)
+    def analyze_code_relationships(self, query_type: str, target: str, context: Optional[str] = None, repo_path: Optional[str] = None, depth: Optional[int] = None, graph_name: str = None, *, result_limit: Optional[int] = None) -> Dict[str, Any]:
         """Main method to analyze different types of code relationships with fixed return types"""
+        self._graph_context.set(graph_name)
         query_type = query_type.lower().strip()
+        try:
+            req_limit = resolve_relationship_result_limit(query_type, result_limit)
+        except ValueError as error:
+            return {"error": str(error)}
+
+        limit_details = {}
+        if result_limit is not None and result_limit > req_limit:
+            limit_details = {
+                "result_limit_requested": result_limit,
+                "result_limit_notice": (
+                    f"Reduced result_limit to the configured ceiling of {req_limit}. "
+                    "Use execute_cypher_query for a full count."
+                ),
+            }
         repo_path = self._normalize_repo_path_filter(repo_path)
         
         # Use depth if provided, otherwise default to 3 for 'all' queries
@@ -1465,7 +1490,6 @@ class CodeFinder:
         
         try:
             if query_type == "find_callers":
-                req_limit = get_tool_result_limit("find_callers")
                 raw_results = self.who_calls_function(target, context, repo_path=repo_path, limit=req_limit + 1 if req_limit is not None else None)
                 truncated = bool(req_limit and len(raw_results) > req_limit)
                 results = raw_results[:req_limit] if truncated else raw_results
@@ -1483,7 +1507,7 @@ class CodeFinder:
                 envelope = {
                     "query_type": "find_callers", "target": target, "context": context,
                     "target_file_path": target_file_path, "results": results,
-                    "summary": summary, "truncated": truncated, "result_limit": req_limit,
+                    "summary": summary, "truncated": truncated, "result_limit": req_limit, **limit_details,
                 }
                 if target_file_path is None and len(target_paths) > 1:
                     envelope["note"] = (
@@ -1493,7 +1517,6 @@ class CodeFinder:
                 return envelope
             
             elif query_type == "find_callees":
-                req_limit = get_tool_result_limit("find_callees")
                 raw_results = self.what_does_function_call(target, context, repo_path=repo_path, limit=req_limit + 1 if req_limit is not None else None)
                 truncated = bool(req_limit and len(raw_results) > req_limit)
                 results = raw_results[:req_limit] if truncated else raw_results
@@ -1504,11 +1527,10 @@ class CodeFinder:
 
                 return {
                     "query_type": "find_callees", "target": target, "context": context, "results": results,
-                    "summary": summary, "truncated": truncated, "result_limit": req_limit
+                    "summary": summary, "truncated": truncated, "result_limit": req_limit, **limit_details,
                 }
                 
             elif query_type == "find_importers":
-                req_limit = get_tool_result_limit("find_importers")
                 raw_results = self.who_imports_module(target, repo_path=repo_path, limit=req_limit + 1 if req_limit is not None else None)
                 truncated = bool(req_limit and len(raw_results) > req_limit)
                 results = raw_results[:req_limit] if truncated else raw_results
@@ -1519,11 +1541,10 @@ class CodeFinder:
 
                 return {
                     "query_type": "find_importers", "target": target, "results": results,
-                    "summary": summary, "truncated": truncated, "result_limit": req_limit
+                    "summary": summary, "truncated": truncated, "result_limit": req_limit, **limit_details,
                 }
                 
             elif query_type == "find_functions_by_argument":
-                req_limit = get_tool_result_limit("find_functions_by_argument")
                 raw_results = self.find_functions_by_argument(target, context, repo_path=repo_path, limit=req_limit + 1 if req_limit is not None else None)
                 truncated = bool(req_limit and len(raw_results) > req_limit)
                 results = raw_results[:req_limit] if truncated else raw_results
@@ -1534,11 +1555,10 @@ class CodeFinder:
 
                 return {
                     "query_type": "find_functions_by_argument", "target": target, "context": context, "results": results,
-                    "summary": summary, "truncated": truncated, "result_limit": req_limit
+                    "summary": summary, "truncated": truncated, "result_limit": req_limit, **limit_details,
                 }
             
             elif query_type == "find_functions_by_decorator":
-                req_limit = get_tool_result_limit("find_functions_by_decorator")
                 raw_results = self.find_functions_by_decorator(target, context, repo_path=repo_path, limit=req_limit + 1 if req_limit is not None else None)
                 truncated = bool(req_limit and len(raw_results) > req_limit)
                 results = raw_results[:req_limit] if truncated else raw_results
@@ -1549,11 +1569,10 @@ class CodeFinder:
 
                 return {
                     "query_type": "find_functions_by_decorator", "target": target, "context": context, "results": results,
-                    "summary": summary, "truncated": truncated, "result_limit": req_limit
+                    "summary": summary, "truncated": truncated, "result_limit": req_limit, **limit_details,
                 }
                 
             elif query_type in ["who_modifies", "modifies", "mutations", "changes", "variable_usage"]:
-                req_limit = get_tool_result_limit("who_modifies")
                 raw_results = self.who_modifies_variable(target, repo_path=repo_path, limit=req_limit + 1 if req_limit is not None else None)
                 truncated = bool(req_limit and len(raw_results) > req_limit)
                 results = raw_results[:req_limit] if truncated else raw_results
@@ -1566,7 +1585,7 @@ class CodeFinder:
                     "query_type": "who_modifies", "target": target, "results": results,
                     "analysis_kind": "variable_binding_containers",
                     "limitations": "This locates stored variable bindings and their containers; it does not trace write sites, aliases or dataflow.",
-                    "summary": summary, "truncated": truncated, "result_limit": req_limit
+                    "summary": summary, "truncated": truncated, "result_limit": req_limit, **limit_details,
                 }
             
             elif query_type in ["class_hierarchy", "inheritance", "extends"]:
@@ -1577,7 +1596,6 @@ class CodeFinder:
                 }
             
             elif query_type in ["overrides", "implementations", "polymorphism"]:
-                req_limit = get_tool_result_limit("overrides")
                 raw_results = self.find_function_overrides(target, repo_path=repo_path, limit=req_limit + 1 if req_limit is not None else None)
                 truncated = bool(req_limit and len(raw_results) > req_limit)
                 results = raw_results[:req_limit] if truncated else raw_results
@@ -1588,7 +1606,7 @@ class CodeFinder:
 
                 return {
                     "query_type": "overrides", "target": target, "results": results,
-                    "summary": summary, "truncated": truncated, "result_limit": req_limit
+                    "summary": summary, "truncated": truncated, "result_limit": req_limit, **limit_details,
                 }
             
             elif query_type in ["dead_code", "unused", "unreachable"]:
