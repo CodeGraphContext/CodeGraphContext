@@ -13,6 +13,19 @@ from typing import List, Optional
 from ..cli.config_manager import DEFAULT_CONFIG, get_config_value
 
 
+def ignore_test_files_enabled() -> bool:
+    return (get_config_value("IGNORE_TEST_FILES") or "").strip().lower() == "true"
+
+
+def is_test_file(relative_path: Path) -> bool:
+    """Recognize conventional test directories and file names within an index root."""
+    test_dirs = {"test", "tests", "__tests__"}
+    if any(part.lower() in test_dirs for part in relative_path.parent.parts):
+        return True
+    stem = relative_path.stem.lower()
+    return stem.startswith("test_") or stem.endswith(("_test", ".test", ".spec"))
+
+
 def parse_ignore_dir_names() -> List[str]:
     """Directory names from IGNORE_DIRS, falling back to defaults when unset or empty."""
     raw = (get_config_value("IGNORE_DIRS") or "").strip()
