@@ -106,7 +106,13 @@ def analyze_code_relationships(code_finder: CodeFinder, **args) -> Dict[str, Any
             except (TypeError, ValueError):
                 return {"error": f"Invalid 'depth' value: {depth!r}. Must be an integer between 1 and 20."}
         debug_log(f"Analyzing relationships: {query_type} for {target}, repo_path={repo_path}, depth={depth}")
-        results = code_finder.analyze_code_relationships(query_type, target, context, repo_path=repo_path, depth=depth, graph_name=graph_name)
+        limit_args = {"result_limit": args["result_limit"]} if "result_limit" in args else {}
+        if limit_args and limit_args["result_limit"] is None:
+            return {"error": "Invalid 'result_limit' value. Must be a positive integer."}
+        results = code_finder.analyze_code_relationships(
+            query_type, target, context, repo_path=repo_path, depth=depth,
+            graph_name=graph_name, **limit_args,
+        )
         if isinstance(results, dict) and results.get("error"):
             # CodeFinder reports a failed query as {"error": …}: an error, never "success"
             return {**results, "query_type": query_type, "target": target, "context": context}
@@ -118,6 +124,9 @@ def analyze_code_relationships(code_finder: CodeFinder, **args) -> Dict[str, Any
         if isinstance(results, dict) and "truncated" in results:
             response["truncated"] = results["truncated"]
             response["result_limit"] = results.get("result_limit")
+            if "result_limit_requested" in results:
+                response["result_limit_requested"] = results["result_limit_requested"]
+                response["result_limit_notice"] = results["result_limit_notice"]
         return response
 
     except ReadQueryTimeout as e:

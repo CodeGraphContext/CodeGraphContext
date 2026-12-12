@@ -55,6 +55,64 @@ def test_nested_relationship_error_is_not_success():
     assert result["error"] == "query failed"
 
 
+def test_stdio_relationship_result_limit(monkeypatch, capsys):
+    from codegraphcontext.tools.code_finder import CodeFinder
+
+    config = {
+        "TOOL_RESULT_LIMITS": '{"who_modifies": 2, "who_modifies_max": 3}',
+        "MAX_PROMPT_CHARS": "10000",
+        "MAX_PROMPT_TOKENS": "0",
+    }
+    monkeypatch.setattr("codegraphcontext.cli.config_manager.get_config_value", config.get)
+    value = server()
+    finder = CodeFinder(MagicMock())
+    rows = [{"container_name": f"handler_{i}", "variable_value": "x" * 64} for i in range(4)]
+    finder.who_modifies_variable = MagicMock(
+        side_effect=lambda *args, limit, **kwargs: rows[:limit]
+    )
+    finder.find_class_hierarchy = MagicMock(
+        return_value={"parent_classes": [], "child_classes": [], "methods": []}
+    )
+    value.code_finder = finder
+    requests = [
+        {"query_type": "who_modifies", "target": "x"},
+        {"query_type": "mutations", "target": "x", "result_limit": 1},
+        {"query_type": "changes", "target": "x", "result_limit": 40},
+        {"query_type": "variable_usage", "target": "x", "result_limit": 4},
+        {"query_type": "who_modifies", "target": "x", "result_limit": True},
+        {"query_type": "who_modifies", "target": "x", "result_limit": 1.0},
+        {"query_type": "who_modifies", "target": "x", "result_limit": 0},
+        {"query_type": "who_modifies", "target": "x", "result_limit": "2"},
+        {"query_type": "who_modifies", "target": "x", "result_limit": None},
+        {"query_type": "class_hierarchy", "target": "x", "result_limit": 1},
+    ]
+    monkeypatch.setattr("sys.stdin", io.StringIO("".join(
+        json.dumps({"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": {
+            "name": "analyze_code_relationships", "arguments": args,
+        }}) + "\n" for i, args in enumerate(requests, 1)
+    )))
+
+    async def run():
+        await value._run_loop(asyncio.get_running_loop())
+
+    asyncio.run(run())
+    replies = [json.loads(line)["result"] for line in capsys.readouterr().out.splitlines()]
+    assert len(replies) == len(requests)
+    assert [reply["isError"] for reply in replies] == [False] * 4 + [True] * 6
+    default, small, clamped, also_clamped = [
+        json.loads(reply["content"][0]["text"]) for reply in replies[:4]
+    ]
+    assert default["result_limit"] == 2 and default["truncated"] is True
+    assert small["result_limit"] == 1 and small["truncated"] is True
+    assert clamped["result_limit"] == 3 and clamped["truncated"] is True
+    assert clamped["result_limit_requested"] == 40
+    assert also_clamped["result_limit"] == 3 and also_clamped["result_limit_requested"] == 4
+    assert small["results"]["results"] == default["results"]["results"][:1]
+    assert default["results"]["results"] == clamped["results"]["results"][:2]
+    assert [call.kwargs["limit"] for call in finder.who_modifies_variable.call_args_list] == [3, 2, 4, 4]
+    finder.find_class_hierarchy.assert_not_called()
+
+
 def test_stdio_invalid_shapes_and_tool_errors(monkeypatch, capsys):
     value = server()
     requests = ['{', '[]', 'null', '"text"', '{"jsonrpc":"2.0","id":4}',
