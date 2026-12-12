@@ -128,6 +128,7 @@ def build_import_rows(imports: Iterable[Dict[str, Any]], file_lang: Optional[str
     depends on which keys a batch holds.
     """
     rows: List[Dict[str, Any]] = []
+    reexports: List[Dict[str, Any]] = []
     for imp in imports or []:
         lang = imp.get("lang") or file_lang
         line = imp.get("line_number") or 0
@@ -136,7 +137,8 @@ def build_import_rows(imports: Iterable[Dict[str, Any]], file_lang: Optional[str
             module_name = _indexable_module_name(imp.get("source"))
             if not module_name:
                 continue
-            rows.append({
+            target = reexports if imp.get("kind") == "reexport" else rows
+            target.append({
                 "name": module_name,
                 "imported_name": imp.get("imported_name") or imp.get("name") or "*",
                 "alias": alias,
@@ -165,6 +167,14 @@ def build_import_rows(imports: Iterable[Dict[str, Any]], file_lang: Optional[str
             "module_lang": lang,
             "full_import_name": full_import_name,
         })
+    if reexports:
+        # One edge per (module, line, imported name). If a compact file imports
+        # and re-exports the same name on one line, retain its local import alias.
+        local_keys = {(r["name"], r["line_number"], r["imported_name"]) for r in rows}
+        rows.extend(
+            r for r in reexports
+            if (r["name"], r["line_number"], r["imported_name"]) not in local_keys
+        )
     return sort_import_rows_for_metadata([sanitize_props(row) for row in rows])
 
 

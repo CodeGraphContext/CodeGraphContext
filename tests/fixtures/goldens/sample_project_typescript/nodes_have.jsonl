@@ -925,3 +925,4 @@
 {"_id": {"offset": 11, "table": 3}, "name": "./tough_circular_b", "_labels": ["Module"]}
 {"_id": {"offset": 12, "table": 3}, "name": "./tough_cases", "_labels": ["Module"]}
 {"_id": {"offset": 0, "table": 25}, "name": "Error", "_labels": ["ExternalClass"]}
+{"_id": {"offset": 13, "table": 3}, "name": "./tough_reexports", "_labels": ["Module"]}

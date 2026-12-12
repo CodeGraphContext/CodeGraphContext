@@ -243,3 +243,4 @@
 {"_id": {"offset": 0, "table": 3}, "name": "./exporter.js", "_labels": ["Module"]}
 {"_id": {"offset": 1, "table": 3}, "name": "./objects", "_labels": ["Module"]}
 {"_id": {"offset": 2, "table": 3}, "name": "fs", "_labels": ["Module"]}
+{"_id": {"offset": 3, "table": 3}, "name": "./importer", "_labels": ["Module"]}

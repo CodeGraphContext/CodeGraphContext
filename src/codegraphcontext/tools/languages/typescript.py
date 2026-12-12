@@ -4,6 +4,7 @@ from typing import Dict
 from codegraphcontext.utils.debug_log import debug_log, info_logger, error_logger, warning_logger, debug_logger
 from codegraphcontext.utils.tree_sitter_manager import execute_query
 from .js_dynamic_imports import extract_dynamic_import_call
+from .js_reexports import extract_reexports
 
 TS_QUERIES = {
     "functions": """
@@ -77,6 +78,7 @@ TS_QUERIES = {
     """,
     "imports": """
         (import_statement) @import
+        (export_statement source: (string)) @import
         (call_expression
             function: (identifier) @require_call (#eq? @require_call "require")
         ) @import
@@ -423,7 +425,9 @@ class TypescriptTreeSitterParser:
             if capture_name != 'import':
                 continue
             line_number = node.start_point[0] + 1
-            if node.type == 'import_statement':
+            if node.type == 'export_statement':
+                imports.extend(extract_reexports(node, self.language_name))
+            elif node.type == 'import_statement':
                 # Import-equals keeps its source inside import_require_clause,
                 # rather than on import_statement like an ES import (#1845).
                 require_clause = next(
