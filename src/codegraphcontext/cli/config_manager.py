@@ -5,6 +5,7 @@ Handles reading, writing, and validating configuration settings.
 Also manages the context system (config.yaml) alongside the existing .env file.
 """
 
+from contextlib import ExitStack, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional, Dict, Any, List
@@ -789,7 +790,9 @@ def ensure_first_run_bootstrap(show_welcome: bool = False) -> bool:
 
     ensure_config_dir()
     ensure_global_cgcignore()
-    load_context_config()
+    _migrate_legacy_config_yaml()
+    if not CONTEXT_CONFIG_FILE.exists() and not save_context_config(ContextConfig()):
+        return False
     if show_welcome:
         _print_welcome_banner()
 
@@ -947,25 +950,34 @@ def _migrate_legacy_config_yaml() -> None:
         console.print(f"[dim]Migrated {_LEGACY_CONTEXT_CONFIG_FILE.name} -> {CONTEXT_CONFIG_FILE.name}[/dim]")
 
 
+def _read_context_yaml() -> Dict[str, Any]:
+    path = CONTEXT_CONFIG_FILE if CONTEXT_CONFIG_FILE.exists() else _LEGACY_CONTEXT_CONFIG_FILE
+    if not path.exists():
+        return {}
+    with open(path, "r", encoding="utf-8") as f:
+        raw = yaml.safe_load(f)
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ValueError("Expected config.yaml to be a mapping")
+    return raw
+
+
 def load_context_config() -> ContextConfig:
-    """
-    Load ~/.codegraphcontext/config.yaml.
-    Returns a ContextConfig with defaults if the file does not exist.
-    """
-    _migrate_legacy_config_yaml()
+    """Read-only callers may use defaults when the configuration cannot be loaded."""
+    return _load_context_config() or ContextConfig()
 
-    if not CONTEXT_CONFIG_FILE.exists():
-        cfg = ContextConfig()
-        save_context_config(cfg)
-        return cfg
 
+def _load_context_config() -> Optional[ContextConfig]:
     try:
-        with open(CONTEXT_CONFIG_FILE, "r", encoding="utf-8") as f:
-            raw = yaml.safe_load(f) or {}
+        raw = _read_context_yaml()
 
         contexts: Dict[str, ContextInfo] = {}
         for name, meta in raw.get("contexts", {}).items():
-            meta = meta or {}
+            if meta is None:
+                meta = {}
+            if not isinstance(meta, dict) or not isinstance(meta.get("repos", []), list):
+                raise ValueError(f"Invalid metadata for context '{name}'")
             db = meta.get("database", "falkordb")
             ctx = ContextInfo(
                 name=name,
@@ -985,14 +997,12 @@ def load_context_config() -> ContextConfig:
             contexts=contexts,
         )
     except Exception as e:
-        console.print(f"[yellow]Warning: Could not load config.yaml: {e}. Using defaults.[/yellow]")
-        return ContextConfig()
+        console.print(f"[yellow]Warning: Could not load config.yaml: {e}[/yellow]")
+        return None
 
 
-def save_context_config(cfg: ContextConfig) -> None:
-    """Persist ContextConfig to ~/.codegraphcontext/config.yaml."""
-    ensure_config_dir()
-
+def save_context_config(cfg: ContextConfig) -> bool:
+    """Return True only after writing ~/.codegraphcontext/config.yaml."""
     contexts_raw: Dict[str, Any] = {}
     for name, ctx in cfg.contexts.items():
         contexts_raw[name] = {
@@ -1004,26 +1014,21 @@ def save_context_config(cfg: ContextConfig) -> None:
 
     # Read-merge the existing file first so that unrelated top-level sections
     # (e.g. ``workspace_mappings``) are preserved instead of being wiped out.
-    raw: Dict[str, Any] = {}
-    if CONTEXT_CONFIG_FILE.exists():
-        try:
-            with open(CONTEXT_CONFIG_FILE, "r", encoding="utf-8") as f:
-                raw = yaml.safe_load(f) or {}
-        except Exception:
-            raw = {}
-
-    raw["version"] = cfg.version
-    raw["mode"] = cfg.mode
-    raw["default_context"] = cfg.default_context
-    raw["contexts"] = contexts_raw
-
     try:
+        ensure_config_dir()
+        raw = _read_context_yaml()
+        raw["version"] = cfg.version
+        raw["mode"] = cfg.mode
+        raw["default_context"] = cfg.default_context
+        raw["contexts"] = contexts_raw
         _atomic_write_text(
             CONTEXT_CONFIG_FILE,
             yaml.dump(raw, default_flow_style=False, sort_keys=False),
         )
     except Exception as e:
         console.print(f"[red]Error saving config.yaml: {e}[/red]")
+        return False
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -1056,13 +1061,19 @@ def find_local_cgc_dir(start: Optional[Path] = None) -> Optional[Path]:
     return None
 
 
-class ContextNotFoundError(ValueError):
+class ContextConfigError(ValueError):
+    """Raised when the requested context cannot be resolved safely."""
+
+
+class ContextNotFoundError(ContextConfigError):
     """Raised when --context names an unregistered workspace."""
 
 
 def resolve_context(
     cli_context: Optional[str] = None,
     cwd: Optional[Path] = None,
+    *,
+    require_valid_config: bool = False,
 ) -> ResolvedContext:
     """
     Determine which context / DB to use.
@@ -1073,7 +1084,11 @@ def resolve_context(
       3. Global config.yaml: mode + default_context
       4. Ultimate fallback: global mode, default DB
     """
-    cfg = load_context_config()
+    cfg = _load_context_config()
+    if cfg is None:
+        if require_valid_config:
+            raise ContextConfigError("Refusing to index without a readable context configuration.")
+        cfg = ContextConfig()
     cwd = cwd or Path.cwd()
 
     # --- 1. Explicit CLI flag ---
@@ -1202,6 +1217,28 @@ def resolve_context(
 # Context CRUD helpers
 # ---------------------------------------------------------------------------
 
+def _remove_empty_directory(path: Path) -> None:
+    with suppress(OSError):
+        path.rmdir()
+
+
+def _prepare_context_directory(directory: Path, rollback: ExitStack) -> None:
+    missing = []
+    for path in (directory, *directory.parents):
+        if path.is_dir():
+            break
+        missing.append(path)
+
+    for path in reversed(missing):
+        try:
+            path.mkdir()
+        except FileExistsError:
+            if not path.is_dir():
+                raise
+        else:
+            rollback.callback(_remove_empty_directory, path)
+
+
 def create_context(
     name: str,
     database: Optional[str] = None,
@@ -1209,17 +1246,15 @@ def create_context(
 ) -> bool:
     """Create a new named context. Returns True on success."""
     database = database or get_config_value("DEFAULT_DATABASE") or default_database()
-    cfg = load_context_config()
+    cfg = _load_context_config()
+    if cfg is None:
+        return False
     if name in cfg.contexts:
         console.print(f"[yellow]Context '{name}' already exists.[/yellow]")
         return False
 
     resolved_db_path = db_path or _default_db_path(name, database)
     cgcignore = str(CONFIG_DIR / "contexts" / name / ".cgcignore")
-
-    # Ensure the context directories exist (create parent of db_path so DBs can create their files/dirs)
-    Path(resolved_db_path).parent.mkdir(parents=True, exist_ok=True)
-    Path(cgcignore).parent.mkdir(parents=True, exist_ok=True)
 
     cfg.contexts[name] = ContextInfo(
         name=name,
@@ -1228,7 +1263,16 @@ def create_context(
         repos=[],
         cgcignore_path=cgcignore,
     )
-    save_context_config(cfg)
+    with ExitStack() as rollback:
+        try:
+            _prepare_context_directory(Path(resolved_db_path).parent, rollback)
+            _prepare_context_directory(Path(cgcignore).parent, rollback)
+        except OSError as e:
+            console.print(f"[red]Error creating context directories: {e}[/red]")
+            return False
+        if not save_context_config(cfg):
+            return False
+        rollback.pop_all()
     console.print(f"[green]✅ Created context '{name}' (DB: {database})[/green]")
     console.print(f"   [dim]DB path: {resolved_db_path}[/dim]")
     return True
@@ -1236,14 +1280,17 @@ def create_context(
 
 def delete_context(name: str) -> bool:
     """Delete a named context from the registry. Returns True on success."""
-    cfg = load_context_config()
+    cfg = _load_context_config()
+    if cfg is None:
+        return False
     if name not in cfg.contexts:
         console.print(f"[red]Context '{name}' not found.[/red]")
         return False
     del cfg.contexts[name]
     if cfg.default_context == name:
         cfg.default_context = ""
-    save_context_config(cfg)
+    if not save_context_config(cfg):
+        return False
     console.print(f"[green]✅ Deleted context '{name}'[/green]")
     console.print("[dim]Note: DB files were NOT deleted. Remove manually if needed.[/dim]")
     return True
@@ -1256,22 +1303,27 @@ def register_repo_in_context(context_name: str, repo_path: str, auto_create: boo
     settings if it does not yet exist, matching the UX of
     ``cgc index ./frontend --context ProjectAB`` "just working".
     """
-    cfg = load_context_config()
+    cfg = _load_context_config()
+    if cfg is None:
+        return False
     ctx = cfg.contexts.get(context_name)
     if ctx is None:
         if not auto_create:
             console.print(f"[red]Context '{context_name}' not found. Create it first with 'cgc context create {context_name}'.[/red]")
             return False
-        create_context(context_name)
-        cfg = load_context_config()
+        if not create_context(context_name):
+            return False
+        cfg = _load_context_config()
+        if cfg is None:
+            return False
         ctx = cfg.contexts.get(context_name)
         if ctx is None:
             return False
     resolved = str(Path(repo_path).resolve())
-    if resolved not in ctx.repos:
-        ctx.repos.append(resolved)
-        save_context_config(cfg)
-    return True
+    if resolved in ctx.repos:
+        return True
+    ctx.repos.append(resolved)
+    return save_context_config(cfg)
 
 
 def set_context_mode(mode: str) -> bool:
@@ -1279,21 +1331,27 @@ def set_context_mode(mode: str) -> bool:
     if mode not in VALID_MODES:
         console.print(f"[red]Invalid mode '{mode}'. Must be one of: {', '.join(VALID_MODES)}[/red]")
         return False
-    cfg = load_context_config()
+    cfg = _load_context_config()
+    if cfg is None:
+        return False
     cfg.mode = mode
-    save_context_config(cfg)
+    if not save_context_config(cfg):
+        return False
     console.print(f"[green]✅ Mode set to '{mode}'[/green]")
     return True
 
 
 def set_default_context(name: str) -> bool:
     """Set the default named context used when no --context flag is given."""
-    cfg = load_context_config()
+    cfg = _load_context_config()
+    if cfg is None:
+        return False
     if name and name not in cfg.contexts:
         console.print(f"[red]Context '{name}' not found. Create it first.[/red]")
         return False
     cfg.default_context = name
-    save_context_config(cfg)
+    if not save_context_config(cfg):
+        return False
     console.print(f"[green]✅ Default context set to '{name}'[/green]")
     return True
 

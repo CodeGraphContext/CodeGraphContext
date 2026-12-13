@@ -284,29 +284,34 @@ def context_create(
     """Create a new logical context."""
     if database is None:
         database = config_manager.get_config_value("DEFAULT_DATABASE") or config_manager.default_database()
-    config_manager.create_context(name, database, db_path)
+    if not config_manager.create_context(name, database, db_path):
+        raise typer.Exit(code=1)
 
 @context_app.command("delete")
 def context_delete(
     name: str = typer.Argument(..., help="Name of the context to delete")
 ):
     """Delete a context from the registry."""
-    if typer.confirm(f"Are you sure you want to delete context '{name}'? DB files will remain on disk."):
-        config_manager.delete_context(name)
+    if not typer.confirm(f"Are you sure you want to delete context '{name}'? DB files will remain on disk."):
+        return
+    if not config_manager.delete_context(name):
+        raise typer.Exit(code=1)
 
 @context_app.command("mode")
 def context_mode(
     mode: str = typer.Argument(..., help="Mode to switch to (global, per-repo, named)"),
 ):
     """Set the system-wide context mode."""
-    config_manager.set_context_mode(mode.lower())
+    if not config_manager.set_context_mode(mode.lower()):
+        raise typer.Exit(code=1)
 
 @context_app.command("default")
 def context_default(
     name: str = typer.Argument(..., help="Name of the context to set as default"),
 ):
     """Set the default named context (used when --context is omitted in named mode)."""
-    config_manager.set_default_context(name)
+    if not config_manager.set_default_context(name):
+        raise typer.Exit(code=1)
 
 
 # ============================================================================
