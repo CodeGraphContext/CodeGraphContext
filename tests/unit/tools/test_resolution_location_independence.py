@@ -22,11 +22,14 @@ from codegraphcontext.tools.indexing.resolution.inheritance import build_inherit
 from codegraphcontext.tools.tree_sitter_parser import TreeSitterParser
 
 FILES = {
-    # caller imports `_t` and calls an ambiguous `load` (two candidates -> tier 8)
+    # Unknown receiver calls stay unresolved; an explicit import supplies a
+    # nonempty reference edge that must be invariant to checkout placement.
     "widgets/button.js": (
         'import { _t } from "@web/core/l10n/translation";\n'
+        'import { load as reportLoad } from "../reports/controller.js";\n'
         "export function onClick(model) {\n"
         "    model.load();\n"
+        "    reportLoad();\n"
         "    return _t('x');\n"
         "}\n"
     ),
@@ -106,7 +109,7 @@ def test_placement_invariance(tmp_path):
     # an import-bound base under directories named like the module and the class
     hostile_models = _materialise(tmp_path / "copy_models_base")
     baseline = _resolve(neutral)
-    assert ("onClick", "widgets/button.js", "load", "reports/controller.js", 3, 8) in baseline[0]
+    assert baseline[0] == {("onClick", "widgets/button.js", "load", "reports/controller.js", 5, 6)}
     # `re.Base`: `re` is the stdlib module, not in the repository -> ExternalClass
     assert [row[3] for row in baseline[1] if row[0] == "Child"] == ["<outside>/__external__"], baseline[1]
     assert [row[2:] for row in baseline[1] if row[0] == "Child2"] == [("Base", "pkg/models.py")], baseline[1]

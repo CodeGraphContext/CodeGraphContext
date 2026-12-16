@@ -67,6 +67,18 @@ def test_find_callers_truncation(tmp_path, monkeypatch):
         assert res_custom["truncated"] is False
         assert res_custom["result_limit"] == 50
         assert "(truncated" not in res_custom["summary"]
+
+        exact = finder.analyze_code_relationships("find_callers", "target_fn", result_limit=25)
+        assert exact["results"] == res_custom["results"]
+        assert exact["truncated"] is False
+        assert exact["result_limit"] == 25
+
+        monkeypatch.setenv("TOOL_RESULT_LIMITS", '{"find_callers": 24, "find_callers_max": 5}')
+        clamped = finder.analyze_code_relationships("find_callers", "target_fn", result_limit=80)
+        assert clamped["results"] == res_custom["results"][:24]
+        assert clamped["result_limit"] == 24
+        assert clamped["result_limit_requested"] == 80
+        assert clamped["truncated"] is True
     finally:
         manager.close_driver()
 

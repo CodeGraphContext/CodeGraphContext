@@ -22,6 +22,12 @@ def build_resolved_import_links(all_file_data: list[dict]) -> tuple[list[dict], 
     java_files, java_symbols = JavaTargets(files).import_links()
     file_links.extend(java_files)
     symbol_links.extend(java_symbols)
+    from .javascript_import_targets import JavascriptImportTargets
+    js_files, js_symbols = JavascriptImportTargets(files).import_links()
+    file_links.extend(js_files)
+    symbol_links.extend(js_symbols)
+    from .path_import_targets import path_import_links
+    file_links.extend(path_import_links(files))
     for fd in files:
         if fd.get("lang") != "python":
             continue

@@ -5,6 +5,7 @@ import re
 from codegraphcontext.utils.debug_log import debug_log, info_logger, error_logger, warning_logger
 from codegraphcontext.utils.tree_sitter_manager import execute_query
 from .js_dynamic_imports import extract_dynamic_import_call
+from .js_reexports import extract_reexports
 
 # --- Helpers to classify JS methods ---
 _GETTER_RE = re.compile(r"^\s*(?:static\s+)?get\b")
@@ -66,9 +67,15 @@ JS_QUERIES = {
         )
         
         (method_definition 
-            name: (property_identifier) @name
+            name: [(property_identifier) (private_property_identifier) (computed_property_name) (string)] @name
             parameters: (formal_parameters) @params
         ) @function_node
+
+        (generator_function_declaration name: (identifier) @name parameters: (formal_parameters) @params) @function_node
+        (function_expression name: (identifier) @name parameters: (formal_parameters) @params) @function_node
+        (generator_function name: (identifier) @name parameters: (formal_parameters) @params) @function_node
+        (pair value: [(arrow_function) (function_expression) (generator_function)] @function_node)
+        (variable_declarator name: (identifier) @name value: (generator_function parameters: (formal_parameters) @params) @function_node)
         
         (assignment_expression
             left: (member_expression 
@@ -94,6 +101,7 @@ JS_QUERIES = {
     """,
     "imports": """
         (import_statement) @import
+        (export_statement source: (string)) @import
         (call_expression
             function: (identifier) @require_call (#eq? @require_call "require")
         ) @import
@@ -101,7 +109,7 @@ JS_QUERIES = {
     "calls": """
         (call_expression function: (import)) @dynamic_import
         (call_expression function: (identifier) @name)
-        (call_expression function: (member_expression property: (property_identifier) @name))
+        (call_expression function: (member_expression property: [(property_identifier) (private_property_identifier)] @name))
         (new_expression constructor: (identifier) @name)
         (new_expression constructor: (member_expression property: (property_identifier) @name))
     """,
@@ -160,7 +168,7 @@ class JavascriptTreeSitterParser:
                             return prop
         return class_node.child_by_field_name('name')
 
-    def _get_parent_context(self, node, types=('function_declaration', 'class_declaration', 'class', 'function_expression', 'method_definition', 'arrow_function')):
+    def _get_parent_context(self, node, types=('function_declaration', 'generator_function_declaration', 'class_declaration', 'class', 'function_expression', 'generator_function', 'method_definition', 'arrow_function')):
         # JS specific context types
         curr = node.parent
         while curr:
@@ -169,7 +177,7 @@ class JavascriptTreeSitterParser:
                     name_node = self._class_name_node(curr)
                 else:
                     name_node = curr.child_by_field_name('name')
-                if not name_node and curr.type in ('function_expression', 'arrow_function'):
+                if curr.type in ('function_expression', 'generator_function', 'arrow_function'):
                     # Try to find name from variable declaration
                     if curr.parent and curr.parent.type == 'variable_declarator':
                         name_node = curr.parent.child_by_field_name('name')
@@ -181,11 +189,11 @@ class JavascriptTreeSitterParser:
                             name_node = left
                     elif curr.parent and curr.parent.type == 'pair': # property: function
                         name_node = curr.parent.child_by_field_name('key')
-                    elif curr.parent and curr.parent.type in ('public_field_definition', 'field_definition', 'property_definition'):
+                    elif not name_node and curr.parent and curr.parent.type in ('public_field_definition', 'field_definition', 'property_definition'):
                         name_node = curr.parent.child_by_field_name('name') or curr.parent.child_by_field_name('property')
                 
                 if name_node:
-                    name_text = self._get_node_text(name_node)
+                    name_text = self._get_node_text(name_node).strip("\"'")
                     if name_text:
                         return name_text, curr.type, curr.start_point[0] + 1
             curr = curr.parent
@@ -274,11 +282,11 @@ class JavascriptTreeSitterParser:
         def _fn_for_name(name_node):
             current = name_node.parent
             while current:
-                if current.type in ('function_declaration', 'function', 'arrow_function', 'method_definition', 'function_expression'):
+                if current.type in ('function_declaration', 'generator_function_declaration', 'function', 'arrow_function', 'method_definition', 'function_expression', 'generator_function'):
                     return current
                 elif current.type in ('variable_declarator', 'assignment_expression'):
                     for child in current.children:
-                        if child.type in ('function', 'arrow_function', 'function_expression'):
+                        if child.type in ('function', 'arrow_function', 'function_expression', 'generator_function'):
                             return child
                 current = current.parent
             return None
@@ -286,7 +294,7 @@ class JavascriptTreeSitterParser:
         def _fn_for_params(params_node):
             current = params_node.parent
             while current:
-                if current.type in ('function_declaration', 'function', 'arrow_function', 'method_definition', 'function_expression'):
+                if current.type in ('function_declaration', 'generator_function_declaration', 'function', 'arrow_function', 'method_definition', 'function_expression', 'generator_function'):
                     return current
                 current = current.parent
             return None
@@ -299,7 +307,7 @@ class JavascriptTreeSitterParser:
         def _bucket_for(node):
             fid = _key(node)
             return captures_by_function.setdefault(fid, {
-                'node': node, 'name': None, 'params': None, 'single_param': None
+                'node': node, 'name': None, 'params': node.child_by_field_name('parameters'), 'single_param': node.child_by_field_name('parameter')
             })
 
         for node, capture_name in execute_query(self.language, query_str, root_node):
@@ -327,6 +335,20 @@ class JavascriptTreeSitterParser:
 
             # Backfill name for method_definition if query didn't capture it
             name = data.get('name')
+            # A named expression can also have an external binding. Keep the
+            # binding used by callers; do not let the internal recursion name
+            # overwrite it when both query patterns capture this function.
+            parent = func_node.parent
+            if parent and parent.type in {'variable_declarator', 'assignment_expression'}:
+                binding = parent.child_by_field_name('name' if parent.type == 'variable_declarator' else 'left')
+                if binding is not None and binding.type == 'member_expression':
+                    binding = binding.child_by_field_name('property')
+                if binding is not None and binding.type in {'identifier', 'property_identifier'}:
+                    name = self._get_node_text(binding)
+            elif parent and parent.type == 'pair':
+                binding = parent.child_by_field_name('key')
+                if binding is not None:
+                    name = self._get_node_text(binding).strip("\"'")
             if not name and func_node.type == 'method_definition':
                 nm = func_node.child_by_field_name('name')
                 if nm:
@@ -392,7 +414,7 @@ class JavascriptTreeSitterParser:
         """Find the function node that contains this name node."""
         current = name_node.parent
         while current:
-            if current.type in ('function_declaration', 'function', 'arrow_function', 'method_definition'):
+            if current.type in ('function_declaration', 'generator_function_declaration', 'function', 'arrow_function', 'method_definition'):
                 return current
             elif current.type in ('variable_declarator', 'assignment_expression'):
                 # Check if this declarator/assignment contains a function
@@ -407,7 +429,7 @@ class JavascriptTreeSitterParser:
         """Find the function node that contains this parameters node."""
         current = params_node.parent
         while current:
-            if current.type in ('function_declaration', 'function', 'arrow_function', 'method_definition'):
+            if current.type in ('function_declaration', 'generator_function_declaration', 'function', 'arrow_function', 'method_definition'):
                 return current
             current = current.parent
 
@@ -533,6 +555,8 @@ class JavascriptTreeSitterParser:
 
                 class_data = {
                     "name": name,
+                    "js_binding_expression": self._get_node_text(class_node.parent.child_by_field_name('left'))
+                    if class_node.parent and class_node.parent.type == 'assignment_expression' else name,
                     "line_number": class_node.start_point[0] + 1,
                     "end_line": class_node.end_point[0] + 1,
                     "bases": bases,
@@ -559,7 +583,9 @@ class JavascriptTreeSitterParser:
 
             line_number = node.start_point[0] + 1
 
-            if node.type == 'import_statement':
+            if node.type == 'export_statement':
+                imports.extend(extract_reexports(node, self.language_name))
+            elif node.type == 'import_statement':
                 source = self._get_node_text(node.child_by_field_name('source')).strip('\'"')
 
                 # `import_clause` is an unnamed child of import_statement, not a
@@ -638,7 +664,7 @@ class JavascriptTreeSitterParser:
                 while call_node and call_node.type not in ('call_expression', 'new_expression') and call_node.type != 'program':
                     call_node = call_node.parent
                 
-                name = self._get_node_text(node)
+                name = self._get_node_text(node).strip("\"'")
 
                 # Improved args extraction
                 args = []
@@ -651,7 +677,14 @@ class JavascriptTreeSitterParser:
                         if arg.type not in ('(', ')', ','):
                             args.append(self._get_node_text(arg))
 
+                callee_node = (call_node.child_by_field_name('function') or call_node.child_by_field_name('constructor')) if call_node else None
+                callee_expression = self._get_node_text(callee_node) if callee_node else name
+                # Optional chaining changes invocation, not receiver identity.
+                callee_expression = callee_expression.replace('?.', '.')
                 call_data = {
+                    "callee_offset": call_node.start_byte if call_node else node.start_byte,
+                    "call_kind": "constructor" if call_node and call_node.type == "new_expression" else "call",
+                    "callee_expression": callee_expression,
                     "name": name,
                     "full_name": self._get_node_text(call_node),
                     "line_number": node.start_point[0] + 1,
@@ -727,7 +760,7 @@ class JavascriptTreeSitterParser:
         for query_str in query_strings:
             for node, capture_name in execute_query(self.language, query_str, root_node):
                 if capture_name == 'name':
-                    name = self._get_node_text(node)
+                    name = self._get_node_text(node).strip("\"'")
                     # React components usually start with uppercase
                     if name and name[0].isupper():
                         components.append({

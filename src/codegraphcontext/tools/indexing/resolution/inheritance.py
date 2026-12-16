@@ -6,6 +6,7 @@ from bisect import bisect_right
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
+from ...languages.js_reexports import binding_imports
 from .calls import import_path_in_candidate
 from .javascript_import_targets import JS_LANGS, JavascriptImportTargets
 from .python_import_targets import (
@@ -441,7 +442,7 @@ def build_inheritance_and_csharp_files(
 
             local_imports = {
                 imp.get("alias") or (imp.get("name") or "").split(".")[-1]: imp.get("name")
-                for imp in file_data.get("imports", [])
+                for imp in binding_imports(file_data)
                 if imp.get("name")
             }
 
@@ -714,7 +715,7 @@ def build_decorated_by_links(
             imp.get("alias") or (imp.get("name") or "").split(".")[-1]: (
                 imp.get("full_import_name") or imp.get("name")
             )
-            for imp in file_data.get("imports", [])
+            for imp in binding_imports(file_data)
             if imp.get("name") or imp.get("alias")
         }
 

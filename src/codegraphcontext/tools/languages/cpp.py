@@ -258,7 +258,7 @@ class CppTreeSitterParser:
                 if not class_context:
                     ancestor = func_node.parent
                     while ancestor:
-                        if ancestor.type == 'class_specifier':
+                        if ancestor.type in ('class_specifier', 'struct_specifier', 'union_specifier'):
                             class_name_node = ancestor.child_by_field_name('name')
                             if class_name_node:
                                 class_context = self._get_node_text(class_name_node)
@@ -386,6 +386,7 @@ class CppTreeSitterParser:
                 path = self._get_node_text(node).strip('"<>')
                 imports.append({
                     "name": path,
+                    "include_kind": "system" if node.type == "system_lib_string" else "quoted",
                     "full_import_name": path,
                     "line_number": node.start_point[0] + 1,
                     "alias": None,
@@ -525,7 +526,7 @@ class CppTreeSitterParser:
                 name = self._get_node_text(node)
 
                 context, context_type, _ = self._get_parent_context(assignment_node)
-                class_context, _, _ = self._get_parent_context(assignment_node, types=('class_specifier',))
+                class_context, _, _ = self._get_parent_context(assignment_node, types=('class_specifier', 'struct_specifier', 'union_specifier'))
 
                 func_data = {
                     "name": name,
@@ -589,7 +590,7 @@ class CppTreeSitterParser:
                 type_text = self._get_node_text(type_node) if type_node else None
 
                 context, _, _ = self._get_parent_context(node)
-                class_context, _, _ = self._get_parent_context(node, types=('class_specifier',))
+                class_context, _, _ = self._get_parent_context(node, types=('class_specifier', 'struct_specifier', 'union_specifier'))
 
                 variable_data = {
                     "name": name,
@@ -616,7 +617,7 @@ class CppTreeSitterParser:
                 type_text = self._get_node_text(type_node) if type_node else None
 
                 context, _, _ = self._get_parent_context(node)
-                class_context, _, _ = self._get_parent_context(node, types=('class_specifier',))
+                class_context, _, _ = self._get_parent_context(node, types=('class_specifier', 'struct_specifier', 'union_specifier'))
 
                 variable_data = {
                     "name": self._get_node_text(node),
@@ -631,7 +632,7 @@ class CppTreeSitterParser:
                 variables.append(variable_data)
         return variables
     
-    def _get_parent_context(self, node, types=('function_definition', 'class_specifier')):
+    def _get_parent_context(self, node, types=('function_definition', 'class_specifier', 'struct_specifier', 'union_specifier')):
         curr = node.parent
         while curr:
             if curr.type in types:
@@ -655,7 +656,7 @@ class CppTreeSitterParser:
                         else:
                             break
                     # Fallback or if not found - continue walking if no name
-                elif curr.type == 'class_specifier':
+                elif curr.type in ('class_specifier', 'struct_specifier', 'union_specifier'):
                     name_node = curr.child_by_field_name('name')
                     if name_node:
                         return self._get_node_text(name_node), curr.type, curr.start_point[0] + 1
@@ -701,7 +702,7 @@ class CppTreeSitterParser:
 
                 # Get context info (which function/class contains this call)
                 context_name, context_type, context_line = self._get_parent_context(node)
-                class_context, _, _ = self._get_parent_context(node, types=("class_specifier",))
+                class_context, _, _ = self._get_parent_context(node, types=("class_specifier", "struct_specifier", "union_specifier"))
 
                 args: list[str] = []
                 call_expr = node
@@ -745,7 +746,7 @@ class CppTreeSitterParser:
                     elif id_node.type == "qualified_identifier":
                         # Already contains Class::method — use it directly
                         return id_node.text.decode("utf8")
-            elif curr.type == "class_specifier":
+            elif curr.type in ("class_specifier", "struct_specifier", "union_specifier"):
                 name_node = curr.child_by_field_name("name")
                 if name_node:
                     name_parts.insert(0, name_node.text.decode("utf8"))
