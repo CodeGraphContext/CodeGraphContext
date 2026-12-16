@@ -1864,6 +1864,9 @@ class GraphWriter:
                 caller_labels = ("Function", "Variable", "Class", "Interface", "Trait", "Struct", "Record", "Union", "Mixin", "Extension")
                 callee_labels = ("Function", "Class", "Interface", "Trait", "Struct", "Enum", "Record", "Union", "Mixin", "Extension")
                 for edge in file_data.get("function_calls_scip", []):
+                    # Same form create_nodes stores. A raw Windows path does not match (#2001).
+                    caller_file = _normalize_path(edge["caller_file"])
+                    callee_file = _normalize_path(edge["callee_file"])
                     for clab in caller_labels:
                         for calab in callee_labels:
                             try:
@@ -1874,16 +1877,18 @@ class GraphWriter:
                                     MERGE (caller)-[:CALLS {{line_number: $ref_line, source: 'scip'}}]->(callee)
                                 """,
                                     caller_name=name_from_symbol(edge["caller_symbol"]),
-                                    caller_file=edge["caller_file"],
+                                    caller_file=caller_file,
                                     caller_line=edge["caller_line"],
                                     callee_name=edge["callee_name"],
-                                    callee_file=edge["callee_file"],
+                                    callee_file=callee_file,
                                     ref_line=edge["ref_line"],
                                 )
                             except Exception as e:
                                 warning_logger(f"Failed to write SCIP call edge: {e}")
 
                 for edge in file_data.get("module_level_calls_scip", []):
+                    caller_file = _normalize_path(edge["caller_file"])
+                    callee_file = _normalize_path(edge["callee_file"])
                     for calab in callee_labels:
                         try:
                             session.run(
@@ -1892,9 +1897,9 @@ class GraphWriter:
                                 MATCH (callee:`{calab}` {{name: $callee_name, path: $callee_file}})
                                 MERGE (caller)-[:CALLS {{line_number: $ref_line, source: 'scip'}}]->(callee)
                             """,
-                                caller_file=edge["caller_file"],
+                                caller_file=caller_file,
                                 callee_name=edge["callee_name"],
-                                callee_file=edge["callee_file"],
+                                callee_file=callee_file,
                                 ref_line=edge["ref_line"],
                             )
                         except Exception as e:
