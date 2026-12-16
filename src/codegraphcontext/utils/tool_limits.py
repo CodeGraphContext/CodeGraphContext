@@ -78,6 +78,8 @@ def get_tool_result_limit(tool_name: str, default: Optional[int] = None) -> Opti
         limits: dict = json.loads(raw)
     except (json.JSONDecodeError, TypeError):
         limits = {}
+    if not isinstance(limits, dict):
+        limits = {}
 
     if tool_name in limits:
         try:
