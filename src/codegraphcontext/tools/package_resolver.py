@@ -164,7 +164,10 @@ def _get_java_package_path(package_name: str) -> Optional[str]:
             if group_path:
                 package_path = maven_repo / group_path / artifact_id
                 if package_path.exists():
-                    versions = [d for d in package_path.iterdir() if d.is_dir()]
+                    # sorted: max() returns the first maximal element, so ties
+                    # (1.0 vs 1.0.0 share a version key) must not fall through
+                    # to filesystem order.
+                    versions = [d for d in sorted(package_path.iterdir()) if d.is_dir()]
                     if versions:
                         latest = max(versions, key=lambda d: _maven_version_key(d.name))
                         return str(latest.resolve())
