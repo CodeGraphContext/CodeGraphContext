@@ -78,7 +78,7 @@ dependencies = [
     # Linux/macOS on Python 3.12+ can opt in with the relate extra.
     "relate-db>=1.5.0,<1.6; sys_platform == 'win32' or python_version < '3.12'",
     "requests>=2.28.0",
-    "protobuf>=3.20,<3.21",
+    "protobuf>=5.29.6",
     # ------------------------------------------------------------------
     # KùzuDB was archived upstream on 2025-10-10; 0.11.3 is the final
     # release and its wheel matrix stops at cp313 for macOS and Windows.
