@@ -12,24 +12,24 @@ The Python engine's file-extension registry is in `tools/graph_builder.py`; lang
 | `go` | Go | `.go` |
 | `typescript` | TypeScript | `.ts`, `.mts`, `.cts`, `.d.ts` |
 | `tsx` | TSX | `.tsx` |
-| `cpp` | C++ | `.cpp`, `.h`, `.hpp`, `.hh` |
+| `cpp` | C++ | `.cpp`, `.cc`, `.cxx`, `.c++`, `.C`, `.h`, `.hpp`, `.hh`, `.hxx`, `.h++`, `.ipp`, `.tpp`, `.inl` |
 | `rust` | Rust | `.rs` |
 | `c` | C | `.c` |
 | `java` | Java | `.java` |
 | `ruby` | Ruby | `.rb` |
 | `c_sharp` | C# | `.cs` |
 | `php` | PHP | `.php` |
-| `kotlin` | Kotlin | `.kt` |
+| `kotlin` | Kotlin | `.kt`, `.kts` |
 | `scala` | Scala | `.scala`, `.sc` |
 | `swift` | Swift | `.swift` |
 | `haskell` | Haskell | `.hs` |
 | `dart` | Dart | `.dart` |
-| `perl` | Perl | `.pl`, `.pm` |
+| `perl` | Perl | `.pl`, `.pm`, `.t`, `.psgi` |
 | `lua` | Lua | `.lua` |
 | `elixir` | Elixir | `.ex`, `.exs` |
 | `elisp` | Emacs Lisp | `.el` |
 | `solidity` | Solidity | `.sol` |
-| `html` | HTML | `.html` |
+| `html` | HTML | `.html`, `.htm` |
 | `css` | CSS | `.css` |
 | `svelte` | Svelte | `.svelte` |
 | `vue` | Vue | `.vue` |
