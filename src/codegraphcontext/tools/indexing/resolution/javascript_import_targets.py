@@ -7,6 +7,7 @@ Export traversal is bounded and never falls back to a global namesake.
 from pathlib import Path
 import re
 
+from ...languages.js_reexports import binding_imports
 from .python_import_targets import External, Found, Unresolved, _resolved_posix
 
 JS_LANGS = frozenset({"javascript", "typescript", "tsx"})
@@ -150,7 +151,7 @@ class JavascriptImportTargets:
         parts = name.split(".")
         imports = [
             i
-            for i in self.files[path].get("imports", [])
+            for i in binding_imports(self.files[path])
             if (i.get("alias") or i.get("name")) == parts[0]
         ]
         if not imports and len(parts) == 1 and any(
@@ -234,7 +235,9 @@ class JavascriptImportTargets:
         if not match or fd.get('lang') not in JS_LANGS:
             return None
         head, member = match.groups()
-        imports = [i for i in fd.get('imports') or () if (i.get('alias') or i.get('name')) == head]
+        # Re-exports create no local binding, so they must not resolve a bare
+        # call -- only binding import records can (#1973).
+        imports = [i for i in binding_imports(fd) if (i.get('alias') or i.get('name')) == head]
         if not imports:
             return None
         path = _resolved_posix(fd['path'])

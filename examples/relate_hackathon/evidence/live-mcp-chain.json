@@ -1,0 +1,290 @@
+{
+  "success": true,
+  "query_type": "call_chain",
+  "target": "index->default_database",
+  "context": "3",
+  "results": {
+    "query_type": "call_chain",
+    "target": "index->default_database",
+    "results": [
+      {
+        "function_chain": [
+          {
+            "name": "index",
+            "path": "scratch/5a0a0b2b69ac/CodeGraphContext/src/codegraphcontext/cli/main.py",
+            "line_number": 1760,
+            "is_dependency": false
+          },
+          {
+            "name": "_load_credentials",
+            "path": "scratch/5a0a0b2b69ac/CodeGraphContext/src/codegraphcontext/cli/main.py",
+            "line_number": 316,
+            "is_dependency": false
+          },
+          {
+            "name": "default_database",
+            "path": "scratch/5a0a0b2b69ac/CodeGraphContext/src/codegraphcontext/core/backend_defaults.py",
+            "line_number": 10,
+            "is_dependency": false
+          }
+        ],
+        "call_details": [
+          {
+            "call_line": 1774,
+            "args": [],
+            "full_call_name": "_load_credentials"
+          },
+          {
+            "call_line": 513,
+            "args": [],
+            "full_call_name": "config_manager.default_database"
+          }
+        ],
+        "chain_length": 2
+      },
+      {
+        "function_chain": [
+          {
+            "name": "index",
+            "path": "scratch/5a0a0b2b69ac/CodeGraphContext/src/codegraphcontext/cli/main.py",
+            "line_number": 1760,
+            "is_dependency": false
+          },
+          {
+            "name": "_load_credentials",
+            "path": "scratch/5a0a0b2b69ac/CodeGraphContext/src/codegraphcontext/cli/main.py",
+            "line_number": 316,
+            "is_dependency": false
+          },
+          {
+            "name": "get_database_manager",
+            "path": "scratch/5a0a0b2b69ac/CodeGraphContext/src/codegraphcontext/core/__init__.py",
+            "line_number": 202,
+            "is_dependency": false
+          },
+          {
+            "name": "default_database",
+            "path": "scratch/5a0a0b2b69ac/CodeGraphContext/src/codegraphcontext/core/backend_defaults.py",
+            "line_number": 10,
+            "is_dependency": false
+          }
+        ],
+        "call_details": [
+          {
+            "call_line": 1774,
+            "args": [],
+            "full_call_name": "_load_credentials"
+          },
+          {
+            "call_line": 509,
+            "args": [],
+            "full_call_name": "get_database_manager"
+          },
+          {
+            "call_line": 309,
+            "args": [],
+            "full_call_name": "default_database"
+          }
+        ],
+        "chain_length": 3
+      },
+      {
+        "function_chain": [
+          {
+            "name": "index",
+            "path": "scratch/5a0a0b2b69ac/CodeGraphContext/src/codegraphcontext/cli/main.py",
+            "line_number": 1760,
+            "is_dependency": false
+          },
+          {
+            "name": "_load_credentials",
+            "path": "scratch/5a0a0b2b69ac/CodeGraphContext/src/codegraphcontext/cli/main.py",
+            "line_number": 316,
+            "is_dependency": false
+          },
+          {
+            "name": "resolve_context",
+            "path": "scratch/5a0a0b2b69ac/CodeGraphContext/src/codegraphcontext/cli/config_manager.py",
+            "line_number": 1063,
+            "is_dependency": false
+          },
+          {
+            "name": "default_database",
+            "path": "scratch/5a0a0b2b69ac/CodeGraphContext/src/codegraphcontext/core/backend_defaults.py",
+            "line_number": 10,
+            "is_dependency": false
+          }
+        ],
+        "call_details": [
+          {
+            "call_line": 1774,
+            "args": [],
+            "full_call_name": "_load_credentials"
+          },
+          {
+            "call_line": 464,
+            "args": [
+              "cli_context_flag"
+            ],
+            "full_call_name": "resolve_context"
+          },
+          {
+            "call_line": 1191,
+            "args": [],
+            "full_call_name": "default_database"
+          }
+        ],
+        "chain_length": 3
+      },
+      {
+        "function_chain": [
+          {
+            "name": "index",
+            "path": "scratch/5a0a0b2b69ac/CodeGraphContext/src/codegraphcontext/cli/main.py",
+            "line_number": 1760,
+            "is_dependency": false
+          },
+          {
+            "name": "_load_credentials",
+            "path": "scratch/5a0a0b2b69ac/CodeGraphContext/src/codegraphcontext/cli/main.py",
+            "line_number": 316,
+            "is_dependency": false
+          },
+          {
+            "name": "resolve_context",
+            "path": "scratch/5a0a0b2b69ac/CodeGraphContext/src/codegraphcontext/cli/config_manager.py",
+            "line_number": 1063,
+            "is_dependency": false
+          },
+          {
+            "name": "default_database",
+            "path": "scratch/5a0a0b2b69ac/CodeGraphContext/src/codegraphcontext/core/backend_defaults.py",
+            "line_number": 10,
+            "is_dependency": false
+          }
+        ],
+        "call_details": [
+          {
+            "call_line": 1774,
+            "args": [],
+            "full_call_name": "_load_credentials"
+          },
+          {
+            "call_line": 464,
+            "args": [
+              "cli_context_flag"
+            ],
+            "full_call_name": "resolve_context"
+          },
+          {
+            "call_line": 1171,
+            "args": [],
+            "full_call_name": "default_database"
+          }
+        ],
+        "chain_length": 3
+      },
+      {
+        "function_chain": [
+          {
+            "name": "index",
+            "path": "scratch/5a0a0b2b69ac/CodeGraphContext/src/codegraphcontext/cli/main.py",
+            "line_number": 1760,
+            "is_dependency": false
+          },
+          {
+            "name": "_load_credentials",
+            "path": "scratch/5a0a0b2b69ac/CodeGraphContext/src/codegraphcontext/cli/main.py",
+            "line_number": 316,
+            "is_dependency": false
+          },
+          {
+            "name": "resolve_context",
+            "path": "scratch/5a0a0b2b69ac/CodeGraphContext/src/codegraphcontext/cli/config_manager.py",
+            "line_number": 1063,
+            "is_dependency": false
+          },
+          {
+            "name": "default_database",
+            "path": "scratch/5a0a0b2b69ac/CodeGraphContext/src/codegraphcontext/core/backend_defaults.py",
+            "line_number": 10,
+            "is_dependency": false
+          }
+        ],
+        "call_details": [
+          {
+            "call_line": 1774,
+            "args": [],
+            "full_call_name": "_load_credentials"
+          },
+          {
+            "call_line": 464,
+            "args": [
+              "cli_context_flag"
+            ],
+            "full_call_name": "resolve_context"
+          },
+          {
+            "call_line": 1132,
+            "args": [],
+            "full_call_name": "default_database"
+          }
+        ],
+        "chain_length": 3
+      },
+      {
+        "function_chain": [
+          {
+            "name": "index",
+            "path": "scratch/5a0a0b2b69ac/CodeGraphContext/src/codegraphcontext/cli/main.py",
+            "line_number": 1760,
+            "is_dependency": false
+          },
+          {
+            "name": "_load_credentials",
+            "path": "scratch/5a0a0b2b69ac/CodeGraphContext/src/codegraphcontext/cli/main.py",
+            "line_number": 316,
+            "is_dependency": false
+          },
+          {
+            "name": "resolve_context",
+            "path": "scratch/5a0a0b2b69ac/CodeGraphContext/src/codegraphcontext/cli/config_manager.py",
+            "line_number": 1063,
+            "is_dependency": false
+          },
+          {
+            "name": "default_database",
+            "path": "scratch/5a0a0b2b69ac/CodeGraphContext/src/codegraphcontext/core/backend_defaults.py",
+            "line_number": 10,
+            "is_dependency": false
+          }
+        ],
+        "call_details": [
+          {
+            "call_line": 1774,
+            "args": [],
+            "full_call_name": "_load_credentials"
+          },
+          {
+            "call_line": 464,
+            "args": [
+              "cli_context_flag"
+            ],
+            "full_call_name": "resolve_context"
+          },
+          {
+            "call_line": 1104,
+            "args": [],
+            "full_call_name": "default_database"
+          }
+        ],
+        "chain_length": 3
+      }
+    ],
+    "summary": "Found 6 call chains from 'index' to 'default_database' (max depth: 3)",
+    "truncated": false,
+    "result_limit": 20
+  },
+  "truncated": false,
+  "result_limit": 20
+}

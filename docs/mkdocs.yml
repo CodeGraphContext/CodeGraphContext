@@ -40,6 +40,7 @@ nav:
     - Indexing Codebases: guides/indexing.md
     - Configuration Contexts: guides/contexts.md
     - Relate Backend: guides/relate.md
+    - Relate Demonstration: guides/relate-hackathon.md
     - Portable CGC Bundles: guides/bundles.md
     - Website Playground: guides/playground.md
     - Migrate Between Backends: guides/migrate-between-backends.md

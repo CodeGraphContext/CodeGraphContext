@@ -27,14 +27,19 @@ def get_repo_commit_hash(repo_path: Path) -> Optional[str]:
 
 
 def get_repo_branch_name(repo_path: Path) -> Optional[str]:
-    """Return the active git branch name for *repo_path*, or ``None``."""
+    """Return the active git branch name for *repo_path*, or ``None``.
+
+    A detached HEAD (common in CI checkouts) has no branch: ``git rev-parse
+    --abbrev-ref HEAD`` prints the literal ``HEAD`` there, which is not a
+    branch name, so that also gives ``None``.
+    """
     try:
         branch = subprocess.check_output(
             ["git", "rev-parse", "--abbrev-ref", "HEAD"],
             cwd=repo_path,
             stderr=subprocess.DEVNULL,
         ).decode().strip()
-        return branch if branch else None
+        return branch if branch and branch != "HEAD" else None
     except (subprocess.CalledProcessError, FileNotFoundError, OSError):
         return None
 

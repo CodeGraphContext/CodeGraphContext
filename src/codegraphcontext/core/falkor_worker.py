@@ -27,7 +27,7 @@ def _shutdown_owned_database():
     database, db_instance = db_instance, None
     if database is not None:
         try:
-            database.shutdown(save=True)
+            database.execute_command("SAVE")
         except Exception as exc:
             logger.warning(f"Could not save FalkorDB before shutdown: {exc}")
 

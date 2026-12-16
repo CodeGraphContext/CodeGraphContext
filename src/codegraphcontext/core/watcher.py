@@ -21,6 +21,7 @@ from .cgcignore import build_ignore_spec
 from ..tools.indexing.constants import DEFAULT_IGNORE_PATTERNS
 from ..cli.config_manager import get_config_value
 from ..utils.debug_log import debug_log, info_logger, error_logger, warning_logger
+from ..utils.path_ignore import ignore_test_files_enabled, is_test_file
 
 
 POLLING_ENV_VAR = "CGC_WATCH_POLLING"
@@ -102,26 +103,23 @@ class RepositoryEventHandler(FileSystemEventHandler):
         path_obj = Path(path).resolve()
         ignore_root = getattr(self, "ignore_root", self.repo_path)
 
-        ignore_dirs_str = get_config_value("IGNORE_DIRS") or ""
-        if ignore_dirs_str:
-            ignore_dirs = {d.strip().lower() for d in ignore_dirs_str.split(",") if d.strip()}
-            try:
-                parts = {p.lower() for p in path_obj.relative_to(ignore_root).parent.parts}
-                if parts.intersection(ignore_dirs):
-                    return True
-            except ValueError:
-                pass
-
-        ignore_spec = getattr(self, "ignore_spec", None)
-        if not ignore_spec:
-            return False
-
         try:
-            rel = path_obj.relative_to(ignore_root).as_posix()
+            relative_path = path_obj.relative_to(ignore_root)
         except ValueError:
             return False
 
-        return ignore_spec.match_file(rel)
+        if ignore_test_files_enabled() and is_test_file(relative_path):
+            return True
+
+        ignore_dirs_str = get_config_value("IGNORE_DIRS") or ""
+        if ignore_dirs_str:
+            ignore_dirs = {d.strip().lower() for d in ignore_dirs_str.split(",") if d.strip()}
+            parts = {p.lower() for p in relative_path.parent.parts}
+            if parts.intersection(ignore_dirs):
+                return True
+
+        ignore_spec = getattr(self, "ignore_spec", None)
+        return bool(ignore_spec and ignore_spec.match_file(relative_path.as_posix()))
 
     def _is_supported_code_path(self, path: str | Path) -> bool:
         path_obj = Path(path)

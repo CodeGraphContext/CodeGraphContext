@@ -13,7 +13,7 @@ from typing import Any, Callable, Optional
 from ...core.cgcignore import build_ignore_spec
 from ...core.jobs import JobManager, JobStatus
 from ...utils.debug_log import debug_log, error_logger, info_logger, warning_logger
-from ...utils.path_ignore import file_path_has_ignore_dir_segment
+from ...utils.path_ignore import file_path_has_ignore_dir_segment, ignore_test_files_enabled, is_test_file
 from .constants import DEFAULT_IGNORE_PATTERNS
 from .persistence.writer import GraphWriter
 from .pre_scan import pre_scan_for_imports
@@ -145,17 +145,21 @@ def _run_scip_phases(
         except OSError as e:
             warning_logger(f"Could not load/create .cgcignore for SCIP indexing: {e}")
 
+    skip_tests = ignore_test_files_enabled()
+
     def should_skip_file(file_path: Path) -> bool:
         # SCIP indexes can reference documents outside the project root,
         # e.g. scip-go emits Go build cache paths for cgo/generated code.
         if not file_path.is_relative_to(index_root):
             return True
+        relative_path = file_path.relative_to(index_root)
+        if skip_tests and is_test_file(relative_path):
+            return True
         if file_path.is_file() and file_path_has_ignore_dir_segment(file_path, index_root):
             return True
         if not ignore_spec:
             return False
-        rel_path = file_path.relative_to(index_root).as_posix()
-        return ignore_spec.match_file(rel_path)
+        return ignore_spec.match_file(relative_path.as_posix())
 
     try:
         check_cancelled()
