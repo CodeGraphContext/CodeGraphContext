@@ -220,8 +220,19 @@ CGC resolves configuration keys in the following hierarchical priority (highest 
 | --- | --- | --- |
 | `MAX_TOOL_RESPONSE_TOKENS` | `0` | Approximate response budget, using four characters per token; `0` disables it. |
 | `MAX_PROMPT_CHARS` | `0` | Serialized character budget; the stricter nonzero response budget wins. |
-| `TOOL_RESULT_LIMITS` | `{}` | JSON map of per-tool result-count limits; missing entries use tool defaults. |
+| `TOOL_RESULT_LIMITS` | `{}` | JSON map of per-tool result-count limits and ceilings for supported relationship queries. Missing entries use tool defaults. |
 | `TOOL_QUERY_TIMEOUTS` | `{}` | JSON map of per-statement read ceilings in seconds, enforced for Neo4j/Nornic/Relate. `0` disables an applicable ceiling. |
+
+MCP clients can set `result_limit` to a positive integer for `find_callers`,
+`find_callees`, `find_importers`, `find_functions_by_argument`,
+`find_functions_by_decorator`, `who_modifies`, and `overrides` queries in
+`analyze_code_relationships`. Aliases share the canonical query's settings.
+The default row limit is 20 and the default ceiling for an override is 100.
+Set `TOOL_RESULT_LIMITS={"find_callers": 30, "find_callers_max": 80}` to change
+both for callers. The effective ceiling is at least as high as the configured
+default. When a request exceeds the ceiling, the response reports the original
+`result_limit_requested` and the applied `result_limit`. The serialized response
+budget still applies.
 
 Read-timeout resolution uses a tool-specific configured value, then a built-in tool ceiling where defined, then the configured `default`, then the general built-in ceiling. Output limits constrain serialized responses, not native query memory. See [operating notes](mcp-operating-notes.md#memory-response-limits-and-ownership).
 
