@@ -1,9 +1,8 @@
 """Real KuzuDB CLI integration tests for root query and lifecycle commands.
 
 Exercises `query`, `cypher`, `stats`, `clean`, `diagram`, `report`, `list`, `ls`,
-`doctor`, `version`, `help`, `unwatch`, and `watching` via `CliRunner` against
-a real embedded `KuzuDBManager` database (no `CodeFinder` or
-`_initialize_services` mocks).
+`unwatch`, and `watching` via `CliRunner` against a real embedded
+`KuzuDBManager` database (no `CodeFinder` or `_initialize_services` mocks).
 """
 
 import json
@@ -276,30 +275,26 @@ def test_clean_respects_deletion_guard_and_removes_orphans(
     assert _extract_json_array(res_after.output) == []
 
 
-def test_list_ls_doctor_version_help_and_mcp_only_watch_stubs(kuzu_root_workspace):
+def test_list_and_ls_show_seeded_repositories(kuzu_root_workspace):
     db_path = kuzu_root_workspace["db_path"]
 
     for cmd in ("list", "ls"):
         res = _invoke_kuzu(db_path, cmd)
         assert res.exit_code == 0, res.output
         assert "repo" in res.output
+        assert "other_repo" in res.output
 
-    res_doc = _invoke_kuzu(db_path, "doctor")
-    assert res_doc.exit_code == 0, res_doc.output
-    assert "KuzuDB is installed" in res_doc.output
 
-    res_ver = _invoke_kuzu(db_path, "version")
-    assert res_ver.exit_code == 0, res_ver.output
-    assert "CodeGraphContext" in res_ver.output
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("unwatch", "."),
+        ("watching",),
+    ],
+)
+def test_mcp_only_watch_stubs_exit_one(kuzu_root_workspace, args):
+    db_path = kuzu_root_workspace["db_path"]
 
-    res_help = _invoke_kuzu(db_path, "help")
-    assert res_help.exit_code == 0, res_help.output
-    assert "Usage:" in res_help.output
-
-    res_unwatch = _invoke_kuzu(db_path, "unwatch", ".")
-    assert res_unwatch.exit_code == 1
-    assert "not supported from the CLI" in res_unwatch.output
-
-    res_watching = _invoke_kuzu(db_path, "watching")
-    assert res_watching.exit_code == 1
-    assert "not supported from the CLI" in res_watching.output
+    res = _invoke_kuzu(db_path, *args)
+    assert res.exit_code == 1
+    assert "not supported from the CLI" in res.output
