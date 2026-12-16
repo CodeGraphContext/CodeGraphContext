@@ -5,6 +5,7 @@ import subprocess
 import os
 import sys
 import importlib.util
+import yaml
 
 # Keep this check aligned with runtime backend detection in core/__init__.py.
 KUZU_AVAILABLE = importlib.util.find_spec("kuzu") is not None
@@ -19,7 +20,7 @@ class TestUserJourneys:
     simulating a real user interacting with the installed tool.
     """
 
-    def run_cgc(self, args, cwd=None, db_path=None, env=None):
+    def run_cgc(self, args, cwd=None, db_path=None, env=None, stdin=None):
         """Helper to run cgc cli."""
         cmd = [sys.executable, "-m", "codegraphcontext.cli.main"]
         if db_path:
@@ -28,7 +29,48 @@ class TestUserJourneys:
         run_env = os.environ.copy()
         if env:
             run_env.update(env)
-        return subprocess.run(cmd, capture_output=True, text=True, cwd=cwd, env=run_env)
+        run_env["PYTHONIOENCODING"] = "utf-8"
+        return subprocess.run(cmd, capture_output=True, encoding="utf-8", cwd=cwd, env=run_env, input=stdin)
+
+    def test_named_context_lifecycle(self, tmp_path):
+        project = tmp_path / "project"
+        project.mkdir()
+        env = {
+            "HOME": str(tmp_path),
+            "USERPROFILE": str(tmp_path),
+            "PYTHONPATH": os.pathsep.join(sys.path),
+            "COLUMNS": "200",
+            "TTY_COMPATIBLE": "0",
+        }
+        config = tmp_path / ".codegraphcontext" / "config.yaml"
+
+        cancelled = self.run_cgc(["context", "delete", "demo"], cwd=project, env=env, stdin="\n")
+        assert cancelled.returncode == 0
+        assert not config.exists()
+
+        for args in (["create", "demo"], ["mode", "NAMED"], ["default", "demo"]):
+            result = self.run_cgc(["context", *args], cwd=project, env=env)
+            assert result.returncode == 0, result.stdout + result.stderr
+
+        before = yaml.safe_load(config.read_text(encoding="utf-8"))
+        assert before["mode"] == "named"
+        assert before["default_context"] == "demo"
+        assert "demo" in before["contexts"]
+
+        delete = ["context", "delete", "demo"]
+        cancelled = self.run_cgc(delete, cwd=project, env=env, stdin="n\n")
+        assert cancelled.returncode == 0
+        assert yaml.safe_load(config.read_text(encoding="utf-8")) == before
+
+        deleted = self.run_cgc(delete, cwd=project, env=env, stdin="y\n")
+        assert deleted.returncode == 0
+        after = yaml.safe_load(config.read_text(encoding="utf-8"))
+        assert "demo" not in after["contexts"]
+        assert after["default_context"] == ""
+
+        repeated = self.run_cgc(delete, cwd=project, env=env, stdin="y\n")
+        assert repeated.returncode == 1
+        assert "Context 'demo' not found" in repeated.stdout + repeated.stderr
 
     @pytest.mark.skipif(not KUZU_AVAILABLE, reason="KuzuDB not installed")
     @pytest.mark.slow
