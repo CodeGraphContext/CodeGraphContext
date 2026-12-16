@@ -37,6 +37,46 @@ def find_dead_code(code_finder: CodeFinder, **args) -> Dict[str, Any]:
         return {"error": f"Failed to find dead code: {str(e)}"}
 
 
+def get_repository_map(code_finder: CodeFinder, **args) -> Dict[str, Any]:
+    """Graph-ranked, token-budgeted repository map (#1976).
+
+    Read-only. A read timeout is re-raised so the MCP server can return its
+    uniform timeout error; every other failure is a structured error.
+    """
+    from ..repository_map import (
+        DEFAULT_BUDGET,
+        DEFAULT_MAX_FILES,
+        DEFAULT_MAX_RELATIONSHIPS,
+        DEFAULT_MAX_SYMBOLS,
+        RepositoryMapError,
+        build_repository_map,
+    )
+
+    try:
+        return build_repository_map(
+            code_finder.db_manager,
+            repo_path=args.get("repo_path"),
+            budget=args.get("budget", DEFAULT_BUDGET),
+            focus=args.get("focus"),
+            graph_name=args.get("graph_name"),
+            max_files=args.get("max_files", DEFAULT_MAX_FILES),
+            max_symbols=args.get("max_symbols", DEFAULT_MAX_SYMBOLS),
+            max_relationships=args.get("max_relationships", DEFAULT_MAX_RELATIONSHIPS),
+        )
+    except ReadQueryTimeout:
+        raise
+    except RepositoryMapError as exc:
+        return exc.to_dict()
+    except Exception as exc:  # noqa: BLE001 - the tool must return an error payload, not crash the server
+        backend = getattr(code_finder.db_manager, "get_backend_type", lambda: "unknown")()
+        return {
+            "error": f"Repository map failed on backend {backend}: {exc}",
+            "code": "query_failed",
+            "backend": backend,
+            "hint": "Verify the repository is indexed and the backend supports the relationship types used.",
+        }
+
+
 def calculate_cyclomatic_complexity(code_finder: CodeFinder, **args) -> Dict[str, Any]:
     """Tool to calculate cyclomatic complexity for a given function."""
     function_name = args.get("function_name")
