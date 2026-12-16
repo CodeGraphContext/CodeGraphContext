@@ -95,10 +95,10 @@ def test_portable_embedding_pipeline_and_vector_resolution(manager, monkeypatch)
     class Embedder:
         dim = 2
 
-        def embed_batch(self, texts):
+        def embed_batch(self, texts, batch_size=None):
             return [[1.0, 0.0] if "preferred" in text else [0.0, 1.0] for text in texts]
 
-    monkeypatch.setattr(embeddings, "_get_embedder", lambda *args: Embedder())
+    monkeypatch.setattr(embeddings, "_get_embedder", lambda *args, **kwargs: Embedder())
     with manager.get_driver().session() as session:
         session.run(
             "UNWIND $rows AS row CREATE (:Function {name:'target', path:row.path, "

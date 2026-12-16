@@ -116,6 +116,41 @@ moment you enable it, and the index summary prints an always-visible
 "embeddings were NOT generated: …" line when no embedding backend is
 installed. `pip install fastembed` (or `sentence-transformers`) and re-index.
 
+### Embedding generation is slow or runs out of memory
+Tune the local embedding settings (see `.env.example`):
+
+| Setting | Values | Default |
+|---|---|---|
+| `CGC_EMBEDDING_BATCH_SIZE` | positive integer, max `8192` | `256` |
+| `CGC_EMBEDDING_DEVICE` | `auto`, `cpu`, `cuda`, `cuda:N` | `auto` |
+| `CGC_EMBEDDING_PRECISION` | `float32`, `float16` | `float32` |
+
+- `auto` preserves the backend's own device choice, so existing CPU-only
+  installs behave exactly as before.
+- `CGC_EMBEDDING_DEVICE=cuda` fails with a clear error when CUDA is not
+  available instead of silently falling back. Use `auto` or `cpu` to opt out.
+- `float16` is only applied to sentence-transformers on CUDA. On CPU the value
+  is ignored with a warning and `float32` is kept. fastembed ignores this
+  setting and uses its packed model precision.
+- If a CUDA out-of-memory error occurs during indexing, the pipeline halves the
+  batch size, clears the CUDA cache, and retries that batch.
+
+Optional GPU installs (not part of the base dependencies):
+
+```bash
+# fastembed's ONNX CUDA execution provider (fastembed>=0.4 for device selection)
+pip install fastembed-gpu
+
+# or sentence-transformers with a CUDA-enabled PyTorch build
+pip install sentence-transformers
+# install torch from https://pytorch.org for your CUDA version
+```
+
+Verify device selection with `torch.cuda.is_available()` for
+sentence-transformers, or
+`onnxruntime.get_available_providers()` (expect `CUDAExecutionProvider`) for
+fastembed.
+
 ### `find_functions_by_argument` returns nothing for a type name
 Fixed in 0.6.9 (#1685): it now matches argument *types* (`OrderFilter`) as
 well as parameter names. Re-index once so `arg_types` is populated on the

@@ -1,0 +1,69 @@
+WEBVTT
+
+00:00:00.350 --> 00:00:06.387
+Code Graph Context turns a repository into a graph of files, functions and their
+relationships.
+
+00:00:06.507 --> 00:00:09.537
+Coding assistants can query that graph through MCP.
+
+00:00:10.350 --> 00:00:12.633
+Let's try it on CGC's own source.
+
+00:00:12.753 --> 00:00:14.673
+This is Python three point eleven.
+
+00:00:14.793 --> 00:00:19.827
+Relate is selected automatically, with no database override or server to start.
+
+00:00:22.350 --> 00:00:24.163
+I run the normal index command.
+
+00:00:24.283 --> 00:00:31.494
+It parses one hundred and fifty-five production Python files and writes the connected
+graph to a local Relate directory.
+
+00:00:35.350 --> 00:00:38.251
+Next, I open CGC's browser explorer.
+
+00:00:38.371 --> 00:00:41.806
+This focused view shows the database policy and its callers.
+
+00:00:41.926 --> 00:00:46.641
+Files contain functions, and the call edges connect the code we need to inspect.
+
+00:00:50.350 --> 00:00:55.385
+I can pan and zoom, filter for backend defaults, and open the source beside the graph.
+
+00:00:55.505 --> 00:00:58.257
+Here is the actual policy that selects Relate.
+
+00:01:02.350 --> 00:01:05.699
+A coding assistant uses the same graph through MCP.
+
+00:01:05.819 --> 00:01:08.443
+Here I'm using the local MCP Inspector.
+
+00:01:08.563 --> 00:01:15.091
+I connect Code Graph Context, select relationship analysis, and request the callers of
+default database.
+
+00:01:19.350 --> 00:01:22.955
+The result contains caller scopes, source paths and locations.
+
+00:01:23.075 --> 00:01:29.603
+A call-chain request then traces index through credential loading and the database
+factory to the shared default.
+
+00:01:29.723 --> 00:01:32.155
+These are concrete candidates for code review.
+
+00:01:39.350 --> 00:01:42.657
+Finally, I export an interactive HTML graph.
+
+00:01:42.777 --> 00:01:46.681
+The Relate store stays on disk, so this context survives the session.
+
+00:01:46.801 --> 00:01:50.406
+The repository includes a key-free example and the evidence.
+
