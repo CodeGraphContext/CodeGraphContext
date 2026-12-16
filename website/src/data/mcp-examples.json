@@ -1,0 +1,92 @@
+{
+  "basic": [
+    {
+      "id": "find-function",
+      "title": "Find symbol definitions",
+      "description": "Search indexed symbols and source for 'helper'.",
+      "tool": "find_code",
+      "args": {"query": "helper", "repo_path": "/path/to/project"}
+    },
+    {
+      "id": "find-callers",
+      "title": "Find direct callers",
+      "description": "Find functions that call 'helper' in the selected repository.",
+      "tool": "analyze_code_relationships",
+      "args": {"query_type": "find_callers", "target": "helper", "repo_path": "/path/to/project"}
+    },
+    {
+      "id": "find-callees",
+      "title": "Find what a function calls",
+      "description": "Find calls made by 'foo', scoped to its source file.",
+      "tool": "analyze_code_relationships",
+      "args": {"query_type": "find_callees", "target": "foo", "context": "/path/to/project/module_a.py", "repo_path": "/path/to/project"}
+    },
+    {
+      "id": "find-imports",
+      "title": "Find importers of a module",
+      "description": "Find files importing the 'math' module.",
+      "tool": "analyze_code_relationships",
+      "args": {"query_type": "find_importers", "target": "math", "repo_path": "/path/to/project"}
+    }
+  ],
+  "analysis": [
+    {
+      "id": "complex-functions",
+      "title": "Find the most complex functions",
+      "description": "Review the five highest stored complexity scores.",
+      "tool": "find_most_complex_functions",
+      "args": {"limit": 5, "repo_path": "/path/to/project"}
+    },
+    {
+      "id": "cyclomatic-complexity",
+      "title": "Inspect cyclomatic complexity",
+      "description": "Inspect the stored score for 'process_data'.",
+      "tool": "calculate_cyclomatic_complexity",
+      "args": {"function_name": "process_data", "repo_path": "/path/to/project"}
+    },
+    {
+      "id": "dead-code",
+      "title": "Review unused-code candidates",
+      "description": "Find candidates without indexed callers, excluding matching route decorators.",
+      "tool": "find_dead_code",
+      "args": {"exclude_decorated_with": ["@app.route"], "repo_path": "/path/to/project"}
+    },
+    {
+      "id": "call-chain",
+      "title": "Find a call chain",
+      "description": "Find paths from 'wrapper' to 'helper' with a bounded depth.",
+      "tool": "analyze_code_relationships",
+      "args": {"query_type": "call_chain", "target": "wrapper->helper", "context": "4", "repo_path": "/path/to/project"}
+    }
+  ],
+  "cypher": [
+    {
+      "id": "all-functions",
+      "title": "List function definitions",
+      "description": "Return function names and their stored source locations.",
+      "tool": "execute_cypher_query",
+      "args": {"cypher_query": "MATCH (n:Function) RETURN n.name, n.path, n.line_number LIMIT 50"}
+    },
+    {
+      "id": "all-classes",
+      "title": "List classes",
+      "description": "Return class names and their stored source locations.",
+      "tool": "execute_cypher_query",
+      "args": {"cypher_query": "MATCH (n:Class) RETURN n.name, n.path, n.line_number LIMIT 50"}
+    },
+    {
+      "id": "complexity-query",
+      "title": "Query complexity scores",
+      "description": "Inspect functions above a complexity threshold.",
+      "tool": "execute_cypher_query",
+      "args": {"cypher_query": "MATCH (f:Function) WHERE f.cyclomatic_complexity > 10 RETURN f.name, f.path, f.cyclomatic_complexity LIMIT 20"}
+    },
+    {
+      "id": "import-edges",
+      "title": "Inspect recorded imports",
+      "description": "Inspect File-to-Module import edges and imported names.",
+      "tool": "execute_cypher_query",
+      "args": {"cypher_query": "MATCH (f:File)-[i:IMPORTS]->(m:Module) RETURN f.path, m.name, i.imported_name LIMIT 20"}
+    }
+  ]
+}

@@ -51,6 +51,7 @@ except Exception:
     console = _ConsoleFallback()
 import os
 import yaml
+from codegraphcontext.core.backend_defaults import default_database
 
 
 def _atomic_write_text(path: Path, content: str, *, secure: bool = False) -> None:
@@ -71,7 +72,7 @@ CONFIG_FILE = CONFIG_DIR / ".env"
 
 # Keys that pin embedded DB directories; must not bleed across profiles via local .env
 DB_PATH_ENV_KEYS = frozenset({
-    "FALKORDB_PATH", "FALKORDB_SOCKET_PATH", "KUZUDB_PATH", "LADYBUGDB_PATH",
+    "FALKORDB_PATH", "FALKORDB_SOCKET_PATH", "KUZUDB_PATH", "LADYBUGDB_PATH", "RELATE_PATH",
 })
 
 # Database credential keys (stored in same .env file but not managed as config)
@@ -84,13 +85,14 @@ DATABASE_CREDENTIAL_KEYS = {
 
 # Default configuration values
 DEFAULT_CONFIG = {
-    "DEFAULT_DATABASE": "falkordb",
+    "DEFAULT_DATABASE": default_database(),
     "FALKORDB_PATH": str(CONFIG_DIR / "global" / "db" / "falkordb"),
     "FALKORDB_SOCKET_PATH": str(CONFIG_DIR / "global" / "db" / "falkordb.sock"),
     # Empty selects a deterministic port derived from each embedded DB socket.
     "FALKORDB_PORT": "",
     "LADYBUGDB_PATH": str(CONFIG_DIR / "global" / "db" / "ladybugdb"),
     "KUZUDB_PATH": str(CONFIG_DIR / "global" / "db" / "kuzudb"),
+    "RELATE_PATH": str(CONFIG_DIR / "global" / "db" / "relate"),
     "INDEX_VARIABLES": "true",
     "ALLOW_DB_DELETION": "false",
     "DEBUG_LOGS": "false",
@@ -123,13 +125,15 @@ DEFAULT_CONFIG = {
     # Example: {"find_code": 20, "analyze_code_relationships": 10, "find_dead_code": 30}
     "TOOL_RESULT_LIMITS": "{}",
     # JSON object mapping tool names to per-statement read time ceilings, seconds
-    # (0 = none). Neo4j/Nornic only. Example: {"default": 60, "find_dead_code": 600}
+    # (0 = none). Neo4j/Nornic/Relate. Example: {"default": 60, "find_dead_code": 600}
     "TOOL_QUERY_TIMEOUTS": "{}",
     # Post-indexing resolution phases (default off)
     "ENABLE_INHERIT_RESOLVE": "false",
     "ENABLE_VECTOR_RESOLVE": "false",
     "CGC_EMBEDDING_MODEL": "local",
     "CGC_EMBEDDING_BATCH_SIZE": "256",
+    "CGC_EMBEDDING_DEVICE": "auto",
+    "CGC_EMBEDDING_PRECISION": "float32",
     # Default fuzzy matching behavior for `cgc find name` (overridable per-command with --fuzzy/--no-fuzzy)
     "FUZZY_SEARCH": "true",
     "REDACT_SECRETS": "false",
@@ -149,12 +153,13 @@ DEFAULT_CONFIG = {
 
 # Configuration key descriptions
 CONFIG_DESCRIPTIONS = {
-    "DEFAULT_DATABASE": "Default database backend (neo4j|falkordb|falkordb-remote|kuzudb|nornic|ladybugdb)",
+    "DEFAULT_DATABASE": "Default database backend (neo4j|falkordb|falkordb-remote|kuzudb|nornic|ladybugdb|relate)",
     "FALKORDB_PATH": "Path to FalkorDB database file",
     "FALKORDB_SOCKET_PATH": "Path to FalkorDB Unix socket",
     "FALKORDB_PORT": "Optional FalkorDB port override (empty = per-database port)",
     "LADYBUGDB_PATH": "Path to LadybugDB database directory",
     "KUZUDB_PATH": "Path to KuzuDB database directory",
+    "RELATE_PATH": "Path to Relate persistent database directory",
     "INDEX_VARIABLES": "Index variable nodes in the graph (lighter graph if false)",
     "ALLOW_DB_DELETION": "Allow full database deletion commands",
     "DEBUG_LOGS": "Enable debug logging (for development/troubleshooting)",
@@ -181,7 +186,7 @@ CONFIG_DESCRIPTIONS = {
     "TOOL_RESULT_LIMITS": "JSON object mapping tool names to max result counts, e.g. {\"find_code\": 20, \"analyze_code_relationships\": 10}. Missing keys use built-in defaults.",
     "TOOL_QUERY_TIMEOUTS": (
         "JSON object mapping tool names to the time ceiling, in seconds, of each read query the tool "
-        "runs (Neo4j/Nornic only; the database aborts a statement that runs longer and the tool returns a "
+        "runs (Neo4j/Nornic/Relate; the database aborts a statement that runs longer and the tool returns a "
         "timeout error). Names are MCP tool names, plus export_diagram for `cgc export`. Resolution: the "
         "tool's own entry, else its built-in ceiling (300 s for find_dead_code, generate_report, "
         "get_repository_stats, export_diagram and execute_cypher_query), else \"default\", else 120 s. "
@@ -203,14 +208,17 @@ CONFIG_DESCRIPTIONS = {
         "WHEN TO ENABLE: large codebases (>10K functions) where inheritance alone leaves many ambiguous calls "
         "(tier-7 fallbacks still high after ENABLE_INHERIT_RESOLVE). Also useful for cross-language repos. "
         "PREREQUISITES: (1) fastembed must be installed — run 'pip install fastembed'. "
-        "(2) Neo4j must be the active database (vector index not supported on FalkorDB/KuzuDB). "
+        "(2) Neo4j uses a native vector index; Relate and other backends store embeddings as properties "
+        "and resolve candidates with in-process cosine similarity. "
         "(3) ENABLE_INHERIT_RESOLVE should also be true — vector is a tiebreaker for Phase 5, not a replacement. "
         "COST: Phase 4 takes ~15 min per 50K functions on CPU (first run only; incremental updates are fast). "
         "Embedding model (~40 MB) is downloaded automatically on first use from HuggingFace."
     ),
     "CGC_EMBEDDING_MODEL": (
         "Embedding backend for ENABLE_VECTOR_RESOLVE. "
-        "'local' uses fastembed (BAAI/bge-small-en-v1.5, 384-dim, runs on CPU, no GPU or API key needed). "
+        "'local' uses sentence-transformers all-MiniLM-L6-v2 when installed, otherwise it falls back to "
+        "fastembed BAAI/bge-small-en-v1.5 (384-dim, no API key needed). "
+        "'fastembed' forces the fastembed ONNX backend. "
         "'openai' uses OpenAI text-embedding-3-small (requires OPENAI_API_KEY env var, costs money per token). "
         "'litellm/<provider>/<model>' uses any LiteLLM embedding model, e.g. "
         "litellm/bedrock/amazon.titan-embed-text-v2:0 (requires the litellm extra and that provider's credentials). "
@@ -218,7 +226,18 @@ CONFIG_DESCRIPTIONS = {
     ),
     "CGC_EMBEDDING_BATCH_SIZE": (
         "Number of function texts to embed per batch when ENABLE_VECTOR_RESOLVE=true. "
-        "Larger values are faster but use more RAM. Default: 256. Reduce to 64 if you hit memory errors."
+        "Larger values are faster but use more RAM/VRAM. Must be a positive integer up to 8192. "
+        "Default: 256. Reduce to 64 if you hit memory errors."
+    ),
+    "CGC_EMBEDDING_DEVICE": (
+        "Execution device for local embeddings: 'auto' (default, preserve the backend's own device choice), "
+        "'cpu', 'cuda', or 'cuda:N' for a specific GPU. Explicit CUDA requests fail with a clear error when "
+        "CUDA is not available. No effect on the openai/litellm backends."
+    ),
+    "CGC_EMBEDDING_PRECISION": (
+        "Numeric precision for local sentence-transformers embeddings: 'float32' (default) or 'float16'. "
+        "float16 is only applied on CUDA; requests on CPU warn and keep float32. fastembed ignores this and "
+        "uses its packed model precision."
     ),
     "FUZZY_SEARCH": (
         "Enable fuzzy matching by default for `cgc find name` (true|false). "
@@ -261,7 +280,7 @@ CONFIG_DESCRIPTIONS = {
 
 # Valid values for each config key
 CONFIG_VALIDATORS = {
-    "DEFAULT_DATABASE": ["neo4j", "falkordb", "falkordb-remote", "kuzudb", "nornic", "ladybugdb"],
+    "DEFAULT_DATABASE": ["neo4j", "falkordb", "falkordb-remote", "kuzudb", "nornic", "ladybugdb", "relate"],
     "INDEX_VARIABLES": ["true", "false"],
     "ALLOW_DB_DELETION": ["true", "false"],
     "DEBUG_LOGS": ["true", "false"],
@@ -614,6 +633,24 @@ def validate_config_value(key: str, value: str) -> tuple[bool, Optional[str]]:
         except ValueError:
             return False, "PARALLEL_WORKERS must be a number"
 
+    if key == "CGC_EMBEDDING_BATCH_SIZE":
+        try:
+            batch_size = int(value)
+        except ValueError:
+            return False, "CGC_EMBEDDING_BATCH_SIZE must be a positive integer"
+        if batch_size <= 0 or batch_size > 8192:
+            return False, "CGC_EMBEDDING_BATCH_SIZE must be between 1 and 8192"
+
+    if key == "CGC_EMBEDDING_DEVICE":
+        device = value.lower()
+        if device not in ("auto", "cpu", "cuda"):
+            if not (device.startswith("cuda:") and device[5:].isdigit()):
+                return False, "CGC_EMBEDDING_DEVICE must be auto, cpu, cuda, or cuda:N"
+
+    if key == "CGC_EMBEDDING_PRECISION":
+        if value.lower() not in ("float32", "float16"):
+            return False, "CGC_EMBEDDING_PRECISION must be float32 or float16"
+
     if key == "MAX_TOOL_RESPONSE_TOKENS":
         try:
             limit = int(value)
@@ -671,7 +708,7 @@ def validate_config_value(key: str, value: str) -> tuple[bool, Optional[str]]:
         except Exception as e:
             return False, f"Cannot create log directory: {e}"
     
-    if key in ("FALKORDB_PATH", "FALKORDB_SOCKET_PATH", "LADYBUGDB_PATH", "KUZUDB_PATH"):
+    if key in ("FALKORDB_PATH", "FALKORDB_SOCKET_PATH", "LADYBUGDB_PATH", "KUZUDB_PATH", "RELATE_PATH"):
         # Validate path is writable
         db_path = Path(normalize_config_path(value, absolute=True))
         try:
@@ -880,7 +917,7 @@ VALID_MODES = ["global", "per-repo", "named"]
 class ContextInfo:
     """Metadata for a single named context."""
     name: str
-    database: str = "falkordb"          # neo4j | falkordb | kuzudb
+    database: str = field(default_factory=default_database)
     db_path: str = ""                    # resolved at init if empty
     repos: List[str] = field(default_factory=list)
     cgcignore_path: str = ""            # resolved at init if empty
@@ -919,6 +956,10 @@ def _default_global_db_path(database: str) -> str:
     env_override = os.environ.get("CGC_RUNTIME_DB_PATH")
     if env_override:
         return env_override
+    if database == "relate":
+        custom_path = os.environ.get("RELATE_PATH") or load_config().get("RELATE_PATH")
+        if custom_path:
+            return normalize_config_path(custom_path, absolute=True)
     if database == "falkordb":
         custom_path = load_config().get("FALKORDB_PATH")
         if custom_path:
@@ -1093,7 +1134,7 @@ def resolve_context(
         local_cgc.mkdir(parents=True, exist_ok=True)
         (local_cgc / "db").mkdir(exist_ok=True)
 
-        inherited_db = load_config().get("DEFAULT_DATABASE", "falkordb")
+        inherited_db = load_config().get("DEFAULT_DATABASE", default_database())
 
         # Copy global .env into local context for easy per-repo tweaking.
         # Guard against the self-copy case: when cwd is the home directory,
@@ -1121,7 +1162,7 @@ def resolve_context(
         local_db = (
             os.environ.get("CGC_RUNTIME_DB_TYPE")
             or os.environ.get("DEFAULT_DATABASE")
-            or load_config().get("DEFAULT_DATABASE", "falkordb")
+            or load_config().get("DEFAULT_DATABASE", default_database())
         )
         if local_yaml.exists():
             try:
@@ -1160,7 +1201,7 @@ def resolve_context(
     if cfg.mode == "named":
         ctx_name = cfg.default_context
         ctx = cfg.contexts.get(ctx_name) if ctx_name else None
-        db = ctx.database if ctx else "falkordb"
+        db = ctx.database if ctx else load_config().get("DEFAULT_DATABASE", default_database())
         db_path = ctx.db_path if ctx else _default_db_path(ctx_name, db) if ctx_name else ""
         if not db_path:
             # No default context set — fall through to global
@@ -1180,7 +1221,7 @@ def resolve_context(
             )
 
     # --- 4. Global fallback ---
-    db = os.getenv("CGC_RUNTIME_DB_TYPE") or load_config().get("DEFAULT_DATABASE", "falkordb")
+    db = os.getenv("CGC_RUNTIME_DB_TYPE") or load_config().get("DEFAULT_DATABASE", default_database())
     return ResolvedContext(
         mode="global",
         context_name="",
@@ -1196,10 +1237,11 @@ def resolve_context(
 
 def create_context(
     name: str,
-    database: str = "falkordb",
+    database: Optional[str] = None,
     db_path: Optional[str] = None,
 ) -> bool:
     """Create a new named context. Returns True on success."""
+    database = database or get_config_value("DEFAULT_DATABASE") or default_database()
     cfg = load_context_config()
     if name in cfg.contexts:
         console.print(f"[yellow]Context '{name}' already exists.[/yellow]")

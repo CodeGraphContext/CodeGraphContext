@@ -1,5 +1,7 @@
 # 🏗️ CodeGraphContext (CGC)
 
+> Community translation; this text can trail the current implementation. For current commands, backend defaults, and language coverage, use the [English README](../../README.md) and [documentation](https://codegraphcontext.github.io/). Translation updates are welcome.
+
 **코드 저장소를 AI 에이전트가 쿼리할 수 있는 그래프로 변환합니다.**
 
 🌐 **언어:**

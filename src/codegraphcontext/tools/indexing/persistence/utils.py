@@ -13,11 +13,11 @@ def get_backend_type(driver: Any, db_manager: Any = None) -> str:
 def execute_write_operation(driver: Any, backend: str, work_fn: callable) -> Any:
     """Execute a database write operation with full transaction and retry support.
     
-    For Neo4j/Nornic, utilizes managed transactions (execute_write or write_transaction)
-    to automatically retry on transient errors and group all operations in a single block.
+    Neo4j/Nornic use managed transactions with their driver's retry policy.
+    Relate groups the callback atomically on its connection-owning thread.
     For other backends (e.g. KuzuDB, FalkorDB), passes through the standard session.
     """
-    if backend in ("neo4j", "nornic"):
+    if backend in ("neo4j", "nornic", "relate"):
         with driver.session() as session:
             # Prefer execute_write (Neo4j driver 5+), fallback to write_transaction (<5)
             if hasattr(session, "execute_write"):
@@ -33,7 +33,7 @@ def execute_write_operation(driver: Any, backend: str, work_fn: callable) -> Any
 
 def execute_read_operation(driver: Any, backend: str, work_fn: callable) -> Any:
     """Execute a database read operation utilizing managed read transactions where supported."""
-    if backend in ("neo4j", "nornic"):
+    if backend in ("neo4j", "nornic", "relate"):
         with driver.session() as session:
             if hasattr(session, "execute_read"):
                 return session.execute_read(work_fn)

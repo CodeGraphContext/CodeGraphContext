@@ -1,108 +1,76 @@
 # The Code Graph Model
 
-CodeGraphContext models codebase structures as a directed, attributed **Property Graph**. By mapping files, modules, classes, and functions to distinct nodes, and their interactions to directed edges, the engine provides a semantic representation of your code.
+CGC stores a directed property graph. The indexing writers and embedded schema define its labels, properties, and relationships. Language-specific parsers populate different subsets; a declared label does not mean every language emits it.
 
----
+## Code nodes
 
-## 1. Node Types & Attributes
+| Label | Meaning | Common stored properties |
+| --- | --- | --- |
+| `Repository` | Indexed source root | `path` (absolute), `name`, `is_dependency`, `indexed_at`, `commit_hash` |
+| `Directory` | Directory in the source tree | `path` (absolute), `name` |
+| `File` | Indexed source file | `path` (absolute), `relative_path`, `name`, `language`, `package_name`, `is_dependency` |
+| `Module` | Import namespace or module specifier | `name`, `lang`, `full_import_name`, `path` when available |
+| `Function` | Function, method, or language-specific callable | `name`, `path`, `line_number`, `end_line`, `occurrence_index`, `lang`, `cyclomatic_complexity`, `args`, `arg_types`, `decorators`, `source`, `docstring` |
+| `Class` | Class-like declaration | `name`, `path`, `line_number`, `end_line`, `occurrence_index`, `lang`, `decorators`, `node_type` |
+| `Variable` | Stored binding or assignment | `name`, `path`, `line_number`, `value`, `context`, `lang` |
+| `Parameter` | Function parameter | `name`, `path`, `function_line_number` |
 
-Nodes represent physical files or structural syntax declarations. Each node has a set of attribute properties.
+Other language-specific labels include `Trait`, `Interface`, `Macro`, `Struct`, `Enum`, `EnumMember`, `Union`, `Record`, `Property`, `Annotation`, `Mixin`, `Extension`, and `Object`. External references can use `ExternalClass`.
 
-### Structural Code Nodes
+Use **`line_number`**, **`lang`**, and **`cyclomatic_complexity`** when querying function nodes. `File` uses `language`. These are different properties; `start_line`, `language` on a function, or `complexity` are not substitutes. Source and optional properties may be absent or empty, depending on indexing settings and language coverage.
 
-#### `Repository`
-The root node representing the indexed codebase workspace.
-- `path`: The absolute file path to the repository directory.
-- `name`: The directory name of the repository.
+File identity is its absolute `path`. Function and class identity includes `(name, path, line_number, occurrence_index)`, so distinct declarations on one line can remain separate. Embedded engines derive a `uid` for positional entities. These IDs can change when source files move or lines are inserted.
 
-#### `File`
-Represents a source code file on disk.
-- `path`: The path relative to the repository root.
-- `language`: The resolved language parser type (e.g., `python`, `typescript`, `java`).
-- `hash`: SHA-256 hash of the file contents for tracking changes.
+## Relationships
 
-#### `Module`
-A namespace or package boundary (e.g., a Python module, Java package, Go package).
-- `name`: The full qualified import path of the module.
+| Relationship | Typical direction | Meaning |
+| --- | --- | --- |
+| `CONTAINS` | Repository → Directory/File; File/Class → declaration | Physical or lexical containment |
+| `IMPORTS` | File → Module | Import recorded from the importing source file |
+| `CALLS` | Callable → resolved target | Resolved invocation, with call-site metadata |
+| `HEURISTIC_CALLS` | Callable → inferred target | Lower-confidence inference where emitted |
+| `INHERITS` | Class-like declaration → base | Inheritance |
+| `IMPLEMENTS`, `INCLUDES`, `EMBEDS` | Declaration → related type | Interfaces, mixins, or composition, depending on language |
+| `HAS_PARAMETER` | Function → Parameter | Parameter membership |
+| `DECORATED_BY` | Declaration → annotation/decorator target | Resolved decoration, where supported |
+| `PARTIAL_OF`, `PART_OF`, `METACLASS`, `COMPANION_OF` | Language-specific declaration pairs | Partial declarations and structural relationships |
 
-#### `Class`
-Object-oriented class declarations.
-- `name`: The class identifier name.
-- `path`: The relative file path containing the class.
-- `start_line` / `end_line`: The line coordinates in the source file.
+`IMPORTS` is primarily **File → Module**, not a general File → File dependency graph. Import edges are keyed by `line_number` and `imported_name` and can store `alias`, `full_import_name`, and `lang`. A recursive `(:File)-[:IMPORTS*]->(:File)` query therefore does not describe the normal import model.
 
-#### `Function`
-Methods, functions, or subroutines.
-- `name`: The function identifier name.
-- `path`: The relative file path containing the definition.
-- `signature`: The full function parameters and return type signature (if declared).
-- `docstring`: Extracted comments and docstrings.
-- `complexity`: Computed cyclomatic complexity score.
-- `start_line` / `end_line`: Source file line coordinates.
+## Framework, build, and datasource metadata
 
----
+Spring beans and HTTP endpoints are properties on normal `Class` and `Function` nodes: for example, `spring_stereotype`, `request_mapping_prefix`, `http_method`, and `http_path`. They are not separate `SpringBean` or `SpringEndpoint` node labels. Framework passes can add `INJECTS`, `PROVIDES_BEAN`, and `EXPOSES_ENDPOINT` relationships.
 
-### External Integration & Framework Nodes
+Build metadata uses `MavenModule`, `GradleModule`, and `ExternalLibrary`, with relationships such as `MODULE_DEPENDS_ON`, `USES_LIBRARY`, `CHILD_MODULE`, and `FILE_BELONGS_TO`.
 
-#### `SpringBean` (Java Spring Framework)
-Java classes decorated with Spring stereotype annotations (e.g., `@Component`, `@Service`, `@Repository`, `@Controller`).
-- `bean_name`: The resolved identifier of the bean.
-- `scope`: The scope of the bean lifecycle (singleton, prototype).
-- `stereotype`: The annotation label type.
+Datasource ingestion writes `Datasource`, `DbTable`, `DbColumn`, and `RedisKeyPattern` nodes. Tables connect to columns through **`HAS_COLUMN`**, and storage entities connect to their datasource through **`STORED_IN`**. Supported Java ORM and query extraction can add Class → DbTable `MAPS_TO` and Function → DbTable `READS`/`WRITES` edges. Ingesting a live schema alone does not infer all code-to-storage relationships. See the [datasource guide](../guides/datasource-indexing.md).
 
-#### `SpringEndpoint` (Java Spring REST)
-HTTP REST controller mappings (e.g., `@GetMapping`, `@PostMapping`).
-- `path`: The mapped HTTP endpoint URI pattern.
-- `method`: The HTTP method (GET, POST, PUT, DELETE).
-- `controller_class`: The class containing the handler definition.
+## Query examples
 
-#### `DbTable` (Datasource Schemas)
-Database tables imported from SQL schemas.
-- `name`: Table identifier name.
-- `schema`: The parent database schema/catalog name.
+```cypher
+MATCH (caller:Function)-[:CALLS]->(callee:Function)
+WHERE callee.name = 'calculate_total'
+RETURN caller.name, caller.path, caller.line_number
+LIMIT 20
+```
 
-#### `DbColumn` (Datasource Schemas)
-Columns inside a database table.
-- `name`: Column name.
-- `data_type`: SQL data type declaration.
-- `is_primary_key` / `is_foreign_key`: Boolean constraints.
-
-#### `RedisKeyPattern` (NoSQL Schemas)
-Patterns representing keys in Redis cache databases.
-- `pattern`: The key naming pattern (e.g., `user:{id}:profile`).
-- `data_type`: Redis data structure (string, hash, list, set).
-
----
-
-## 2. Directed Relationship Edges
-
-Edges represent structural nesting, import linkages, or execution calls.
-
-| Edge Type | Source Node | Target Node | Semantics / Description |
-| :--- | :--- | :--- | :--- |
-| **`CONTAINS`** | `Repository` / `File` / `Class` | `File` / `Class` / `Function` | Models physical nesting and scope containment (e.g., File contains Function). |
-| **`IMPORTS`** | `File` | `Module` / `File` | Models dependency import linkages (e.g., `import os` or `from models import User`). |
-| **`CALLS`** | `Function` | `Function` | Models execution paths: the source function invokes the target function. |
-| **`INHERITS`** | `Class` | `Class` | Models object inheritance hierarchy (superclass links). |
-| **`IMPLEMENTS`** | `Class` | `Class` | Models implementation of interfaces or abstract classes. |
-| **`MAPS_TO`** | `SpringEndpoint` | `Function` | Links a REST endpoint URI handler to its target controller method. |
-| **`READS`** | `Function` | `DbTable` / `DbColumn` / `RedisKeyPattern` | Identifies that the function queries or fetches data from the datasource node. |
-| **`WRITES`** | `Function` | `DbTable` / `DbColumn` / `RedisKeyPattern` | Identifies that the function inserts, updates, or deletes data in the datasource node. |
-
----
-
-## 3. Polyglot Schema Example
-
-Below is a conceptual schema illustrating how a Java Spring Controller is parsed, linking REST requests down to database tables:
+```cypher
+MATCH (f:Function)
+WHERE f.cyclomatic_complexity > 10
+RETURN f.name, f.path, f.cyclomatic_complexity
+ORDER BY f.cyclomatic_complexity DESC
+LIMIT 20
+```
 
 ```mermaid
-graph TD
-    rep[Repository] -->|CONTAINS| file[UserController.java]
-    file -->|CONTAINS| cls[UserController Class]
-    cls -->|CONTAINS| fn[getUserDetails Method]
-    
-    endpoint[SpringEndpoint: GET /users/profile] -->|MAPS_TO| fn
-    fn -->|CALLS| repo_fn[UserRepository.findById Method]
-    repo_fn -->|READS| table[DbTable: users]
-    table -->|CONTAINS| col[DbColumn: user_id]
+flowchart TD
+    file["File"] -->|CONTAINS| fn["Function"]
+    file -->|IMPORTS| mod["Module"]
+    fn -->|CALLS| callee["Function"]
+    fn -->|READS| table["DbTable"]
+    table -->|HAS_COLUMN| col["DbColumn"]
 ```
+
+The storage relationship in this example requires a supported datasource mapping. It is not emitted for every function.
+
+For implementation details, see the [semantic contract](https://github.com/CodeGraphContext/CodeGraphContext/blob/main/src/codegraphcontext/tools/indexing/schema_contract.py), [embedded schema](https://github.com/CodeGraphContext/CodeGraphContext/blob/main/src/codegraphcontext/core/embedded_schema.py), and [persistence writers](https://github.com/CodeGraphContext/CodeGraphContext/blob/main/src/codegraphcontext/tools/indexing/persistence/writer.py). Backend query dialects and property support vary; see [operating notes](../reference/mcp-operating-notes.md).

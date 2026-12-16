@@ -10,6 +10,7 @@ backend name is not evidence that fallback did not occur.
 
 | Area | Acceptance needed |
 | --- | --- |
+| Relate | Confirm native wheel support, persistent reopen, single-writer/read-only snapshot behavior, and statement timeouts. Default on Windows and Python 3.10/3.11; see the [Relate guide](../guides/relate.md). |
 | Kuzu / Ladybug | Real engine tests, adequate pool, property/query parity and clean reopen. Run their native test matrices in separate processes; loading both extensions in one process can collide. |
 | FalkorDB Lite / remote | Confirm the actual engine and service lifecycle; fallback results do not establish independent parity. |
 | Neo4j / other remote engines | Live service, driver/auth/TLS and backend-specific feature tests. |
@@ -50,17 +51,21 @@ minimums or a backend ranking. Record source shape, pool, engine and RSS on
 failure. Prefer bounded depth and scoped queries; output limits do not limit
 native intermediate memory.
 
-Use one owner for an embedded store. Do not run independent CLI/gateway owners
-against the same native database path. Stop watching, finish jobs, drain
-sessions, and close cleanly before transferring ownership. Native corruption
+Use one writer for an embedded store. Relate permits pure-read CLI snapshots
+beside its writer; each snapshot reflects committed state at open time. Kuzu
+and Ladybug require one owning process for their store. Stop watching, finish
+jobs, drain sessions, and close cleanly before transferring ownership. Native corruption
 needs preserved database/WAL evidence and engine diagnostics; do not make
 automatic deletion/reindex the only recovery path. A passing retry does not
 explain an earlier intermittent failure.
 
-Job cancellation, Python task cancellation, database transaction cancellation
-and process termination are different mechanisms. End-to-end cooperative
-cancellation and query timeout guarantees are not established for every path.
-Graceful shutdown can wait for indexing to finish; it is not forced cancellation.
+The core `JobManager.cancel_job(job_id)` API requests cooperative cancellation
+of full Tree-sitter/SCIP jobs. It does not add an MCP tool or HTTP cancellation
+endpoint. A running native parse, write, embedding batch, or SCIP subprocess
+finishes before the job becomes quiescent; already committed changes remain.
+Python task/future cancellation, database timeouts, and process termination are
+different mechanisms. See the [cancellation contract](https://github.com/CodeGraphContext/CodeGraphContext/blob/main/docs/INDEXING_CANCELLATION.md).
+Graceful shutdown can wait for work; it is not forced cancellation.
 
 ## Paths, secrets and graph identity
 

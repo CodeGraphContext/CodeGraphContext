@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 from ..core.read_timeout import ReadQueryTimeout, read_driver
 from ..utils.path_ignore import cypher_path_not_under_ignore_dirs
 from ..utils.repo_path import repository_directory_prefix
-from ..utils.tool_limits import get_tool_result_limit
+from ..utils.tool_limits import get_tool_result_limit, resolve_relationship_result_limit
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +33,16 @@ def _sanitize_edit_distance(value) -> int:
         return max(0, min(2, int(value)))
     except (TypeError, ValueError, OverflowError):
         return 2
+
+
+def _cypher_str(value: str) -> str:
+    """Escape a string for safe embedding in a Cypher single-quoted literal."""
+    return (
+        value.replace("\\", "\\\\")
+        .replace("'", "\\'")
+        .replace("\n", "\\n")
+        .replace("\r", "\\r")
+    )
 
 
 def _lucene_query(text: str, edit_distance: Optional[int] = None, field: str = '') -> str:
@@ -291,8 +301,8 @@ class CodeFinder:
         """Read driver for the active graph (set via graph_name params), or default.
 
         CodeFinder only reads. On Neo4j/Nornic every statement carries the
-        current tool's time ceiling (core/read_timeout.py); other backends get
-        the manager's driver unchanged.
+        current tool's time ceiling (core/read_timeout.py). Relate uses its
+        native statement timeout; other backends keep their existing driver.
         """
         return read_driver(self.db_manager, self._graph_context.get())
 
@@ -758,6 +768,8 @@ class CodeFinder:
     
     def find_functions_by_argument(self, argument_name: str, path: Optional[str] = None, repo_path: Optional[str] = None, limit: Optional[int] = None) -> List[Dict]:
         """Find functions that take a specific argument name or type."""
+        if path:
+            path = Path(path).resolve().as_posix()
         repo_path = self._repo_path_prefix(repo_path)
         with self.driver.session() as session:
             path_filter = "AND f.path = $path" if path else ""
@@ -783,7 +795,7 @@ class CodeFinder:
                 RETURN DISTINCT f.name AS function_name, f.path AS path,
                        f.line_number AS line_number, f.docstring AS docstring,
                        f.is_dependency AS is_dependency
-                ORDER BY is_dependency ASC, path, line_number
+                ORDER BY is_dependency ASC, path, line_number, function_name, docstring
                 {limit_clause}
             """
             result = session.run(query, **params)
@@ -791,6 +803,8 @@ class CodeFinder:
 
     def find_functions_by_decorator(self, decorator_name: str, path: Optional[str] = None, repo_path: Optional[str] = None, limit: Optional[int] = None) -> List[Dict]:
         """Find functions that have a specific decorator applied to them."""
+        if path:
+            path = Path(path).resolve().as_posix()
         repo_path = self._repo_path_prefix(repo_path)
         with self.driver.session() as session:
             repo_filter = "AND f.path STARTS WITH $repo_path" if repo_path else ""
@@ -805,7 +819,7 @@ class CodeFinder:
                     WHERE f.path = $path AND $decorator_name IN f.decorators {repo_filter}
                     RETURN f.name AS function_name, f.path AS path, f.line_number AS line_number,
                            f.docstring AS docstring, f.is_dependency AS is_dependency, f.decorators AS decorators
-                    ORDER BY f.is_dependency ASC, f.path, f.line_number
+                    ORDER BY is_dependency ASC, path, line_number, function_name, docstring
                     {limit_clause}
                 """
                 result = session.run(query, **params)
@@ -815,7 +829,7 @@ class CodeFinder:
                     WHERE $decorator_name IN f.decorators {repo_filter}
                     RETURN f.name AS function_name, f.path AS path, f.line_number AS line_number,
                            f.docstring AS docstring, f.is_dependency AS is_dependency, f.decorators AS decorators
-                    ORDER BY f.is_dependency ASC, f.path, f.line_number
+                    ORDER BY is_dependency ASC, path, line_number, function_name, docstring
                     {limit_clause}
                 """
                 result = session.run(query, **params)
@@ -835,40 +849,43 @@ class CodeFinder:
             if path:
                 params["path"] = path
                 result = session.run(f"""
-                    MATCH (caller)-[call:CALLS|HEURISTIC_CALLS]->(target {{name: $function_name, path: $path}})
+                    MATCH (caller)-[call_edge:CALLS|HEURISTIC_CALLS]->(target {{name: $function_name, path: $path}})
                     WHERE (target:Function OR target:Class) AND (caller:Function OR caller:Class OR caller:File) {repo_filter}
                     OPTIONAL MATCH (caller_file:File)-[:CONTAINS]->(caller)
-                    RETURN DISTINCT
+                    RETURN
                         caller.name as caller_function,
                         COALESCE(caller.path, caller_file.path) as caller_file_path,
                         caller.line_number as caller_line_number,
-                        call.line_number as call_line_number,
-                        call.args as call_args,
+                        call_edge.line_number as call_line_number,
+                        call_edge.args as call_args,
                         caller.is_dependency as caller_is_dependency,
-                        target.path as target_file_path
-                ORDER BY caller_is_dependency ASC, caller_file_path, caller_line_number
+                        target.path as target_file_path,
+                        min(call_edge.args_key) as call_args_key
+                    ORDER BY caller_is_dependency ASC, caller_file_path, caller_line_number,
+                             caller_function, target_file_path, call_line_number, call_args_key
                     {limit_clause}
                 """, **params)
-                
-                results = result.data()
             else:
                 result = session.run(f"""
-                    MATCH (caller)-[call:CALLS|HEURISTIC_CALLS]->(target {{name: $function_name}})
+                    MATCH (caller)-[call_edge:CALLS|HEURISTIC_CALLS]->(target {{name: $function_name}})
                     WHERE (target:Function OR target:Class) AND (caller:Function OR caller:Class OR caller:File) {repo_filter}
                     OPTIONAL MATCH (caller_file:File)-[:CONTAINS]->(caller)
-                    RETURN DISTINCT
+                    RETURN
                         caller.name as caller_function,
                         COALESCE(caller.path, caller_file.path) as caller_file_path,
                         caller.line_number as caller_line_number,
-                        call.line_number as call_line_number,
-                        call.args as call_args,
+                        call_edge.line_number as call_line_number,
+                        call_edge.args as call_args,
                         caller.is_dependency as caller_is_dependency,
-                        target.path as target_file_path
-                ORDER BY caller_is_dependency ASC, caller_file_path, caller_line_number
+                        target.path as target_file_path,
+                        min(call_edge.args_key) as call_args_key
+                    ORDER BY caller_is_dependency ASC, caller_file_path, caller_line_number,
+                             caller_function, target_file_path, call_line_number, call_args_key
                     {limit_clause}
                 """, **params)
-                results = result.data()
-            
+            results = result.data()
+            for row in results:
+                row.pop("call_args_key", None)
             return results
     
     def what_does_function_call(self, function_name: str, path: Optional[str] = None, repo_path: Optional[str] = None, limit: Optional[int] = None) -> List[Dict]:
@@ -885,42 +902,48 @@ class CodeFinder:
                 params["absolute_file_path"] = absolute_file_path
                 result = session.run(f"""
                     MATCH (caller:Function {{name: $function_name, path: $absolute_file_path}})
-                    MATCH (caller)-[call:CALLS|HEURISTIC_CALLS]->(called)
+                    MATCH (caller)-[call_edge:CALLS|HEURISTIC_CALLS]->(called)
                     WHERE (called:Function OR called:Class)
                       AND (called.path STARTS WITH $repo_path OR $repo_path IS NULL)
                     OPTIONAL MATCH (called_file:File)-[:CONTAINS]->(called)
-                    RETURN DISTINCT
+                    RETURN
                         called.name as called_function,
                         called.path as called_file_path,
                         called.line_number as called_line_number,
                         called.docstring as called_docstring,
                         called.is_dependency as called_is_dependency,
-                        call.line_number as call_line_number,
-                        call.args as call_args,
-                        call.full_call_name as full_call_name
-                    ORDER BY called_is_dependency ASC, called_function
+                        call_edge.line_number as call_line_number,
+                        call_edge.args as call_args,
+                        call_edge.full_call_name as full_call_name,
+                        min(call_edge.args_key) as call_args_key
+                    ORDER BY called_is_dependency ASC, called_function, called_file_path, called_line_number,
+                             call_line_number, full_call_name, called_docstring, call_args_key
                     {limit_clause}
                 """, **params)
             else:
                 result = session.run(f"""
-                    MATCH (caller:Function {{name: $function_name}})-[call:CALLS|HEURISTIC_CALLS]->(called)
+                    MATCH (caller:Function {{name: $function_name}})-[call_edge:CALLS|HEURISTIC_CALLS]->(called)
                     WHERE (called:Function OR called:Class)
                       AND (called.path STARTS WITH $repo_path OR $repo_path IS NULL)
                     OPTIONAL MATCH (called_file:File)-[:CONTAINS]->(called)
-                    RETURN DISTINCT
+                    RETURN
                         called.name as called_function,
                         called.path as called_file_path,
                         called.line_number as called_line_number,
                         called.docstring as called_docstring,
                         called.is_dependency as called_is_dependency,
-                        call.line_number as call_line_number,
-                        call.args as call_args,
-                        call.full_call_name as full_call_name
-                    ORDER BY called_is_dependency ASC, called_function
+                        call_edge.line_number as call_line_number,
+                        call_edge.args as call_args,
+                        call_edge.full_call_name as full_call_name,
+                        min(call_edge.args_key) as call_args_key
+                    ORDER BY called_is_dependency ASC, called_function, called_file_path, called_line_number,
+                             call_line_number, full_call_name, called_docstring, call_args_key
                     {limit_clause}
                 """, **params)
-            
-            return result.data()
+            results = result.data()
+            for row in results:
+                row.pop("call_args_key", None)
+            return results
     
     def who_imports_module(self, module_name: str, repo_path: Optional[str] = None, limit: Optional[int] = None) -> List[Dict]:
         """Find what files import a specific module using IMPORTS relationships"""
@@ -947,7 +970,7 @@ class CodeFinder:
                     file.is_dependency AS file_is_dependency,
                     repo.name AS repository_name,
                     imports
-                ORDER BY file_is_dependency ASC, path
+                ORDER BY file_is_dependency ASC, path, repository_name, file_name, file_relative_path
                 {limit_clause}
             """, **params)
             
@@ -984,7 +1007,8 @@ class CodeFinder:
                     var.value as variable_value,
                     var.context as variable_context,
                     COALESCE(container.is_dependency, file.is_dependency, false) as is_dependency
-                ORDER BY is_dependency ASC, path, variable_line_number
+                ORDER BY is_dependency ASC, path, variable_line_number, container_line_number,
+                         container_type, container_name, variable_context, variable_value
                 {limit_clause}
             """, **params)
             
@@ -1078,7 +1102,8 @@ class CodeFinder:
                     func.docstring as function_docstring,
                     func.is_dependency as is_dependency,
                     file.name as file_name
-                ORDER BY is_dependency ASC, class_name
+                ORDER BY is_dependency ASC, class_name, class_file_path, function_line_number,
+                         file_name, function_docstring
                 {limit_clause}
             """, **params)
             
@@ -1101,11 +1126,17 @@ class CodeFinder:
             exclude_decorated_with = []
 
         with self.driver.session() as session:
+            params: Dict[str, Any] = {}
+            if repo_path:
+                params["repo_path"] = repo_path
             repo_filter = "AND func.path STARTS WITH $repo_path" if repo_path else ""
             decorator_filter = ""
             if exclude_decorated_with:
+                # Keep string literals rather than $params inside ANY(...):
+                # KùzuDB and LadybugDB crash in parsed_parameter_expression.h
+                # when binding parameters inside list predicates.
                 any_conditions = " AND ".join(
-                    f"NOT ANY(d IN func.decorators WHERE d CONTAINS '{p.replace(chr(39), chr(39)+chr(39))}')"
+                    f"NOT ANY(d IN func.decorators WHERE d CONTAINS '{_cypher_str(p)}')"
                     for p in exclude_decorated_with
                 )
                 decorator_filter = f"AND {any_conditions}"
@@ -1148,10 +1179,6 @@ class CodeFinder:
                     file.name as file_name
                 ORDER BY func.path, func.line_number
             """
-
-            params = {}
-            if repo_path:
-                params["repo_path"] = repo_path
 
             result = session.run(query, **params)
             rows = result.data()
@@ -1277,172 +1304,29 @@ class CodeFinder:
             edges = edges[:limit]
         return {"edges": edges, "total_count": total, "truncated": truncated}
 
-    @staticmethod
-    def _call_path_edges(rows: List[Dict]) -> List[Dict]:
-        """Flatten bounded call paths without backend-specific list indexing."""
-        edges = []
-        seen = set()
-        for row in rows:
-            nodes = row["path_nodes"]
-            names = [getattr(node, "properties", node).get("name") for node in nodes]
-            paths = [getattr(node, "properties", node).get("path") for node in nodes]
-            lines = [getattr(rel, "properties", rel).get("line_number") for rel in row["rels"]]
-            for i, line in enumerate(lines):
-                key = (names[i], paths[i], names[i + 1], paths[i + 1], line)
-                if key in seen:
-                    continue
-                seen.add(key)
-                edges.append(dict(zip(
-                    ("caller_name", "caller_path", "callee_name", "callee_path", "line"), key,
-                )))
-                if len(edges) == 500:
-                    return edges
-        return edges
-
     def find_all_callers(self, function_name: str, path: Optional[str] = None, repo_path: Optional[str] = None, depth: int = 3) -> List[Dict]:
-        """Find direct/indirect callers of a function or class constructor."""
-        if path:
-            path = Path(path).as_posix()
-        repo_path = self._repo_path_prefix(repo_path)
-        depth = _sanitize_depth(depth)
-        repo_filter = "AND caller.path STARTS WITH $repo_path" if repo_path else ""
-        path_filter = "AND target.path = $path" if path else ""
+        from .bounded_calls import CallTraversal, traversal_budget
         with self.driver.session() as session:
-            result = session.run(f"""
-                MATCH p = (caller:Function)-[:CALLS|HEURISTIC_CALLS*1..{depth}]->(target)
-                WHERE (target:Function OR target:Class)
-                  AND target.name = $function_name {path_filter} {repo_filter}
-                RETURN nodes(p) AS path_nodes, relationships(p) AS rels
-                LIMIT 500
-            """, function_name=function_name, path=path, repo_path=repo_path)
-            return self._call_path_edges(result)
+            return CallTraversal(session, self._repo_path_prefix(repo_path), min(500, traversal_budget())).transitive(
+                function_name, Path(path).as_posix() if path else None, True, _sanitize_depth(depth))
 
     def find_all_callees(self, function_name: str, path: Optional[str] = None, repo_path: Optional[str] = None, depth: int = 3) -> List[Dict]:
-        """Find direct/indirect function and class-constructor callees."""
-        if path:
-            path = Path(path).as_posix()
-        repo_path = self._repo_path_prefix(repo_path)
-        depth = _sanitize_depth(depth)
-        repo_filter = "AND callee.path STARTS WITH $repo_path" if repo_path else ""
-        path_filter = "AND caller.path = $path" if path else ""
+        from .bounded_calls import CallTraversal, traversal_budget
         with self.driver.session() as session:
-            result = session.run(f"""
-                MATCH p = (caller:Function {{name: $function_name}})-[:CALLS|HEURISTIC_CALLS*1..{depth}]->(callee)
-                WHERE (callee:Function OR callee:Class) {path_filter} {repo_filter}
-                RETURN nodes(p) AS path_nodes, relationships(p) AS rels
-                LIMIT 500
-            """, function_name=function_name, path=path, repo_path=repo_path)
-            return self._call_path_edges(result)
+            return CallTraversal(session, self._repo_path_prefix(repo_path), min(500, traversal_budget())).transitive(
+                function_name, Path(path).as_posix() if path else None, False, _sanitize_depth(depth))
 
     def find_function_call_chain(self, start_function: str, end_function: str, max_depth: int = 5, start_file: Optional[str] = None, end_file: Optional[str] = None, repo_path: Optional[str] = None, limit: Optional[int] = None) -> List[Dict]:
         """Find call chains between two functions"""
+        from .bounded_calls import CallTraversal, traversal_budget
+
         if start_file:
             start_file = Path(start_file).resolve().as_posix()
         if end_file:
             end_file = Path(end_file).resolve().as_posix()
-        repo_path = self._repo_path_prefix(repo_path)
         with self.driver.session() as session:
-            # Kùzu/Ladybug lists use one-based indexes; Neo4j/FalkorDB use zero-based indexes.
-            backend = getattr(self.db_manager, "get_backend_type", lambda: "neo4j")()
-            path_end_index = (
-                "size(func_nodes)"
-                if backend in {"kuzudb", "ladybugdb"}
-                else "size(func_nodes)-1"
-            )
-
-            # Build match clauses based on whether files are specified
-            start_props = "{name: $start_function" + (", path: $start_file}" if start_file else "}")
-            end_props = "{name: $end_function" + (", path: $end_file}" if end_file else "}")
-
-            # KùzuDB-compatible: Use anonymous end node and filter
-            repo_filter = "WHERE 1=1 AND (start.path IS NULL OR start.path STARTS WITH $repo_path) AND (end_target.path IS NULL OR end_target.path STARTS WITH $repo_path)" if repo_path else ""
-            limit_clause = "LIMIT $limit" if limit is not None else ""
-            query = f"""
-                MATCH (start:Function {start_props}), (end_target:Function {end_props})
-                {repo_filter}
-                WITH start as start, end_target as end_target
-                MATCH path = (start)-[:CALLS|HEURISTIC_CALLS*1..{max_depth}]->()
-                WITH path as path, end_target as end_target, nodes(path) as func_nodes, relationships(path) as call_rels
-                WITH path as path, func_nodes as func_nodes, call_rels as call_rels, end_target as end_target, func_nodes[{path_end_index}] as path_end
-                WHERE path_end.name = end_target.name AND (end_target.path IS NULL OR path_end.path = end_target.path)
-                RETURN func_nodes as function_nodes, call_rels as call_nodes, size(call_rels) as chain_length
-                ORDER BY chain_length ASC
-                {limit_clause}
-            """
-            
-            # Prepare parameters
-            params = {
-                "start_function": start_function,
-                "end_function": end_function,
-                "start_file": start_file,
-                "end_file": end_file,
-                "repo_path": repo_path
-            }
-            if limit is not None:
-                params["limit"] = limit
-            
-            result = session.run(query, **params)
-
-            # Post-process Node/Rel objects into plain dicts so CLI output stays stable
-            rows = result.data()
-            transformed: List[Dict[str, Any]] = []
-            for row in rows:
-                func_nodes = row.get("function_nodes") or []
-                rel_nodes = row.get("call_nodes") or []
-                chain_len = row.get("chain_length", 0)
-
-                function_chain = []
-                for n in func_nodes:
-                    # Depending on KùzuDB + driver wrapping, list elements can arrive
-                    # either as Node/Rel objects or already-materialized dicts.
-                    if isinstance(n, dict):
-                        props = n
-                    else:
-                        props = None
-                        try:
-                            props = n.get_properties()
-                        except Exception:
-                            props = getattr(n, "properties", None)
-                        if props is None:
-                            props = {}
-                    function_chain.append(
-                        {
-                            "name": props.get("name"),
-                            "path": props.get("path"),
-                            "line_number": props.get("line_number"),
-                            "is_dependency": props.get("is_dependency"),
-                        }
-                    )
-
-                call_details = []
-                for r in rel_nodes:
-                    if isinstance(r, dict):
-                        props = r
-                    else:
-                        props = None
-                        try:
-                            props = r.get_properties()
-                        except Exception:
-                            props = getattr(r, "properties", None)
-                        if props is None:
-                            props = {}
-                    call_details.append(
-                        {
-                            "call_line": props.get("line_number"),
-                            "args": props.get("args"),
-                            "full_call_name": props.get("full_call_name"),
-                        }
-                    )
-
-                transformed.append(
-                    {
-                        "function_chain": function_chain,
-                        "call_details": call_details,
-                        "chain_length": chain_len,
-                    }
-                )
-
-            return transformed
+            return CallTraversal(session, self._repo_path_prefix(repo_path), traversal_budget()).chains(
+                start_function, end_function, _sanitize_depth(max_depth), start_file, end_file, limit or 500)
 
     def find_by_type(self, element_type: str, limit: int = 50) -> List[Dict]:
         """Find all elements of a specific type (Function, Class, File, Module)."""
@@ -1628,10 +1512,24 @@ class CodeFinder:
                 "instances": instances,
             }
 
-    def analyze_code_relationships(self, query_type: str, target: str, context: Optional[str] = None, repo_path: Optional[str] = None, depth: Optional[int] = None, graph_name: str = None) -> Dict[str, Any]:
-        self._graph_context.set(graph_name)
+    def analyze_code_relationships(self, query_type: str, target: str, context: Optional[str] = None, repo_path: Optional[str] = None, depth: Optional[int] = None, graph_name: str = None, *, result_limit: Optional[int] = None) -> Dict[str, Any]:
         """Main method to analyze different types of code relationships with fixed return types"""
+        self._graph_context.set(graph_name)
         query_type = query_type.lower().strip()
+        try:
+            req_limit = resolve_relationship_result_limit(query_type, result_limit)
+        except ValueError as error:
+            return {"error": str(error)}
+
+        limit_details = {}
+        if result_limit is not None and result_limit > req_limit:
+            limit_details = {
+                "result_limit_requested": result_limit,
+                "result_limit_notice": (
+                    f"Reduced result_limit to the configured ceiling of {req_limit}. "
+                    "Use execute_cypher_query for a full count."
+                ),
+            }
         repo_path = self._normalize_repo_path_filter(repo_path)
         
         # Use depth if provided, otherwise default to 3 for 'all' queries
@@ -1639,7 +1537,6 @@ class CodeFinder:
         
         try:
             if query_type == "find_callers":
-                req_limit = get_tool_result_limit("find_callers")
                 raw_results = self.who_calls_function(target, context, repo_path=repo_path, limit=req_limit + 1 if req_limit is not None else None)
                 truncated = bool(req_limit and len(raw_results) > req_limit)
                 results = raw_results[:req_limit] if truncated else raw_results
@@ -1657,7 +1554,7 @@ class CodeFinder:
                 envelope = {
                     "query_type": "find_callers", "target": target, "context": context,
                     "target_file_path": target_file_path, "results": results,
-                    "summary": summary, "truncated": truncated, "result_limit": req_limit
+                    "summary": summary, "truncated": truncated, "result_limit": req_limit, **limit_details,
                 }
                 if target_file_path is None and len(target_paths) > 1:
                     envelope["note"] = (
@@ -1667,7 +1564,6 @@ class CodeFinder:
                 return envelope
             
             elif query_type == "find_callees":
-                req_limit = get_tool_result_limit("find_callees")
                 raw_results = self.what_does_function_call(target, context, repo_path=repo_path, limit=req_limit + 1 if req_limit is not None else None)
                 truncated = bool(req_limit and len(raw_results) > req_limit)
                 results = raw_results[:req_limit] if truncated else raw_results
@@ -1678,11 +1574,10 @@ class CodeFinder:
 
                 return {
                     "query_type": "find_callees", "target": target, "context": context, "results": results,
-                    "summary": summary, "truncated": truncated, "result_limit": req_limit
+                    "summary": summary, "truncated": truncated, "result_limit": req_limit, **limit_details,
                 }
                 
             elif query_type == "find_importers":
-                req_limit = get_tool_result_limit("find_importers")
                 raw_results = self.who_imports_module(target, repo_path=repo_path, limit=req_limit + 1 if req_limit is not None else None)
                 truncated = bool(req_limit and len(raw_results) > req_limit)
                 results = raw_results[:req_limit] if truncated else raw_results
@@ -1693,11 +1588,10 @@ class CodeFinder:
 
                 return {
                     "query_type": "find_importers", "target": target, "results": results,
-                    "summary": summary, "truncated": truncated, "result_limit": req_limit
+                    "summary": summary, "truncated": truncated, "result_limit": req_limit, **limit_details,
                 }
                 
             elif query_type == "find_functions_by_argument":
-                req_limit = get_tool_result_limit("find_functions_by_argument")
                 raw_results = self.find_functions_by_argument(target, context, repo_path=repo_path, limit=req_limit + 1 if req_limit is not None else None)
                 truncated = bool(req_limit and len(raw_results) > req_limit)
                 results = raw_results[:req_limit] if truncated else raw_results
@@ -1708,11 +1602,10 @@ class CodeFinder:
 
                 return {
                     "query_type": "find_functions_by_argument", "target": target, "context": context, "results": results,
-                    "summary": summary, "truncated": truncated, "result_limit": req_limit
+                    "summary": summary, "truncated": truncated, "result_limit": req_limit, **limit_details,
                 }
             
             elif query_type == "find_functions_by_decorator":
-                req_limit = get_tool_result_limit("find_functions_by_decorator")
                 raw_results = self.find_functions_by_decorator(target, context, repo_path=repo_path, limit=req_limit + 1 if req_limit is not None else None)
                 truncated = bool(req_limit and len(raw_results) > req_limit)
                 results = raw_results[:req_limit] if truncated else raw_results
@@ -1723,11 +1616,10 @@ class CodeFinder:
 
                 return {
                     "query_type": "find_functions_by_decorator", "target": target, "context": context, "results": results,
-                    "summary": summary, "truncated": truncated, "result_limit": req_limit
+                    "summary": summary, "truncated": truncated, "result_limit": req_limit, **limit_details,
                 }
                 
             elif query_type in ["who_modifies", "modifies", "mutations", "changes", "variable_usage"]:
-                req_limit = get_tool_result_limit("who_modifies")
                 raw_results = self.who_modifies_variable(target, repo_path=repo_path, limit=req_limit + 1 if req_limit is not None else None)
                 truncated = bool(req_limit and len(raw_results) > req_limit)
                 results = raw_results[:req_limit] if truncated else raw_results
@@ -1740,7 +1632,7 @@ class CodeFinder:
                     "query_type": "who_modifies", "target": target, "results": results,
                     "analysis_kind": "variable_binding_containers",
                     "limitations": "This locates stored variable bindings and their containers; it does not trace write sites, aliases or dataflow.",
-                    "summary": summary, "truncated": truncated, "result_limit": req_limit
+                    "summary": summary, "truncated": truncated, "result_limit": req_limit, **limit_details,
                 }
             
             elif query_type in ["class_hierarchy", "inheritance", "extends"]:
@@ -1751,7 +1643,6 @@ class CodeFinder:
                 }
             
             elif query_type in ["overrides", "implementations", "polymorphism"]:
-                req_limit = get_tool_result_limit("overrides")
                 raw_results = self.find_function_overrides(target, repo_path=repo_path, limit=req_limit + 1 if req_limit is not None else None)
                 truncated = bool(req_limit and len(raw_results) > req_limit)
                 results = raw_results[:req_limit] if truncated else raw_results
@@ -1762,7 +1653,7 @@ class CodeFinder:
 
                 return {
                     "query_type": "overrides", "target": target, "results": results,
-                    "summary": summary, "truncated": truncated, "result_limit": req_limit
+                    "summary": summary, "truncated": truncated, "result_limit": req_limit, **limit_details,
                 }
             
             elif query_type in ["dead_code", "unused", "unreachable"]:
@@ -1786,16 +1677,26 @@ class CodeFinder:
             
             elif query_type == "find_all_callers":
                 results = self.find_all_callers(target, context, repo_path=repo_path, depth=effective_depth)
+                metadata = getattr(results, "metadata", {})
+                summary = f"Found {len(results)} direct and indirect callers of '{target}' (depth: {effective_depth})"
+                if metadata.get("truncated"):
+                    summary += f" (truncated; complete through depth {metadata.get('depth_completed', 0)})"
                 return {
                     "query_type": "find_all_callers", "target": target, "context": context, "results": results, "depth": effective_depth,
-                    "summary": f"Found {len(results)} direct and indirect callers of '{target}' (depth: {effective_depth})"
+                    **getattr(results, "metadata", {}),
+                    "summary": summary
                 }
  
             elif query_type == "find_all_callees":
                 results = self.find_all_callees(target, context, repo_path=repo_path, depth=effective_depth)
+                metadata = getattr(results, "metadata", {})
+                summary = f"Found {len(results)} direct and indirect callees of '{target}' (depth: {effective_depth})"
+                if metadata.get("truncated"):
+                    summary += f" (truncated; complete through depth {metadata.get('depth_completed', 0)})"
                 return {
                     "query_type": "find_all_callees", "target": target, "context": context, "results": results, "depth": effective_depth,
-                    "summary": f"Found {len(results)} direct and indirect callees of '{target}' (depth: {effective_depth})"
+                    **getattr(results, "metadata", {}),
+                    "summary": summary
                 }
                 
             elif query_type in ["call_chain", "path", "chain"]:
@@ -1811,9 +1712,15 @@ class CodeFinder:
                     if truncated:
                         summary += " (truncated — more exist)"
 
+                    if getattr(raw_results, "metadata", {}).get("search_truncated"):
+                        summary += " (search budget reached; additional chains may exist)"
+                    if getattr(raw_results, "metadata", {}).get("page_truncated"):
+                        summary += " (result page truncated)"
+
                     return {
                         "query_type": "call_chain", "target": target, "results": results,
-                        "summary": summary, "truncated": truncated, "result_limit": req_limit
+                        "summary": summary, "truncated": truncated or getattr(raw_results, "metadata", {}).get("page_truncated", False), "result_limit": req_limit,
+                        **getattr(raw_results, "metadata", {})
                     }
                 else:
                     return {

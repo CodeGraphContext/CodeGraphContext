@@ -286,7 +286,7 @@ const BundleRegistrySection = () => {
                             <DialogHeader>
                                 <DialogTitle className="font-black uppercase tracking-widest text-lg">How to Use Pre-indexed Bundles</DialogTitle>
                                 <DialogDescription className="text-xs font-mono text-gray-500 uppercase tracking-widest">
-                                    Get up and running with a pre-built repository context in seconds.
+                                    Load a pre-indexed graph without parsing its source again.
                                 </DialogDescription>
                             </DialogHeader>
                             <div className="space-y-4 py-4">
@@ -302,11 +302,11 @@ const BundleRegistrySection = () => {
                                     <pre className="bg-white/5 border border-white/10 p-3 rounded-2xl text-[10px] font-mono overflow-x-auto text-white">cgc load numpy</pre>
                                 </div>
                                 <div className="space-y-2">
-                                    <h4 className="font-bold text-xs uppercase tracking-widest">3. Query Context with AI Tools</h4>
+                                    <h4 className="font-bold text-xs uppercase tracking-widest">3. Query the Graph</h4>
                                     <p className="text-[10px] font-mono text-gray-500 uppercase tracking-widest">
-                                        Ask questions or use our MCP server to feed the code index directly to Cursor, Windsurf, or Claude:
+                                        Use read-only Cypher from the CLI, or connect an MCP assistant for natural-language requests:
                                     </p>
-                                    <pre className="bg-white/5 border border-white/10 p-3 rounded-2xl text-[10px] font-mono overflow-x-auto text-white">cgc query "How is indexing structured?"</pre>
+                                    <pre className="bg-white/5 border border-white/10 p-3 rounded-2xl text-[10px] font-mono overflow-x-auto text-white">cgc query "MATCH (f:Function) RETURN f.name LIMIT 10"</pre>
                                 </div>
                             </div>
                         </DialogContent>

@@ -20,10 +20,13 @@ jobs:
         include:
           - os: ubuntu-latest
             artifact_name: cgc-linux-x86_64
+            python_arch: x64
           - os: windows-latest
             artifact_name: cgc-windows.exe
+            python_arch: x64
           - os: macos-latest
             artifact_name: cgc-macos-arm64
+            python_arch: arm64
 
     steps:
       - name: Checkout code
@@ -33,14 +36,14 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-          architecture: 'x64'
+          architecture: ${{ matrix.python_arch }}
           cache: 'pip'
 
       - name: Install dependencies (Windows/Mac)
         if: runner.os != 'Linux'
         run: |
           python -m pip install --upgrade pip setuptools wheel build
-          pip install .
+          pip install .[relate]
           pip install pyinstaller
 
       - name: Build with PyInstaller (Windows/Mac)
@@ -53,7 +56,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           python -m pip install --upgrade pip setuptools wheel build
-          pip install .
+          pip install .[relate]
           pip install pyinstaller
 
       - name: Build with PyInstaller (Linux)
@@ -75,6 +78,16 @@ jobs:
         with:
           name: ${{ matrix.artifact_name }}
           path: dist/${{ matrix.artifact_name }}
+
+      - name: Smoke test bundled Relate engine
+        shell: bash
+        env:
+          PYTHONUTF8: "1"
+          SCIP_INDEXER: "false"
+          ENABLE_VECTOR_RESOLVE: "false"
+        run: |
+          ./dist/${{ matrix.artifact_name }} --database relate --db-path "${{ runner.temp }}/cgc-relate-smoke" index examples/relate_impact/sample_project
+          ./dist/${{ matrix.artifact_name }} --database relate --db-path "${{ runner.temp }}/cgc-relate-smoke" stats
 
   package-vsix:
     name: Package VS Code extension with bundled Windows binary

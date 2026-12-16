@@ -13,6 +13,7 @@ cgc visualize
 ```
 
 By default, this command:
+
 1. Resolves the active database context.
 2. Launches a FastAPI web server on port **8000**.
 3. Opens your default web browser to `http://localhost:8000`.

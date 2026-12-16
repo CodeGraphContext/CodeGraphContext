@@ -6,6 +6,7 @@ CGC can keep a code graph in a local engine or connect to a graph server. Choose
 
 | Backend | CGC identifier | Deployment | Practical notes |
 | --- | --- | --- | --- |
+| Relate | `relate` | Native in-process Cypher graph | Default and included on Windows and Python 3.10/3.11. Elsewhere use `pip install 'codegraphcontext[relate]'`. One writer, concurrent read-only snapshots; graph fits in memory. See [Relate](../guides/relate.md). |
 | FalkorDB Lite | `falkordb` | Local engine managed by CGC | Unix, Python 3.12+; requires a usable native worker. |
 | KuzuDB | `kuzudb` | Native in-process property graph | Driver availability depends on Python and platform. CGC excludes Kuzu on macOS/Windows with Python 3.14+. |
 | LadybugDB | `ladybugdb` | Native in-process property graph | Embedded alternative when a compatible native library is available; use CGC's declared package bounds. |
@@ -43,6 +44,7 @@ Select one local backend:
 
 ```bash
 cgc config db falkordb
+cgc config db relate
 # Or, when the corresponding native driver is available:
 cgc config db kuzudb
 cgc config db ladybugdb
@@ -84,9 +86,24 @@ Use the appropriate authentication and transport settings for your deployment. S
 
 ## Selection and fallback order
 
+The default for a fresh installation or new context is:
+
+| Platform | Python 3.10 / 3.11 | Python 3.12+ |
+| --- | --- | --- |
+| Windows | Relate | Relate |
+| Linux | Relate | FalkorDB Lite |
+| macOS | Relate | FalkorDB Lite |
+
 1. `CGC_RUNTIME_DB_TYPE` selects a per-invocation backend, including CLI `--database` choices.
 2. `DEFAULT_DATABASE` selects the configured default (`cgc config db`).
 3. Without either override, `FALKORDB_HOST` selects remote FalkorDB.
-4. Otherwise CGC tries usable FalkorDB Lite, available KuzuDB, available LadybugDB, configured Neo4j, then configured Nornic.
+4. On Windows or Python 3.10/3.11, CGC uses Relate. On Linux/macOS with Python 3.12+, it tries usable FalkorDB Lite, available KuzuDB, available LadybugDB, configured Neo4j, then configured Nornic.
+
+New global, named and per-repository contexts use the platform/Python default unless a
+backend is configured. Existing contexts and saved backend choices retain their
+engine. A backend switch does not automatically migrate existing data; use
+`cgc bundle migrate` with explicit source and target paths.
 
 This follows `get_database_manager` in [the backend selector](https://github.com/CodeGraphContext/CodeGraphContext/blob/main/src/codegraphcontext/core/__init__.py). Some explicit selections can also fall back when their backend is unavailable. A requested backend name does not prove that it supplied the results: inspect startup diagnostics and `cgc doctor` when validating backend behavior.
+
+Relate reports installation or store errors without silently changing the selected backend. See its [setup, storage and concurrency guide](../guides/relate.md) and the [reproducible database timing suite](https://github.com/CodeGraphContext/CodeGraphContext/tree/main/benchmarks/databases) for workload comparisons.

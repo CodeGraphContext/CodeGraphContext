@@ -1,155 +1,80 @@
-# 📚 Documentation Update Guide
+# Updating the Documentation
 
-This guide explains how to update the CodeGraphContext documentation website.
+CGC has two public web properties, both sourced from this repository:
 
-## 🏗️ Documentation Structure
+| Surface | Source | Public URL |
+| --- | --- | --- |
+| Technical documentation | `docs/docs/`, `docs/mkdocs.yml`, `docs/custom_theme/` | https://codegraphcontext.github.io/ |
+| Website and playground | `website/` (React, Vite, TypeScript) | https://cgc.codes/ |
+| Package/project overview | `README.md` | GitHub and PyPI |
 
-CodeGraphContext has **two separate web properties**:
+Use the root documentation URL. The old `/CodeGraphContext/` deployment is not the current canonical location. `codegraphcontext.vercel.app` is a deployment alias; new public links should use `https://cgc.codes/`.
 
-### 1. **MkDocs Documentation** (Main Docs)
-- **Location**: `/docs/`
-- **URL**: https://CodeGraphContext.github.io/CodeGraphContext/
-- **Purpose**: Technical documentation, guides, API reference
-- **Technology**: MkDocs with Material theme
+## Sources of truth
 
-### 2. **React Landing Page** (Marketing Site)
-- **Location**: `/website/`
-- **URL**: https://codegraphcontext.vercel.app/ (or similar)
-- **Purpose**: Marketing, features showcase, quick start
-- **Technology**: React + Vite + TypeScript
+| Content | Verify against |
+| --- | --- |
+| Package/Python/dependency versions | `pyproject.toml` |
+| Commands, options, aliases | `cli/main.py`, `cli/simulator.py`, and installed `cgc ... --help` |
+| Backend selection | `core/__init__.py`, CLI service initialization, and context resolution |
+| Defaults and enumerated config values | `cli/config_manager.py` |
+| Languages and extensions | `tools/graph_builder.py`, `tools/tree_sitter_parser.py`, `utils/tree_sitter_manager.py` |
+| Stored graph labels/properties | `tools/indexing/schema_contract.py`, `core/embedded_schema.py`, persistence writers |
+| MCP input schemas | `tool_definitions.py` |
+| Website cookbook examples | `website/src/data/mcp-examples.json` |
+| Browser capabilities | `website/src/lib/parser.worker.ts` and each intake path, separately from Python |
+| Compose services and image tags | `docker-compose.yml`, entrypoint, and Docker publish workflow |
 
----
+Do not infer capabilities from a successful empty response, an installed driver name, a future milestone, or an older engineering report. Record actual backend/platform evidence for performance claims.
 
-## 📝 Updating MkDocs Documentation
+## Build and validate
 
-### Quick Start
-
-```bash
-cd docs
-pip install mkdocs-material
-mkdocs serve  # Preview at http://127.0.0.1:8000
-```
-
-### File Structure
-
-```
-docs/
-├── mkdocs.yml           # Configuration & navigation
-├── docs/                # Markdown content
-│   ├── index.md
-│   ├── getting-started/
-│   │   └── installation.md
-│   ├── cookbook.md
-│   ├── deployment/      # Deployment guides
-│   │   ├── README.md
-│   │   ├── DOCKER_README.md
-│   │   └── ...
-│   └── ...
-└── ...
-```
-
-**Note:** Deployment pages live under **`docs/docs/deployment/`**. They are linked from the **`Deployment`** section in **`mkdocs.yml`** `nav`; if you add a new deployment markdown file, remember to add a `nav` entry or it will not appear in the site sidebar.
-
-### Adding New Pages
-
-1. **Create a markdown file** in `docs/docs/`:
-   ```bash
-   touch docs/docs/my-new-page.md
-   ```
-
-2. **Add to navigation** in `docs/mkdocs.yml`:
-   ```yaml
-   nav:
-     - My New Page: my-new-page.md
-   ```
-
-3. **Preview changes**:
-   ```bash
-   cd docs && mkdocs serve
-   ```
-
-### Building & Deploying
+From the repository root in an activated Python environment:
 
 ```bash
-cd docs
-mkdocs build  # Generates static site in docs/site/
-mkdocs gh-deploy  # Deploys to GitHub Pages
+pip install mkdocs-material jsonschema
+mkdocs build --strict --clean -f docs/mkdocs.yml
+python scripts/check_documentation.py
 ```
 
----
+The pre-build hook generates these ignored Markdown files:
 
-## 🎨 Updating React Landing Page
+- `docs/docs/reference/mcp-catalog.md`: every registered tool and full input schema.
+- `docs/docs/reference/config-defaults.md`: every declared setting/default and enumerated validator.
+- `docs/docs/cookbook.md`: the same reviewed examples used by the website.
 
-### Quick Start
+Edit the source registry/example data, not those generated files. The documentation header version comes from `pyproject.toml`; the website hero/footer use the published PyPI version. They can legitimately differ. `cgc version` reports the installed package.
+
+The offline checker validates rendered page links and anchors, maintained README/guide references, website links into the documentation/repository, cookbook arguments against tool schemas, and the language/backend lists. It does not assert that external services are currently reachable or that an example is semantically correct on every backend. Recheck changed external destinations separately and distinguish confirmed missing pages from access-limited responses.
+
+Preview documentation with:
+
+```bash
+mkdocs serve -f docs/mkdocs.yml
+# http://127.0.0.1:8000
+```
+
+Add new pages under `docs/docs/` and include them in `docs/mkdocs.yml`. Use relative Markdown links within that tree, and the canonical public URL when linking from the website. Repository deployment material lives in files such as `docs/DOCKER.md` and `k8s/README.md`; there is no `docs/docs/deployment/` tree.
+
+## Website validation
 
 ```bash
 cd website
-npm install
-npm run dev  # Preview at http://localhost:5173
+npm ci
+npm run dev
+# Default development port: 8080 (see vite.config.ts)
+npm run build
+npm run test:summary
 ```
 
-### Key Files to Edit
+The landing-page entry is `src/pages/Index.tsx`; features, installation, cookbook, and footer content live in their named components. The cookbook imports the shared JSON examples. Do not describe browser parsing, hosted server indexing, and the local Python viewer as one implementation.
 
-- **`src/pages/Index.tsx`** - Main landing page
-- **`src/components/HeroSection.tsx`** - Hero banner
-- **`src/components/FeaturesSection.tsx`** - Features list
-- **`src/components/InstallationSection.tsx`** - Installation guide
-- **`src/components/Footer.tsx`** - Footer links (just updated!)
-- **`src/components/CookbookSection.tsx`** - Code examples
+See [website configuration](../website/README.md) for hosted APIs and optional AI providers. Run relevant frontend checks when changing executable examples or components.
 
-### Building for Production
+## Deployment and review
 
-```bash
-cd website
-npm run build  # Generates dist/ folder
-```
+[Documentation checks](../.github/workflows/docs-check.yml) build and validate proposed changes on pull requests. The existing [root deployment workflow](../.github/workflows/deploy-root-docs.yml) builds on `main` and publishes `docs/site/` to the separate `CodeGraphContext/codegraphcontext.github.io` repository using its configured deployment key.
 
----
+Website publishing is handled by the configured hosting integration. A local build or open pull request does not update either live site. Review source changes and check deployment results after merge; do not use `mkdocs gh-deploy` for the root-docs workflow.
 
-## ✅ Recent Changes
-
-### What We Just Did
-
-1. ✅ Moved deployment docs from root to `docs/docs/deployment/`
-2. ✅ Updated `docs/mkdocs.yml` to include a **Deployment** section in `nav`
-3. ✅ Updated `website/src/components/Footer.tsx` to link to deployment docs
-4. ✅ Created `docs/docs/deployment/README.md` as navigation index
-
-### Next Steps to Publish
-
-1. **Test MkDocs locally**:
-   ```bash
-   cd docs
-   mkdocs serve
-   # Visit http://127.0.0.1:8000 and check the "Deployment" section
-   ```
-
-2. **Deploy to GitHub Pages**:
-   ```bash
-   cd docs
-   mkdocs gh-deploy
-   ```
-
-3. **Update React site** (if needed):
-   ```bash
-   cd website
-   npm run build
-   # Deploy to Vercel/Netlify/etc.
-   ```
-
----
-
-## 🔗 Useful Links
-
-- **MkDocs Documentation**: https://www.mkdocs.org/
-- **Material Theme**: https://squidfunk.github.io/mkdocs-material/
-- **Current Docs Site**: https://CodeGraphContext.github.io/CodeGraphContext/
-
----
-
-## 💡 Tips
-
-- **MkDocs** uses relative paths from `docs/docs/` directory
-- Use paths under `docs/docs/deployment/` for deployment markdown; link from other pages with relative paths (e.g. `deployment/README.md` from a page in `docs/docs/`).
-- The React site links to GitHub for docs (see Footer.tsx)
-- TypeScript errors in `website/` are normal without `npm install`
+Historical design reports and translated READMEs are labeled as such. Preserve their context and direct readers to current guides instead of silently treating an old inventory as the current API contract.

@@ -68,6 +68,33 @@ def test_get_repo_branch_name_empty_output():
         assert get_repo_branch_name(Path(".")) is None
 
 
+def test_get_repo_branch_name_detached_head_output():
+    with patch("subprocess.check_output") as mock_check_output:
+        mock_check_output.return_value = b"HEAD\n"
+
+        assert get_repo_branch_name(Path(".")) is None
+
+
+def test_get_repo_branch_name_detached_head_in_real_repo(tmp_path):
+    def git(*args):
+        subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@example.com",
+             "-c", "commit.gpgsign=false", *args],
+            cwd=tmp_path,
+            check=True,
+            capture_output=True,
+        )
+
+    git("init", "-q", "-b", "work")
+    (tmp_path / "f.txt").write_text("x", encoding="utf-8")
+    git("add", "f.txt")
+    git("commit", "-q", "-m", "init")
+    assert get_repo_branch_name(tmp_path) == "work"
+
+    git("checkout", "-q", "--detach")
+    assert get_repo_branch_name(tmp_path) is None
+
+
 def test_get_repo_branch_name_called_process_error():
     with patch(
         "subprocess.check_output",

@@ -3,6 +3,13 @@
 import sys
 import os
 
+# Embedded Python does not apply PYTHONUTF8/PYTHONIOENCODING. The Windows
+# executable must also be able to print CGC's Unicode tables and JSON to pipes.
+if sys.platform == 'win32':
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and hasattr(stream, 'reconfigure'):
+            stream.reconfigure(encoding='utf-8')
+
 # When frozen by PyInstaller, sys._MEIPASS is the temp extraction dir.
 # We add it to the path so codegraphcontext package is importable.
 if getattr(sys, 'frozen', False):

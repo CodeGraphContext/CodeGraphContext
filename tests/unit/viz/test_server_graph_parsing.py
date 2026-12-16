@@ -26,7 +26,10 @@ import asyncio
 from pathlib import PureWindowsPath
 from unittest.mock import MagicMock
 
+import pytest
+
 from codegraphcontext.viz import server
+from codegraphcontext.core.database_relate import RelateDBManager, RelateNode, RelateRelationship
 
 
 # --- KùzuDB shape: lowercase internal keys -----------------------------------
@@ -109,3 +112,48 @@ def test_get_graph_normalizes_windows_repo_path_for_index_lookup(monkeypatch):
     asyncio.run(server.get_graph(repo_path=r"D:\work\repo"))
 
     assert session.run.call_args.kwargs["repo_path"] == "D:/work/repo"
+
+
+def test_relate_mapping_values_keep_driver_ids_labels_and_endpoints():
+    source = RelateNode(1, ("Function",), {"name": "alpha", "id": "user-property"})
+    target = RelateNode(2, ("Function",), {"name": "beta"})
+    relationship = RelateRelationship(3, "CALLS", source, target)
+    nodes, edges = {}, []
+
+    server.parse_element([source, relationship, target], nodes, edges)
+    # A second detached instance of the same graph node must not duplicate it.
+    server.parse_element(RelateNode(1, ("Function",), {"name": "alpha"}), nodes, edges)
+
+    assert set(nodes) == {source.element_id, target.element_id}
+    assert nodes[source.element_id]["type"] == "Function"
+    assert nodes[source.element_id]["properties"]["id"] == "user-property"
+    assert edges == [{
+        "id": relationship.element_id,
+        "source": source.element_id,
+        "target": target.element_id,
+        "type": "CALLS",
+    }]
+
+
+@pytest.mark.parametrize("with_properties", [False, True])
+def test_get_graph_keeps_native_relate_nodes_and_edges(tmp_path, monkeypatch, with_properties):
+    pytest.importorskip("relate")
+    manager = RelateDBManager(tmp_path / "graph")
+    monkeypatch.setattr(server, "db_manager", manager)
+    try:
+        props = "{name:'alpha', id:'user-property'}" if with_properties else ""
+        with manager.get_driver().session() as session:
+            session.run(f"CREATE (a:Function {props})-[:CALLS]->(:Function), (a)-[:CALLS]->(:Function)")
+
+        result = asyncio.run(server.get_graph(cypher_query="MATCH (n)-[rel]->(m) RETURN n, rel, m"))
+
+        assert len(result["nodes"]) == 3
+        assert len(result["links"]) == 2
+        ids = {node["id"] for node in result["nodes"]}
+        assert all(node["type"] == "Function" for node in result["nodes"])
+        assert all(identity.startswith("4:rl-id:n") for identity in ids)
+        assert len({edge["source"] for edge in result["links"]}) == 1
+        assert all(edge["source"] in ids and edge["target"] in ids for edge in result["links"])
+        assert all(edge["type"] == "CALLS" for edge in result["links"])
+    finally:
+        manager.close_driver()

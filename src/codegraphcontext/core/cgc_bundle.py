@@ -1685,7 +1685,7 @@ cgc import <bundle-file>.cgc
                 result = session.run(query, props=properties)
 
             record = result.single()
-            if record and old_id:
+            if record and old_id is not None:
                 if self._uses_pk_edge_matching():
                     lookup = self._node_lookup_key(labels, properties)
                     if lookup:

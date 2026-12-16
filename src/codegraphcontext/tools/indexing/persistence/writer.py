@@ -128,6 +128,7 @@ def build_import_rows(imports: Iterable[Dict[str, Any]], file_lang: Optional[str
     depends on which keys a batch holds.
     """
     rows: List[Dict[str, Any]] = []
+    reexports: List[Dict[str, Any]] = []
     for imp in imports or []:
         lang = imp.get("lang") or file_lang
         line = imp.get("line_number") or 0
@@ -136,7 +137,8 @@ def build_import_rows(imports: Iterable[Dict[str, Any]], file_lang: Optional[str
             module_name = _indexable_module_name(imp.get("source"))
             if not module_name:
                 continue
-            rows.append({
+            target = reexports if imp.get("kind") == "reexport" else rows
+            target.append({
                 "name": module_name,
                 "imported_name": imp.get("imported_name") or imp.get("name") or "*",
                 "alias": alias,
@@ -165,6 +167,14 @@ def build_import_rows(imports: Iterable[Dict[str, Any]], file_lang: Optional[str
             "module_lang": lang,
             "full_import_name": full_import_name,
         })
+    if reexports:
+        # One edge per (module, line, imported name). If a compact file imports
+        # and re-exports the same name on one line, retain its local import alias.
+        local_keys = {(r["name"], r["line_number"], r["imported_name"]) for r in rows}
+        rows.extend(
+            r for r in reexports
+            if (r["name"], r["line_number"], r["imported_name"]) not in local_keys
+        )
     return sort_import_rows_for_metadata([sanitize_props(row) for row in rows])
 
 
@@ -1692,7 +1702,9 @@ class GraphWriter:
         multiple node labels is not supported." So, like
         write_inheritance_links, we try each declared pair per row; a MATCH
         against the wrong label simply matches nothing and that pair's
-        MERGE is a no-op for the row.
+        MERGE is a no-op for the row. All three pairs are declared in the
+        schema, so a binder error here is a real write failure and must
+        propagate rather than silently dropping the binding.
 
         A row carries only name/path, not a label, and Kotlin does not
         qualify `name` by enclosing scope (kotlin.py:1394-1436) -- a
@@ -1713,35 +1725,29 @@ class GraphWriter:
                 for source_label, target_label in label_pairs:
                     source_cypher = _cypher_label(source_label, backend)
                     target_cypher = _cypher_label(target_label, backend)
-                    try:
-                        result = session.run(
-                            f"""
-                            MATCH (source:{source_cypher} {{name: $source_name, path: $source_path}})
-                            MATCH (target:{target_cypher} {{name: $target_name, path: $target_path}})
-                            MERGE (source)-[r:BINDS]->(target)
-                            SET r.line_number = $line_number,
-                                r.provider = $provider,
-                                r.confidence_label = coalesce($confidence_label, 'EXTRACTED')
-                            RETURN r
-                            """,
-                            source_name=row["source_name"],
-                            source_path=row["source_path"],
-                            target_name=row["target_name"],
-                            target_path=row["target_path"],
-                            line_number=row.get("line_number"),
-                            provider=row.get("provider"),
-                            confidence_label=row.get("confidence_label"),
-                        )
-                    except Exception as e:
-                        if _is_binder_exception(e):
-                            continue
-                        raise e
-                    else:
-                        if result.single() is not None:
-                            # This pair matched real endpoints -- do not let a
-                            # coincidentally same-named node under another
-                            # label add a second edge for this row.
-                            break
+                    result = session.run(
+                        f"""
+                        MATCH (source:{source_cypher} {{name: $source_name, path: $source_path}})
+                        MATCH (target:{target_cypher} {{name: $target_name, path: $target_path}})
+                        MERGE (source)-[r:BINDS]->(target)
+                        SET r.line_number = $line_number,
+                            r.provider = $provider,
+                            r.confidence_label = coalesce($confidence_label, 'EXTRACTED')
+                        RETURN r
+                        """,
+                        source_name=row["source_name"],
+                        source_path=row["source_path"],
+                        target_name=row["target_name"],
+                        target_path=row["target_path"],
+                        line_number=row.get("line_number"),
+                        provider=row.get("provider"),
+                        confidence_label=row.get("confidence_label"),
+                    )
+                    if result.single() is not None:
+                        # This pair matched real endpoints -- do not let a
+                        # coincidentally same-named node under another
+                        # label add a second edge for this row.
+                        break
 
         execute_write_operation(self.driver, backend, _work)
         info_logger(f"[BINDS] Complete: {len(binds_batch)} Hilt binding links processed.")
@@ -1868,6 +1874,9 @@ class GraphWriter:
                 caller_labels = ("Function", "Variable", "Class", "Interface", "Trait", "Struct", "Record", "Union", "Mixin", "Extension")
                 callee_labels = ("Function", "Class", "Interface", "Trait", "Struct", "Enum", "Record", "Union", "Mixin", "Extension")
                 for edge in file_data.get("function_calls_scip", []):
+                    # Same form create_nodes stores. A raw Windows path does not match (#2001).
+                    caller_file = _normalize_path(edge["caller_file"])
+                    callee_file = _normalize_path(edge["callee_file"])
                     for clab in caller_labels:
                         for calab in callee_labels:
                             try:
@@ -1878,16 +1887,18 @@ class GraphWriter:
                                     MERGE (caller)-[:CALLS {{line_number: $ref_line, source: 'scip'}}]->(callee)
                                 """,
                                     caller_name=name_from_symbol(edge["caller_symbol"]),
-                                    caller_file=edge["caller_file"],
+                                    caller_file=caller_file,
                                     caller_line=edge["caller_line"],
                                     callee_name=edge["callee_name"],
-                                    callee_file=edge["callee_file"],
+                                    callee_file=callee_file,
                                     ref_line=edge["ref_line"],
                                 )
                             except Exception as e:
                                 warning_logger(f"Failed to write SCIP call edge: {e}")
 
                 for edge in file_data.get("module_level_calls_scip", []):
+                    caller_file = _normalize_path(edge["caller_file"])
+                    callee_file = _normalize_path(edge["callee_file"])
                     for calab in callee_labels:
                         try:
                             session.run(
@@ -1896,9 +1907,9 @@ class GraphWriter:
                                 MATCH (callee:`{calab}` {{name: $callee_name, path: $callee_file}})
                                 MERGE (caller)-[:CALLS {{line_number: $ref_line, source: 'scip'}}]->(callee)
                             """,
-                                caller_file=edge["caller_file"],
+                                caller_file=caller_file,
                                 callee_name=edge["callee_name"],
-                                callee_file=edge["callee_file"],
+                                callee_file=callee_file,
                                 ref_line=edge["ref_line"],
                             )
                         except Exception as e:

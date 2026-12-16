@@ -25,7 +25,7 @@ const Privacy: React.FC = () => {
             Privacy Policy
           </h1>
           <p className="text-zinc-400 text-lg max-w-2xl mx-auto">
-            CodeGraphContext respects your privacy. Because of our revolutionary client-side design, your code never leaves your local machine.
+            Where data is processed depends on the features you use: browser parsing, hosted bundle generation, AI providers, and remote integrations have different data flows.
           </p>
         </div>
 
@@ -40,9 +40,9 @@ const Privacy: React.FC = () => {
           >
             <div className="absolute top-0 left-0 right-0 h-0.5 bg-gradient-to-r from-purple-500 to-indigo-500 opacity-50" />
             <Database className="w-8 h-8 text-purple-400 mb-4" />
-            <h2 className="text-xl font-bold text-white mb-2">100% Client-Side Parsing</h2>
+            <h2 className="text-xl font-bold text-white mb-2">Browser and Server Indexing</h2>
             <p className="text-zinc-400 text-sm leading-relaxed">
-              When you index a repository via local upload or GitHub Fetch, our lightweight WebAssembly Tree-Sitter parser extracts AST nodes and links **entirely in your own browser's background web worker thread**. Absolutely zero files or raw code contents are ever uploaded to our servers or processed in the cloud.
+              Local folder and ZIP parsing runs in a browser Web Worker. Repository fetching contacts the repository host and can use proxy routes. The separate server indexer submits repository information to a hosted bundle-generation workflow, which fetches and processes the repository outside your browser.
             </p>
           </motion.div>
 
@@ -57,7 +57,7 @@ const Privacy: React.FC = () => {
             <Lock className="w-8 h-8 text-blue-400 mb-4" />
             <h2 className="text-xl font-bold text-white mb-2">Private Local Caching</h2>
             <p className="text-zinc-400 text-sm leading-relaxed">
-              All parsed code graph relationships (nodes and links) are saved directly in your browser's local **IndexedDB cache**. They stay securely stored on your own physical drive. No account sign-up is required, and we do not compile any profile or store analytics on your indexed files.
+              Repository graphs can be cached in IndexedDB. Preferences, repository tokens, and optional AI provider configuration can be stored in this browser. BYOK AI summaries send selected graph context to the provider you choose; they are separate from local heuristic summaries.
             </p>
           </motion.div>
 
@@ -70,9 +70,9 @@ const Privacy: React.FC = () => {
           >
             <div className="absolute top-0 left-0 right-0 h-0.5 bg-gradient-to-r from-indigo-500 to-purple-500 opacity-50" />
             <RefreshCw className="w-8 h-8 text-indigo-400 mb-4" />
-            <h2 className="text-xl font-bold text-white mb-2">Ephemeral Signaling Tunnels</h2>
+            <h2 className="text-xl font-bold text-white mb-2">Remote Integrations</h2>
             <p className="text-zinc-400 text-sm leading-relaxed">
-              ChatGPT Custom Actions query your browser dashboard using transient realtime broadcast channels powered by Supabase. These messages are completely stateless and ephemeral. They route queries and results immediately, without keeping any long-term logs or storing analysis payloads on our servers.
+              Browser tunnel integrations transmit tool requests and graph results through Supabase realtime channels. These services and optional AI providers receive data needed for their features. Their processing and retention are governed by the respective service policies; browser parsing alone does not make these integrations local-only.
             </p>
           </motion.div>
 
@@ -87,7 +87,7 @@ const Privacy: React.FC = () => {
             <Shield className="w-8 h-8 text-pink-400 mb-4" />
             <h2 className="text-xl font-bold text-white mb-2">Data Retention & Deletion</h2>
             <p className="text-zinc-400 text-sm leading-relaxed">
-              Because all data is stored on your own device, you have complete control over it. You can instantly delete all cached repository code graphs at any time by clearing your browser's cookies and site data, or by clicking "Clear Cache" directly within the visualizer dashboard.
+              Clear this site's browser data to remove IndexedDB caches and local storage. This does not delete downloaded exports, hosted bundle artifacts, newsletter records, or information already sent to external services. The website includes Vercel analytics; submitting the newsletter form sends the entered email to the configured subscriber service.
             </p>
           </motion.div>
         </div>

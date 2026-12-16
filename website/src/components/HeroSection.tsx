@@ -366,7 +366,7 @@ const HeroSection = () => {
         </h1>
 
         <p className="text-lg md:text-xl text-gray-400 max-w-2xl mx-auto mb-12 font-light">
-          A powerful CLI toolkit and MCP server that instantly indexes your local code into a fully navigable graph for AI assistants.
+          A CLI toolkit, MCP server, and HTTP gateway that turn source code into a graph of symbols, calls, imports, and inheritance for developers and AI assistants.
         </p>
 
         <div className="flex flex-col sm:flex-row gap-4 w-full sm:w-auto items-center justify-center mb-24">

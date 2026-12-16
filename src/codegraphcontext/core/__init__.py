@@ -2,7 +2,7 @@
 """
 Core database management module.
 
-Supports Neo4j, FalkorDB Lite, remote FalkorDB, and KùzuDB backends.
+Supports Relate, FalkorDB Lite/Remote, KùzuDB, LadybugDB, Neo4j and Nornic.
 
 Explicit backend selection (see ``get_database_manager``):
 - ``CGC_RUNTIME_DB_TYPE`` — per-invocation override (CLI ``--database`` / MCP resolved context).
@@ -10,9 +10,9 @@ Explicit backend selection (see ``get_database_manager``):
 
 When neither is set, implicit selection:
 - Remote FalkorDB if ``FALKORDB_HOST`` is set (explicit remote signal).
-- Else **Unix**: FalkorDB Lite when Python 3.12+ and ``falkordblite`` work; else KùzuDB if
-  installed; else Neo4j if credentials exist.
-- Else **Windows**: KùzuDB if installed; else Neo4j if credentials exist.
+- Else **Windows or Python 3.10/3.11**: Relate (included in the standard install).
+- Else **Unix with Python 3.12+**: FalkorDB Lite when usable, then available KùzuDB
+  or LadybugDB, then configured Neo4j or Nornic.
 """
 import os
 import platform
@@ -21,6 +21,7 @@ from typing import Union, Optional
 import importlib
 import importlib.util
 import functools
+from .backend_defaults import default_database
 
 # Retained for compatibility with callers that inspect this module attribute.
 # FalkorDB startup failures are now tracked by FalkorDBManager per database
@@ -198,15 +199,16 @@ def _is_nornic_configured() -> bool:
         os.getenv('NORNIC_PASSWORD')
     ])
 
-def get_database_manager(db_path: Optional[str] = None) -> Union['DatabaseManager', 'FalkorDBManager', 'FalkorDBRemoteManager', 'KuzuDBManager', 'NornicDBManager', 'LadybugDBManager']:
+def get_database_manager(db_path: Optional[str] = None) -> Union['DatabaseManager', 'FalkorDBManager', 'FalkorDBRemoteManager', 'KuzuDBManager', 'NornicDBManager', 'LadybugDBManager', 'RelateDBManager']:
     """
     Factory function to get the appropriate database manager based on configuration.
 
     Selection logic:
     1. Runtime override: ``CGC_RUNTIME_DB_TYPE`` (CLI ``--database``, MCP context).
     2. Configured default: ``DEFAULT_DATABASE`` (``cgc config db …``, CodeGraphContext ``.env``).
-    3. Implicit: ``FALKORDB_HOST`` → remote FalkorDB; else Unix → FalkorDB Lite when available,
-       then KùzuDB; Windows → KùzuDB first; Neo4j if configured.
+    3. Implicit: ``FALKORDB_HOST`` → remote FalkorDB; else Windows or Python 3.10/3.11
+       → Relate; Unix with Python 3.12+ → FalkorDB Lite with existing fallbacks.
+       Explicit saved choices are preserved.
     """
     from codegraphcontext.utils.debug_log import info_logger
 
@@ -214,7 +216,11 @@ def get_database_manager(db_path: Optional[str] = None) -> Union['DatabaseManage
 
     if db_type:
         db_type = db_type.lower()
-        if db_type == 'kuzudb':
+        if db_type == 'relate':
+            from .database_relate import RelateDBManager
+            info_logger(f"Using Relate (explicit) at {db_path or 'default path'}")
+            return RelateDBManager(db_path=db_path)
+        elif db_type == 'kuzudb':
             if not _is_kuzudb_available():
                 mgr = _try_fallback_backends(
                     db_path,
@@ -292,13 +298,18 @@ def get_database_manager(db_path: Optional[str] = None) -> Union['DatabaseManage
             info_logger(f"Using LadybugDB (explicit) at {db_path or 'default path'}")
             return LadybugDBManager(db_path=db_path)
         else:
-            raise ValueError(f"Unknown database type: '{db_type}'. Use 'kuzudb', 'ladybugdb', 'falkordb', 'falkordb-remote', 'neo4j', or 'nornic'.")
+            raise ValueError(f"Unknown database type: '{db_type}'. Use 'kuzudb', 'ladybugdb', 'relate', 'falkordb', 'falkordb-remote', 'neo4j', or 'nornic'.")
 
     # Implicit: remote FalkorDB when FALKORDB_HOST is set (explicit infra signal)
     if _is_falkordb_remote_configured():
         from .database_falkordb_remote import FalkorDBRemoteManager
         info_logger("Using remote FalkorDB (auto-detected via FALKORDB_HOST)")
         return FalkorDBRemoteManager()
+
+    if default_database() == "relate":
+        from .database_relate import RelateDBManager
+        info_logger(f"Using Relate (platform/Python default) at {db_path or 'default path'}")
+        return RelateDBManager(db_path=db_path)
 
     # Implicit: FalkorDB Lite on Unix when available (typical embedded default there)
     if is_falkordb_usable():
@@ -316,7 +327,7 @@ def get_database_manager(db_path: Optional[str] = None) -> Union['DatabaseManage
             )
             # fall through to KùzuDB below
 
-    # Implicit: KùzuDB (typical on Windows; Unix fallback when Falkor Lite unavailable)
+    # Implicit: KùzuDB (Unix fallback when Falkor Lite is unavailable)
     if _is_kuzudb_available():
         from .database_kuzu import KuzuDBManager
         kuzu_path = _fallback_db_path_for(db_path, 'kuzudb')
@@ -363,6 +374,7 @@ _LAZY_IMPORTS = {
     'FalkorDBRemoteManager': '.database_falkordb_remote',
     'KuzuDBManager': '.database_kuzu',
     'LadybugDBManager': '.database_ladybug',
+    'RelateDBManager': '.database_relate',
     'NornicDBManager': '.database_nornic',
 }
 
@@ -379,6 +391,7 @@ __all__ = [
     'FalkorDBRemoteManager',
     'KuzuDBManager',
     'LadybugDBManager',
+    'RelateDBManager',
     'NornicDBManager',
     'get_database_manager',
 ]

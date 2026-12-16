@@ -97,8 +97,14 @@ TOOLS = {
                         "find_all_callees",
                         "find_importers",
                         "who_modifies",
+                        "modifies",
+                        "mutations",
+                        "changes",
+                        "variable_usage",
                         "class_hierarchy",
                         "overrides",
+                        "implementations",
+                        "polymorphism",
                         "dead_code",
                         "call_chain",
                         "module_deps",
@@ -119,6 +125,11 @@ TOOLS = {
                 "depth": {
                     "type": "integer",
                     "description": "Optional traversal depth for transitive caller and callee queries (1-20)."
+                },
+                "result_limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Optional maximum rows for find_callers, find_callees, find_importers, find_functions_by_argument, find_functions_by_decorator, who_modifies and overrides (including aliases). Requests above the server ceiling are reduced."
                 },
                 "repo_path": {
                     "type": "string",

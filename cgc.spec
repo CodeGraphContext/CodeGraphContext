@@ -50,6 +50,7 @@ hidden_imports = [
     'codegraphcontext.core.database_falkordb',
     'codegraphcontext.core.database_falkordb_remote',
     'codegraphcontext.core.database_kuzu',
+    'codegraphcontext.core.database_relate',
     'codegraphcontext.core.falkor_worker',
     'codegraphcontext.core.jobs',
     'codegraphcontext.core.watcher',
@@ -110,6 +111,7 @@ hidden_imports = [
     'codegraphcontext.utils.visualize_graph',
 
     'kuzu',
+    'relate',
     'falkordb',
     'redislite',
     'neo4j',
@@ -181,6 +183,12 @@ add_binary('tree_sitter_language_pack/bindings', ext)
 add_binary('tree_sitter_yaml', ext)
 add_binary('tree_sitter_embedded_template', ext)
 add_binary('tree_sitter_c_sharp', ext)
+
+# Relate is imported lazily; include its native abi3 extension and package data.
+relate_datas, relate_binaries, relate_imports = collect_all('relate')
+datas += relate_datas
+binaries += relate_binaries
+hidden_imports += relate_imports
 
 # KùzuDB complete collection
 # We use find_pkg_dir to add the entire folder to datas, ensuring we don't miss any .so, .pyd, or .dylib files

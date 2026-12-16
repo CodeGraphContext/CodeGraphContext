@@ -177,7 +177,7 @@ const Footer = () => {
               </li>
               <li>
                 <a
-                  href="https://github.com/CodeGraphContext/CodeGraphContext/blob/main/docs/docs/cookbook.md"
+                  href="https://codegraphcontext.github.io/cookbook/"
                   target="_blank"
                   rel="noopener noreferrer"
                   className="hover:text-white transition-colors"
@@ -302,7 +302,7 @@ const Footer = () => {
               )}
               <span>Python 3.10+</span>
               <span className="hidden md:inline">•</span>
-              <span>Falkordb or Neo4j</span>
+              <a href="https://codegraphcontext.github.io/concepts/backends/" className="hover:text-white">Graph database backends</a>
             </div>
           </div>
         </div>

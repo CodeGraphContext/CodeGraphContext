@@ -1,59 +1,14 @@
 # CodeGraphContext Bundles
 
-> **📖 Comprehensive Documentation:** For complete information about bundles, including detailed guides, examples, advanced usage, and troubleshooting, please see the [Bundle Guide](./docs/guides/bundles.md) in the documentation.
+A `.cgc` bundle contains a pre-indexed graph snapshot. Import reconstructs the stored graph without parsing source again; time and compatibility depend on its size, format, and target backend.
 
-## Quick Overview
-
-CodeGraphContext Bundles (`.cgc` files) are **portable, pre-indexed graph snapshots** that enable instant loading of code structures without re-parsing. They work like "npm packages for code knowledge graphs."
-
-### Core Commands
-
-**Export** (package your indexed code):
 ```bash
-cgc bundle export my-project.cgc --repo /path/to/project
+cgc bundle export project.cgc --repo /path/to/project
+cgc bundle inspect project.cgc
+cgc bundle verify project.cgc
+cgc bundle import project.cgc
 ```
 
-**Import** (load a bundle):
-```bash
-cgc bundle import my-project.cgc
-```
+See the maintained [bundle guide](docs/guides/bundles.md) for registry discovery, signing, encryption, diff, merge, Python APIs, and operational limits. For an entire graph migration into an empty backend, follow [Migrate Between Backends](docs/guides/migrate-between-backends.md).
 
-**Registry** (access pre-indexed bundles):
-```bash
-cgc registry search flask    # Search for available packages
-cgc bundle load flask         # Download and load
-cgc registry list             # View all available
-cgc registry request <url>    # Request on-demand builds
-```
-
-### Key Benefits
-
-- ⚡ **Instant Loading** - Load in seconds instead of hours
-- 🎯 **Pre-analyzed** - All code relationships already computed
-- 📦 **Portable** - Works across any CodeGraphContext installation
-- 🔍 **AI Ready** - Integrate with AI assistants immediately
-
-### Use Cases
-
-- **AI Assistant Context** - Load libraries for AI-powered development
-- **CI/CD Pipelines** - Pre-index dependencies for analysis
-- **Education** - Share pre-indexed famous codebases
-- **Research** - Compare code structure evolution
-- **Team Collaboration** - Distribute code graphs across teams
-
----
-
-## Learn More
-
-👉 **[Read the Full Bundle Guide →](./docs/guides/bundles.md)**
-
-The guide includes:
-- Detailed bundle structure and file formats
-- Step-by-step creation and import procedures
-- Available pre-indexed public bundles
-- Advanced usage patterns (combining, versioning, custom registries)
-- Bundle inspection and validation
-- Security considerations and best practices
-- Troubleshooting and common issues
-- Python API reference
-- Roadmap and future features
+`--clear` replaces existing graph data; ordinary import adds to it. Use `cgc bundle --help` for the installed command set.

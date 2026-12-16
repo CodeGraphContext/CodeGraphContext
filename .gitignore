@@ -123,3 +123,5 @@ scripts/.agents/
 
 # Built from the current tool registry by the MkDocs pre-build hook.
 docs/docs/reference/mcp-catalog.md
+docs/docs/reference/config-defaults.md
+docs/docs/cookbook.md

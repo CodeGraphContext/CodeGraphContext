@@ -1,0 +1,107 @@
+{
+  "success": true,
+  "query_type": "find_callers",
+  "target": "default_database",
+  "context": "/workspace/scratch/5a0a0b2b69ac/CodeGraphContext/src/codegraphcontext/core/backend_defaults.py",
+  "results": {
+    "query_type": "find_callers",
+    "target": "default_database",
+    "context": "/workspace/scratch/5a0a0b2b69ac/CodeGraphContext/src/codegraphcontext/core/backend_defaults.py",
+    "target_file_path": "scratch/5a0a0b2b69ac/CodeGraphContext/src/codegraphcontext/core/backend_defaults.py",
+    "results": [
+      {
+        "caller_function": "<module>",
+        "caller_file_path": "scratch/5a0a0b2b69ac/CodeGraphContext/src/codegraphcontext/cli/config_manager.py",
+        "caller_line_number": 1,
+        "call_line_number": 88,
+        "call_args": [],
+        "caller_is_dependency": false
+      },
+      {
+        "caller_function": "resolve_context",
+        "caller_file_path": "scratch/5a0a0b2b69ac/CodeGraphContext/src/codegraphcontext/cli/config_manager.py",
+        "caller_line_number": 1063,
+        "call_line_number": 1191,
+        "call_args": [],
+        "caller_is_dependency": false
+      },
+      {
+        "caller_function": "resolve_context",
+        "caller_file_path": "scratch/5a0a0b2b69ac/CodeGraphContext/src/codegraphcontext/cli/config_manager.py",
+        "caller_line_number": 1063,
+        "call_line_number": 1171,
+        "call_args": [],
+        "caller_is_dependency": false
+      },
+      {
+        "caller_function": "resolve_context",
+        "caller_file_path": "scratch/5a0a0b2b69ac/CodeGraphContext/src/codegraphcontext/cli/config_manager.py",
+        "caller_line_number": 1063,
+        "call_line_number": 1132,
+        "call_args": [],
+        "caller_is_dependency": false
+      },
+      {
+        "caller_function": "resolve_context",
+        "caller_file_path": "scratch/5a0a0b2b69ac/CodeGraphContext/src/codegraphcontext/cli/config_manager.py",
+        "caller_line_number": 1063,
+        "call_line_number": 1104,
+        "call_args": [],
+        "caller_is_dependency": false
+      },
+      {
+        "caller_function": "create_context",
+        "caller_file_path": "scratch/5a0a0b2b69ac/CodeGraphContext/src/codegraphcontext/cli/config_manager.py",
+        "caller_line_number": 1205,
+        "call_line_number": 1211,
+        "call_args": [],
+        "caller_is_dependency": false
+      },
+      {
+        "caller_function": "context_create",
+        "caller_file_path": "scratch/5a0a0b2b69ac/CodeGraphContext/src/codegraphcontext/cli/main.py",
+        "caller_line_number": 279,
+        "call_line_number": 286,
+        "call_args": [],
+        "caller_is_dependency": false
+      },
+      {
+        "caller_function": "_load_credentials",
+        "caller_file_path": "scratch/5a0a0b2b69ac/CodeGraphContext/src/codegraphcontext/cli/main.py",
+        "caller_line_number": 316,
+        "call_line_number": 513,
+        "call_args": [],
+        "caller_is_dependency": false
+      },
+      {
+        "caller_function": "doctor",
+        "caller_file_path": "scratch/5a0a0b2b69ac/CodeGraphContext/src/codegraphcontext/cli/main.py",
+        "caller_line_number": 1464,
+        "call_line_number": 1526,
+        "call_args": [],
+        "caller_is_dependency": false
+      },
+      {
+        "caller_function": "get_database_manager",
+        "caller_file_path": "scratch/5a0a0b2b69ac/CodeGraphContext/src/codegraphcontext/core/__init__.py",
+        "caller_line_number": 202,
+        "call_line_number": 309,
+        "call_args": [],
+        "caller_is_dependency": false
+      },
+      {
+        "caller_function": "_switch_context_locked",
+        "caller_file_path": "scratch/5a0a0b2b69ac/CodeGraphContext/src/codegraphcontext/server.py",
+        "caller_line_number": 609,
+        "call_line_number": 633,
+        "call_args": [],
+        "caller_is_dependency": false
+      }
+    ],
+    "summary": "Found 11 functions that call 'default_database'",
+    "truncated": false,
+    "result_limit": 20
+  },
+  "truncated": false,
+  "result_limit": 20
+}

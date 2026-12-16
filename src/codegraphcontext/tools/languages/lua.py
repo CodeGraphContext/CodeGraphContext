@@ -161,8 +161,9 @@ class LuaTreeSitterParser:
             if current.type in LUA_CONTROL_NODES:
                 count += 1
             elif current.type == "binary_expression":
-                text = self._get_node_text(current)
-                if " and " in text or " or " in text:
+                # Read the operator token itself: the expression's text also
+                # holds its operands, strings included.
+                if any(not child.is_named and child.type in {"and", "or"} for child in current.children):
                     count += 1
             for child in current.children:
                 if child.is_named:

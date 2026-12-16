@@ -1,5 +1,7 @@
 # On-Demand Bundle Generation Setup
 
+> Historical design/planning snapshot. Its versions, inventories, proposed commands, and completion claims are not the current runtime contract. Use the [current documentation](https://codegraphcontext.github.io/), [CLI reference](https://codegraphcontext.github.io/reference/cli/), and [bundle guide](https://codegraphcontext.github.io/guides/bundles/) for supported behavior.
+
 This guide explains how to set up and use the on-demand bundle generation feature.
 
 ## Overview

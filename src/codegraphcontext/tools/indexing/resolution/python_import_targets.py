@@ -30,7 +30,7 @@ import ast
 import os
 import posixpath
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, FrozenSet, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
@@ -350,6 +350,24 @@ def _literal_names(value: Any) -> Optional[FrozenSet[str]]:
     return None
 
 
+def _wraps_name(value: Any, name: str) -> bool:
+    """*value* (an assignment's source text) is a call passing *name* itself as an
+    argument — directly or to a call it makes: ``deco(name)``, ``register(kind=1)(name)``,
+    ``deco(fn=name)``; never a string ``"name"`` or an attribute ``x.name``."""
+    if not isinstance(value, str):
+        return False
+    try:
+        node = ast.parse(value.strip(), mode="eval").body
+    except (SyntaxError, ValueError, MemoryError, RecursionError):
+        return False
+    while isinstance(node, ast.Call):
+        args = list(node.args) + [kw.value for kw in node.keywords]
+        if any(isinstance(a, ast.Name) and a.id == name for a in args):
+            return True
+        node = node.func
+    return False
+
+
 def _candidates(hits: Iterable[Any]) -> Tuple[str, ...]:
     """The files of several targets (a module: its first file), sorted."""
     return tuple(sorted(h.path if isinstance(h, Found) else (h.files[0] if h.files else h.key[1]) for h in hits))
@@ -514,6 +532,24 @@ class PythonImportTargets:
         return _Surface(defs, imports, tuple(fd.get("py_star_imports") or ()), exports,
                         open_names, dynamic)
 
+    def _unwrap(self, got: Any) -> Any:
+        """A ``Found`` module-level assignment that wraps the module's own def / class of
+        that name (``name = deco(name)``, ``name = deco(x)(name)``, ``name = deco(f=name)``):
+        that def / class (the object the wrapper decorates); else *got* unchanged. Any
+        other rebind (``name = other``, ``name = deco("name")``) keeps the Variable."""
+        if not isinstance(got, Found) or got.label != "Variable":
+            return got
+        label = next((lbl for lbl in ("Function", "Class") if got.line_of(lbl) is not None), None)
+        if label is None:
+            return got
+        for item in (self._fd.get(got.path) or {}).get("variables") or ():
+            if (item.get("name") == got.name and item.get("line_number") == got.line
+                    and not item.get("context") and not item.get("class_context")):
+                if _wraps_name(item.get("value"), got.name):
+                    return replace(got, label=label, line=got.line_of(label))
+                break
+        return got
+
     # ── resolution ──
     def resolve(self, file_data: Dict[str, Any], dotted: str, line: Optional[int] = None) -> Any:
         """The target of the (dotted) name *dotted* used at *line* of the file: its root
@@ -606,7 +642,7 @@ class PythonImportTargets:
         surface = self.surface(path)
         defs = surface.defs.get(name)
         if defs:
-            return definition_target(path, name, defs)
+            return self._unwrap(definition_target(path, name, defs))
         if hops >= MAX_REEXPORT_HOPS:
             return Unresolved(name)
         binds = surface.imports.get(name)

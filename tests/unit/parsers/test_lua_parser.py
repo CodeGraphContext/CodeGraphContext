@@ -98,3 +98,29 @@ end
     assert "helper" in imports_map
     assert "run" in imports_map
     assert "M.run" in imports_map
+
+
+def test_lua_complexity_counts_only_and_or_operators(lua_parser, temp_test_dir):
+    code = """
+function label(name)
+  return "cats and dogs, " .. name .. " or more"
+end
+
+function pick(a, b, c)
+  return a + (b and c)
+end
+
+function chain(a, b, c)
+  if a and b or c then
+    return 1
+  end
+  return 0
+end
+"""
+    f = temp_test_dir / "complexity.lua"
+    f.write_text(code, encoding="utf-8")
+
+    result = lua_parser.parse(f)
+    complexity = {fn["name"]: fn["cyclomatic_complexity"] for fn in result["functions"]}
+
+    assert complexity == {"label": 1, "pick": 2, "chain": 4}

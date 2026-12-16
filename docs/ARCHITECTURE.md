@@ -1,5 +1,7 @@
 # CodeGraphContext (CGC) — Complete Architecture Document
 
+> Historical design/planning snapshot. Its versions, inventories, proposed commands, and completion claims are not the current runtime contract. Use the [current documentation](https://codegraphcontext.github.io/), [CLI reference](https://codegraphcontext.github.io/reference/cli/), and [bundle guide](https://codegraphcontext.github.io/guides/bundles/) for supported behavior.
+
 > **Version:** 0.4.16  
 > **Generated:** 2026-05-12  
 > **Scope:** Every module, connection, data flow, limitation, and feature across the entire codebase.

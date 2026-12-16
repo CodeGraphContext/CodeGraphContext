@@ -85,23 +85,18 @@ def test_call_chain_avoids_list_extract():
 
     q = recorder["last_query"]
     assert "list_extract" not in q
-    assert "MATCH path = (start)-[:CALLS|HEURISTIC_CALLS*1..5]->()" in q
-    assert "size(call_rels) as chain_length" in q
+    assert "*1.." not in q
+    assert recorder["last_params"]["function_name"] == "FuncB"
 
 
-@pytest.mark.parametrize(
-    ("backend", "path_end_expression"),
-    [
-        ("kuzudb", "func_nodes[size(func_nodes)]"),
-        ("ladybugdb", "func_nodes[size(func_nodes)]"),
-        ("neo4j", "func_nodes[size(func_nodes)-1]"),
-    ],
-)
-def test_call_chain_uses_backend_correct_list_index(backend, path_end_expression):
+@pytest.mark.parametrize("backend", ["kuzudb", "ladybugdb", "neo4j"])
+def test_call_chain_does_not_require_backend_list_index(backend):
     finder, recorder = _make_finder(backend=backend)
     finder.find_function_call_chain("FuncA", "FuncB", max_depth=5, repo_path=None)
 
-    assert f"{path_end_expression} as path_end" in recorder["last_query"]
+    assert "func_nodes[" not in recorder["last_query"]
+    assert "*1.." not in recorder["last_query"]
+    assert recorder["last_params"]["function_name"] == "FuncB"
 
 
 @pytest.mark.parametrize("end_function", ["FuncB", "FuncC"])

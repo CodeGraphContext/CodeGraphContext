@@ -7,6 +7,7 @@ from typing import Any, FrozenSet, List, Optional, Set, Tuple
 
 from ...core.cgcignore import build_ignore_spec
 from ...utils.debug_log import debug_log, warning_logger
+from ...utils.path_ignore import ignore_test_files_enabled, is_test_file
 from ...utils.path_sandbox import is_index_path_allowed
 from .constants import DEFAULT_IGNORE_PATTERNS
 
@@ -130,6 +131,11 @@ def discover_files_to_index(
         ]
     else:
         files = [f for f in all_files if f.is_file()]
+
+    if ignore_test_files_enabled():
+        # Match the lexical relative path, before the symlink check and resolution.
+        walk_root = path if path.is_dir() else path.parent
+        files = [f for f in files if not is_test_file(f.relative_to(walk_root))]
 
     if spec:
         filtered_files = []

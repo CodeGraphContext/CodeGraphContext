@@ -1,110 +1,65 @@
 # Adding Language Support
 
-This guide outlines the steps required to add parsing support for a new programming language to CodeGraphContext.
+## Supported languages and formats
 
----
+The Python engine's file-extension registry is in `tools/graph_builder.py`; language dispatch is in `tools/tree_sitter_parser.py`. This table describes that engine, not the website's smaller browser/WASM parser.
 
-## 1. Architectural Integration
+<!-- language-registry:start -->
+| Parser key | Language / format | Registered extensions |
+| --- | --- | --- |
+| `python` | Python | `.py`, `.ipynb` |
+| `javascript` | JavaScript | `.js`, `.jsx`, `.mjs`, `.cjs` |
+| `go` | Go | `.go` |
+| `typescript` | TypeScript | `.ts`, `.mts`, `.cts`, `.d.ts` |
+| `tsx` | TSX | `.tsx` |
+| `cpp` | C++ | `.cpp`, `.h`, `.hpp`, `.hh` |
+| `rust` | Rust | `.rs` |
+| `c` | C | `.c` |
+| `java` | Java | `.java` |
+| `ruby` | Ruby | `.rb` |
+| `c_sharp` | C# | `.cs` |
+| `php` | PHP | `.php` |
+| `kotlin` | Kotlin | `.kt` |
+| `scala` | Scala | `.scala`, `.sc` |
+| `swift` | Swift | `.swift` |
+| `haskell` | Haskell | `.hs` |
+| `dart` | Dart | `.dart` |
+| `perl` | Perl | `.pl`, `.pm` |
+| `lua` | Lua | `.lua` |
+| `elixir` | Elixir | `.ex`, `.exs` |
+| `elisp` | Emacs Lisp | `.el` |
+| `solidity` | Solidity | `.sol` |
+| `html` | HTML | `.html` |
+| `css` | CSS | `.css` |
+| `svelte` | Svelte | `.svelte` |
+| `vue` | Vue | `.vue` |
+| `hcl` | HCL | `.tf`, `.tfvars`, `.hcl` |
+<!-- language-registry:end -->
 
-CGC uses a modular parsing system based on Tree-sitter:
+Python includes Jupyter notebook cell ingestion. Maven `pom.xml` and Gradle build metadata are handled by separate build extraction passes. Other configuration/text files can receive minimal `File` nodes without language-level symbol extraction. Supported declarations and relationships vary by language and source construct.
 
-1. **`TreeSitterParser` (`graph_builder.py`)**: The primary generic wrapper that dispatches files to specific language sub-parsers.
-2. **Language Parser Modules (`src/codegraphcontext/tools/languages/`)**: Individual python modules containing:
-   - Tree-sitter AST tags queries (`<LANG>_QUERIES`).
-   - A `<Lang>TreeSitterParser` class inheriting from the parser interface.
-   - A `pre_scan_<lang>` method for rapid initial symbol caching.
-3. **`GraphBuilder`**: Dispatches files to language parsers, resolves imports, and feeds nodes/relationships to the persistence drivers.
+## Add or extend a parser
 
----
+1. **Inspect a nearby implementation** in `src/codegraphcontext/tools/languages/`. Language query strings generally live in that module. Parsers wrap `TreeSitterParser` and return standardized records; there is no common `BaseParser` class or `parser_factory.py` to extend.
+2. **Add the language module**, defining its queries, extraction, source coordinates, scope handling, and `parse(path, is_dependency=False, **kwargs)` behavior. Use the existing language modules as the implementation contract rather than a generic pseudocode base class.
+3. **Register dispatch** in `LANGUAGE_PARSER_MAP` inside `tools/tree_sitter_parser.py`. Add the file extensions in `GraphBuilder.parsers`, and update grammar/extension mappings in `utils/tree_sitter_manager.py`. Verify discovery and any SCIP extension mapping separately.
+4. **Add pre-scan/resolution integration where needed** in `tools/indexing/`. Extracted syntax alone is not proof of correct cross-file calls or inheritance.
+5. **Add source fixtures and regression coverage** under `tests/fixtures/sample_projects/`, `tests/unit/parsers/`, and relevant integration tests. Include ambiguity, absent targets, nested declarations, and update/delete behavior.
+6. **Check storage parity** against the semantic contract in `tools/indexing/schema_contract.py` and the embedded schema in `core/embedded_schema.py`. Run native backend tests in separate processes.
+7. **Update this table and the README**, then run the [documentation checks](https://github.com/CodeGraphContext/CodeGraphContext/blob/main/docs/UPDATING_DOCS.md). Website WASM support requires its own grammar and parser work.
 
-## 2. Step-by-Step Implementation
+## Verification and diagnostic queries
 
-### Step A: Create the Language Parser Module
-Create a new file under `src/codegraphcontext/tools/languages/` (e.g., `typescript.py`).
+Index a known fixture in an isolated store, then check actual definitions and relationships:
 
-Add standard parser imports:
-```python
-from pathlib import Path
-from typing import Dict, Any, List
-from codegraphcontext.tools.languages.base import BaseParser
+```bash
+cgc --database kuzudb --db-path /tmp/cgc-language-check index tests/fixtures/sample_projects/sample_project
+cgc --database kuzudb --db-path /tmp/cgc-language-check query "MATCH (f:File) RETURN f.path, f.language LIMIT 20"
+cgc --database kuzudb --db-path /tmp/cgc-language-check query "MATCH (f:Function) RETURN f.name, f.path, f.line_number LIMIT 20"
+cgc --database kuzudb --db-path /tmp/cgc-language-check query "MATCH (a:Function)-[:CALLS]->(b:Function) RETURN a.name, b.name LIMIT 20"
 ```
 
-### Step B: Define AST Tag Queries
-AST tags are parsed using Tree-sitter query expressions. Define queries to target:
-- **`functions`**: Standard functions, methods, arrow assignments.
-- **`classes`**: Class and interface boundaries.
-- **`imports`**: Syntax specifying external file or module dependencies.
-- **`calls`**: Function or method invocations.
-- **`variables`**: Variable declarations and assignments.
-
-*Tip: Use the CLI `tree-sitter parse` tool to inspect a sample source file's Concrete Syntax Tree (CST) and locate the correct node name keys.*
-
-### Step C: Implement the Parser Class
-Inherit from the base parser and implement AST extraction routines:
-
-```python
-class TypescriptTreeSitterParser(BaseParser):
-    def __init__(self, generic_parser):
-        super().__init__(generic_parser, "typescript")
-        self.queries = self.load_queries()
-
-    def parse(self, path: Path, is_dependency: bool = False) -> Dict[str, Any]:
-        content = path.read_text()
-        tree = self.parser.parse(bytes(content, "utf8"))
-        
-        # Populate and return standardized AST data structures
-        return {
-            "functions": self._find_functions(tree, content),
-            "classes": self._find_classes(tree, content),
-            "calls": self._find_calls(tree, content),
-            "imports": self._find_imports(tree, content),
-            "variables": self._find_variables(tree, content),
-        }
-```
-
-### Step D: Implement the Fast Pre-Scan
-Define a fast pre-scan routine to map declaration locations before linking call relationships:
-
-```python
-def pre_scan_typescript(files: List[Path], parser_wrapper) -> Dict[str, Path]:
-    # Returns a dictionary mapping class/function symbol names to file paths.
-    ...
-```
-
-### Step E: Register the Parser
-Map the file extension to the new parser class in `parser_factory.py`:
-
-```python
-# Map extension inside the registry
-SUPPORTED_LANGUAGES = {
-    ".ts": "typescript",
-    ".tsx": "typescript",
-}
-```
-
----
-
-## 3. Verification & Diagnostic Queries
-
-Once the parser is registered, verify graph extraction using sample source files:
-
-1. **Index a test codebase**:
-   ```bash
-   cgc index ./tests/fixtures/sample_ts_project/ --force
-   ```
-2. **Execute verification queries using Cypher**:
-   - Verify files are parsed:
-     ```bash
-     cgc query "MATCH (f:File) RETURN f.path, f.language"
-     ```
-   - Verify functions are identified:
-     ```bash
-     cgc query "MATCH (f:File)-[:CONTAINS]->(fn:Function) RETURN f.path, fn.name"
-     ```
-   - Verify caller links:
-     ```bash
-     cgc query "MATCH (caller:Function)-[:CALLS]->(callee:Function) RETURN caller.name, callee.name"
-     ```
+Use a fresh path for each independent test. Choose another supported backend when a Kuzu driver is unavailable for the interpreter/platform.
 
 ### Emacs Lisp smoke check
 
