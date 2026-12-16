@@ -1,5 +1,6 @@
 import importlib.util
 from pathlib import Path
+import re
 import shutil
 import subprocess
 from typing import Optional
@@ -125,6 +126,26 @@ def _get_typescript_package_path(package_name: str) -> Optional[str]:
 # JAVA
 # ----------------------------
 
+def _maven_version_key(version: str) -> tuple:
+    """Order Maven version directory names numerically, so 1.10 sorts after 1.9.
+
+    The leading dot-separated numbers compare as integers. Among equal
+    numbers (ignoring trailing zeros, so 2.0 equals 2.0.0), a plain release
+    sorts after one with a qualifier (2.0.0-RC1 < 2.0), and qualifiers
+    compare as text.
+    """
+    match = re.match(r"(\d+(?:\.\d+)*)(.*)$", version)
+    if not match:
+        return ((), 0, version)
+    numbers = [int(p) for p in match.group(1).split(".")]
+    # Trailing zeros don't change a version: 2.0 and 2.0.0 are the same release.
+    while len(numbers) > 1 and numbers[-1] == 0:
+        numbers.pop()
+    numbers = tuple(numbers)
+    qualifier = match.group(2)
+    return (numbers, 0 if qualifier else 1, qualifier)
+
+
 def _get_java_package_path(package_name: str) -> Optional[str]:
     try:
         debug_log(f"Getting local path for Java package: {package_name}")
@@ -143,9 +164,10 @@ def _get_java_package_path(package_name: str) -> Optional[str]:
             if group_path:
                 package_path = maven_repo / group_path / artifact_id
                 if package_path.exists():
-                    versions = sorted(d for d in package_path.iterdir() if d.is_dir())
+                    versions = [d for d in package_path.iterdir() if d.is_dir()]
                     if versions:
-                        return str(sorted(versions)[-1].resolve())
+                        latest = max(versions, key=lambda d: _maven_version_key(d.name))
+                        return str(latest.resolve())
 
             # sorted: first match wins, and rglob order is filesystem order
             for jar in sorted(maven_repo.rglob(f"*{artifact_id}*.jar")):
