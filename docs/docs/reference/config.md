@@ -123,7 +123,7 @@ cgc config set ALLOW_DB_DELETION false
 | :--- | :--- | :--- |
 | **`MAX_FILE_SIZE_MB`** | `10` | Skips source files exceeding this size limit (in Megabytes). |
 | **`IGNORE_TEST_FILES`** | `false` | When `true`, indexing and watch skip files under `test/`, `tests/`, or `__tests__/` within the index root, and filenames such as `test_app.py`, `app_test.go`, `app.test.ts`, and `app.spec.ts`. Matching is case-insensitive. |
-| **`IGNORE_HIDDEN_FILES`** | `true` | When `true`, skips dotfiles and hidden folders (e.g., `.github/`). |
+| **`IGNORE_HIDDEN_FILES`** | `true` | Not yet implemented: indexing does not read this flag, so dotfiles and hidden folders such as `.github/` are indexed whatever its value. Hidden folders listed in `IGNORE_DIRS` (`.git`, `.venv`, `.idea`, `.vscode` by default) or in `.cgcignore` are still skipped. Tracked in [#1989](https://github.com/CodeGraphContext/CodeGraphContext/issues/1989). |
 | **`INDEX_VARIABLES`** | `true` | Extracts variable assignments into the graph. Set to `false` for smaller graph database sizes. |
 | **`INDEX_SOURCE`** | `true` | Stores raw source snippets in node attributes. Set to `false` for a lighter graph. |
 | **`SKIP_EXTERNAL_RESOLUTION`** | `false` | Skips looking up external Java dependencies. |
