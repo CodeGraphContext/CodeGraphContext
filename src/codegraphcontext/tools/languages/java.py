@@ -324,16 +324,21 @@ class JavaTreeSitterParser:
         ann_args = self._get_node_text(args_node) if args_node else ""
         return ann_name, ann_args
 
-    def _get_node_annotations(self, node: Any) -> List[Tuple[str, str]]:
-        """Return list of (name, args_text) for all annotations on a node's modifiers."""
+    def _get_modifiers_node(self, node: Any) -> Any:
+        """Return the modifiers child node for a declaration, if present."""
         # child_by_field_name("modifiers") is unreliable across tree-sitter-java versions;
         # fall back to scanning children by node type.
         modifiers = node.child_by_field_name("modifiers")
-        if not modifiers:
-            for child in node.children:
-                if child.type == "modifiers":
-                    modifiers = child
-                    break
+        if modifiers:
+            return modifiers
+        for child in node.children:
+            if child.type == "modifiers":
+                return child
+        return None
+
+    def _get_node_annotations(self, node: Any) -> List[Tuple[str, str]]:
+        """Return list of (name, args_text) for all annotations on a node's modifiers."""
+        modifiers = self._get_modifiers_node(node)
         if not modifiers:
             return []
         result = []
@@ -341,6 +346,13 @@ class JavaTreeSitterParser:
             if child.type in ("annotation", "marker_annotation"):
                 result.append(self._get_annotation_details(child))
         return result
+
+    def _has_private_modifier(self, node: Any) -> bool:
+        """Return True if the declaration has a 'private' modifier."""
+        modifiers = self._get_modifiers_node(node)
+        if not modifiers:
+            return False
+        return any(self._get_node_text(child) == "private" for child in modifiers.children)
 
     def _parse_functions(self, captures: list, source_code: str, path: Path, package_name: Optional[str] = None) -> list[Dict[str, Any]]:
         functions = []
@@ -422,8 +434,22 @@ class JavaTreeSitterParser:
                                 func_data["http_path"] = (
                                     prefix.rstrip("/") + "/" + method_path.lstrip("/")
                                 ) if method_path else (prefix or "/")
-                            elif ann_name == "Transactional":
+                            elif ann_name == "Transactional" or ann_name.endswith(".Transactional"):
                                 func_data["transactional"] = True
+
+                        if (
+                            not func_data.get("transactional")
+                            and node.type == "method_declaration"
+                            and not self._has_private_modifier(node)
+                        ):
+                            owner = node.parent
+                            while owner and owner.type not in {"class_declaration", "interface_declaration", "enum_declaration", "record_declaration"}:
+                                owner = owner.parent
+                            if owner:
+                                for owner_name, _ in self._get_node_annotations(owner):
+                                    if owner_name == "Transactional" or owner_name.endswith(".Transactional"):
+                                        func_data["transactional"] = True
+                                        break
 
                         functions.append(func_data)
                         
