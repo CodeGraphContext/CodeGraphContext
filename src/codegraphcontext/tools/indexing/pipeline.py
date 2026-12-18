@@ -505,17 +505,18 @@ async def _run_tree_sitter_phases(
             info_logger(f"[SPRING] Writing {len(spring_inject_batch)} Spring injection edges...")
             await _operation.run_in_thread(writer.write_spring_inject_links, spring_inject_batch)
 
-        # Also collect Spring endpoint properties from functions and write them
+        # Also collect Spring endpoint / @Transactional properties from functions and write them
         endpoint_batch = []
         for fd in all_file_data:
             for fn in fd.get("functions", []):
-                if fn.get("http_method"):
+                if fn.get("http_method") or fn.get("transactional"):
                     endpoint_batch.append({
                         "func_name": fn["name"],
                         "path": fn["path"],
                         "line_number": fn["line_number"],
                         "http_method": fn.get("http_method"),
                         "http_path": fn.get("http_path"),
+                        "transactional": fn.get("transactional"),
                     })
         if endpoint_batch:
             await _operation.run_in_thread(writer.write_spring_endpoint_properties, endpoint_batch)
