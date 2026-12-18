@@ -69,11 +69,16 @@ _STRING_LITERAL_RE = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'')
 # The `'` in the comment paired with the `'` of 'y', the DELETE vanished with
 # it, and the query was accepted as read-only. Backtick-quoted identifiers are
 # consumed here too, so `` [r:`DELETE`] `` is not mistaken for a write clause.
+#
+# A backslash is not an escape inside backticks: Cypher writes a literal
+# backtick as a doubled one, so `n\` is a complete identifier. Treating `\`
+# as an escape there let the span run on past a real write clause, e.g.
+# MATCH (`n\`) DETACH DELETE `n\` // `   was accepted as read-only.
 _LITERAL_OR_COMMENT_RE = re.compile(
     r"""
       '(?:\\.|[^'\\])*'      # '...'
     | "(?:\\.|[^"\\])*"      # "..."
-    | `(?:\\.|[^`\\])*`      # `...`
+    | `[^`]*`                # `...` (`` is two adjacent spans)
     | //[^\n]*               # // line comment
     | /\*.*?\*/              # /* block comment */
     """,

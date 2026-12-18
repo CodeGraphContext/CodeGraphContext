@@ -47,6 +47,13 @@ def test_backtick_quoted_identifiers_are_not_write_keywords():
     assert is_read_only_cypher("MATCH (n) RETURN n.`create` AS c")
 
 
+def test_backslash_does_not_escape_a_closing_backtick():
+    # `n\` is a complete identifier in Cypher (a literal backtick is written
+    # as ``), so the DETACH DELETE below is a real clause, not quoted text.
+    assert not is_read_only_cypher("MATCH (`n\\`) DETACH DELETE `n\\` // `")
+    assert is_read_only_cypher("MATCH (n:`a``b`) RETURN n")
+
+
 def test_blocks_write_apoc_procedures():
     # Write-side APOC namespaces must be rejected, whether called or inline.
     assert not is_read_only_cypher("CALL apoc.create.node(['L'], {}) YIELD node RETURN node")
