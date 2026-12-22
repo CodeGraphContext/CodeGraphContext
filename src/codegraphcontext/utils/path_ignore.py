@@ -36,7 +36,7 @@ def parse_ignore_dir_names() -> List[str]:
 
 def cypher_path_not_under_ignore_dirs(path_var: str, ignore_dir_names: Optional[List[str]] = None) -> str:
     """
-    Returns a Cypher fragment that keeps only paths not under any IGNORE_DIRS segment
+    Match IGNORE_DIRS case-insensitively like file discovery, excluding whole segments
     (Unix `/name/` or Windows `\\name\\`).
     """
     names = ignore_dir_names if ignore_dir_names is not None else parse_ignore_dir_names()
@@ -44,9 +44,9 @@ def cypher_path_not_under_ignore_dirs(path_var: str, ignore_dir_names: Optional[
         return ""
     parts: List[str] = []
     for d in names:
-        esc = d.replace("\\", "\\\\").replace("'", "\\'")
-        parts.append(f"{path_var} CONTAINS '/{esc}/'")
-        parts.append(f"{path_var} CONTAINS '\\\\{esc}\\\\'")
+        esc = d.lower().replace("\\", "\\\\").replace("'", "\\'")
+        parts.append(f"toLower({path_var}) CONTAINS '/{esc}/'")
+        parts.append(f"toLower({path_var}) CONTAINS '\\\\{esc}\\\\'")
     return " AND NOT (" + " OR ".join(parts) + ")"
 
 
