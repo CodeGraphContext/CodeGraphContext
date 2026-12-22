@@ -54,6 +54,8 @@ To see what other functions `handle_request` calls:
 cgc analyze calls handle_request
 ```
 
+Both commands accept `--limit`, for example `cgc analyze callers handle_request --limit 50`. The configured per-query ceiling still applies; the CLI reports when a request is capped or results are truncated. See [result-limit configuration](../reference/config.md) for details.
+
 To find a call chain/path between two functions (e.g., from `main` to `save_record`):
 
 ```bash

@@ -48,7 +48,7 @@ from .cli_helpers import (
 )
 from .hook_manager import HookError, get_hook_status, install_hooks, uninstall_hooks
 from codegraphcontext.core.read_timeout import read_driver
-from codegraphcontext.utils.tool_limits import get_tool_result_limit
+from codegraphcontext.utils.tool_limits import get_tool_result_limit, resolve_relationship_result_limit
 
 # Set the log level for the noisy neo4j, asyncio, and urllib3 loggers to keep the output clean.
 # Get the log level from config, defaulting to WARNING
@@ -2702,6 +2702,7 @@ def analyze_calls(
     file: Optional[str] = typer.Option(None, "--file", "-f", help="Specific file path"),
     visual: bool = typer.Option(False, "--visual", "--viz", "-V", help="Show results as interactive graph visualization"),
     context: Optional[str] = typer.Option(None, "--context", "-c", help="Specific context to use"),
+    limit: Optional[int] = typer.Option(None, "--limit", min=1, help="Maximum results (subject to the configured ceiling)"),
 ):
     """
     Show what functions this function calls (callees).
@@ -2718,7 +2719,9 @@ def analyze_calls(
     db_manager, graph_builder, code_finder = services[:3]
     
     try:
-        req_limit = get_tool_result_limit("find_callees")
+        req_limit = resolve_relationship_result_limit("find_callees", limit)
+        if limit is not None and req_limit < limit:
+            analyze_result_console.print(f"[dim]Requested limit {limit} exceeds the configured ceiling; using {req_limit}.[/dim]")
         results = code_finder.what_does_function_call(function, file, limit=req_limit + 1 if req_limit is not None else None)
         truncated = bool(req_limit and len(results) > req_limit)
         if truncated:
@@ -2730,6 +2733,8 @@ def analyze_calls(
         
         # Check if visual mode is enabled
         if check_visual_flag(ctx, visual):
+            if truncated:
+                analyze_result_console.print(f"[dim]Results truncated ({req_limit} shown); more exist.[/dim]")
             visualize_call_graph(results, function, direction="outgoing")
             return
         
@@ -2765,6 +2770,7 @@ def analyze_callers(
     file: Optional[str] = typer.Option(None, "--file", "-f", help="Specific file path"),
     visual: bool = typer.Option(False, "--visual", "--viz", "-V", help="Show results as interactive graph visualization"),
     context: Optional[str] = typer.Option(None, "--context", "-c", help="Specific context to use"),
+    limit: Optional[int] = typer.Option(None, "--limit", min=1, help="Maximum results (subject to the configured ceiling)"),
 ):
     """
     Show what functions call this function.
@@ -2781,7 +2787,9 @@ def analyze_callers(
     db_manager, graph_builder, code_finder = services[:3]
     
     try:
-        req_limit = get_tool_result_limit("find_callers")
+        req_limit = resolve_relationship_result_limit("find_callers", limit)
+        if limit is not None and req_limit < limit:
+            analyze_result_console.print(f"[dim]Requested limit {limit} exceeds the configured ceiling; using {req_limit}.[/dim]")
         results = code_finder.who_calls_function(function, file, limit=req_limit + 1 if req_limit is not None else None)
         truncated = bool(req_limit and len(results) > req_limit)
         if truncated:
@@ -2793,6 +2801,8 @@ def analyze_callers(
         
         # Check if visual mode is enabled
         if check_visual_flag(ctx, visual):
+            if truncated:
+                analyze_result_console.print(f"[dim]Results truncated ({req_limit} shown); more exist.[/dim]")
             visualize_call_graph(results, function, direction="incoming")
             return
         

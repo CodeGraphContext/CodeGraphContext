@@ -264,3 +264,13 @@ def test_analyze_calls_invalid_db_exits_nonzero(kuzu_cli_workspace):
     )
 
     assert result.exit_code == 1
+
+@pytest.mark.parametrize(
+    ('command', 'first', 'second'),
+    [('calls', 'charge_card', 'push_email'), ('callers', 'send_alert', 'send_invoice')],
+)
+def test_one_hop_limit_applies_to_real_graph(kuzu_cli_workspace, command, first, second):
+    result = _invoke_kuzu(kuzu_cli_workspace['db_path'], 'analyze', command, 'process', '--limit', '1')
+    assert result.exit_code == 0, result.output
+    assert ('truncated' in result.output)
+    assert (first in result.output) != (second in result.output)
