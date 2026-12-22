@@ -3,7 +3,7 @@
 
 def binding_imports(file_data):
     """Yield the import records eligible for local name resolution."""
-    return (imp for imp in file_data.get("imports", []) if imp.get("kind") != "reexport")
+    return (imp for imp in file_data.get("imports", []) if imp.get("kind") not in ("reexport", "dynamic", "type"))
 
 
 def _export_text(node):

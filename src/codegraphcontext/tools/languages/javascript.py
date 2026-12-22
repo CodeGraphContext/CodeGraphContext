@@ -4,7 +4,7 @@ from typing import Any, Dict, Optional, Tuple
 import re
 from codegraphcontext.utils.debug_log import debug_log, info_logger, error_logger, warning_logger
 from codegraphcontext.utils.tree_sitter_manager import execute_query
-from .js_dynamic_imports import extract_dynamic_import_call
+from .js_dynamic_imports import extract_dynamic_import_call, extract_dynamic_import_record
 from .js_reexports import extract_reexports
 
 # --- Helpers to classify JS methods ---
@@ -624,6 +624,11 @@ class JavascriptTreeSitterParser:
                         alias = self._get_node_text(alias_node)
                 imports.append({'name': source, 'source': source, 'alias': alias, 'line_number': line_number,
                                 'lang': self.language_name})
+
+        for node, _ in execute_query(self.language, "(call_expression function: (import)) @dynamic_import", root_node):
+            record = extract_dynamic_import_record(self, node)
+            if record is not None:
+                imports.append(record)
 
         return imports
 
