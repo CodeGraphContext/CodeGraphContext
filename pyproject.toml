@@ -78,7 +78,9 @@ dependencies = [
     # Linux/macOS on Python 3.12+ can opt in with the relate extra.
     "relate-db>=1.5.0,<1.6; sys_platform == 'win32' or python_version < '3.12'",
     "requests>=2.28.0",
-    "protobuf>=3.20,<3.21",
+    # scip_pb2.py uses protoc-3.20 builder gencode; cap below 7.x to avoid breaking SCIP indexing
+    # and require the 6.x fix for CVE-2026-0994 (6.30.0 through 6.33.4 are affected).
+    "protobuf>=6.33.5,<7",
     # ------------------------------------------------------------------
     # KùzuDB was archived upstream on 2025-10-10; 0.11.3 is the final
     # release and its wheel matrix stops at cp313 for macOS and Windows.
