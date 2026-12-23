@@ -344,7 +344,12 @@ class FalkorDBManager:
             cmd = [python_exe, '-m', 'codegraphcontext.core.falkor_worker']
         
         info_logger("Starting FalkorDB Lite worker subprocess...")
-        self._process = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        # The worker watches its stdin: EOF tells it this process is gone even
+        # when we are killed before atexit can call shutdown().
+        env['CGC_FALKOR_OWNER_PIPE'] = '1'
+        self._process = subprocess.Popen(
+            cmd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+        )
 
         # Drain stdout/stderr continuously so a long-running chatty worker cannot
         # fill the OS pipe buffers and block the server. The (bounded) captured

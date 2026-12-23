@@ -1,6 +1,7 @@
 # src/codegraphcontext/core/falkor_worker.py
 import sys
 import os
+import select
 import time
 import signal
 import hashlib
@@ -34,8 +35,55 @@ def _shutdown_owned_database():
 
 def handle_signal(signum, frame):
     logger.info(f"Received signal {signum}. Stopping FalkorDB worker...")
+    database = db_instance
     _shutdown_owned_database()
+    # Our owner may be signalled together with us and still be connected, in
+    # which case redislite would leave the server running with nobody to stop it.
+    if database is not None:
+        try:
+            _stop_server(database)
+        except Exception as exc:
+            logger.warning(f"Could not stop FalkorDB before exiting: {exc}")
     sys.exit(0)
+
+def _owner_exited() -> bool:
+    """Return True once the CGC process that launched this worker is gone.
+
+    The manager holds the write end of our stdin and never writes to it, so the
+    pipe reaches EOF however that process ends, including SIGKILL.
+    """
+    if os.getenv("CGC_FALKOR_OWNER_PIPE") != "1":
+        return False
+    readable, _, _ = select.select([0], [], [], 0)
+    return bool(readable) and os.read(0, 1) == b""
+
+
+def _has_other_clients() -> bool:
+    """Return True while another CGC process is connected to our server."""
+    return len(db_instance.client.client_list()) > 1
+
+
+def _stop_server(database):
+    """Close our server and make sure it is gone, whoever is still connected."""
+    server_pid = database.client.pid
+    try:
+        database.close()
+    finally:
+        # redislite counts clients again while closing and leaves the server
+        # running if there are others. Nobody would be left to stop it later.
+        if server_pid:
+            try:
+                os.kill(server_pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+
+
+def _stop_orphaned_server():
+    """Stop our server for good once its owner is gone."""
+    global db_instance
+    database, db_instance = db_instance, None
+    _stop_server(database)
+
 
 def get_falkordb_port(socket_path: str | None = None) -> int:
     """Return an explicit port or a stable port unique to a Unix socket path."""
@@ -167,10 +215,13 @@ def run_worker():
             else:
                 logger.warning(f"FalkorDB health-check warning (non-fatal): {health_err}")
         
-        # Keep alive loop
-        while True:
+        # Keep alive loop. An owner that is killed never runs its shutdown hooks,
+        # so stop once it is gone and nobody else is using the server.
+        while not _owner_exited() or _has_other_clients():
             time.sleep(1)
-            
+        logger.info("Owner process exited. Stopping FalkorDB worker...")
+        _stop_orphaned_server()
+
     except ImportError as e:
         logger.error(f"Failed to import redislite.falkordb_client: {e}")
         import traceback
