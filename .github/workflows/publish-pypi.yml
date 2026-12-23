@@ -1,0 +1,111 @@
+name: Publish CodeGraphContext to PyPI
+
+# Before 1.0, feature releases bump the minor number. From 1.0 on,
+# automatic publication requires a major bump. Dispatch for other releases.
+on:
+  push:
+    branches: [main]
+    paths: [pyproject.toml]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact stable version already on main
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  select:
+    if: github.repository == 'CodeGraphContext/CodeGraphContext' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: release
+        env:
+          PREVIOUS: ${{ github.event.before }}
+          REQUESTED: ${{ inputs.version }}
+        run: |
+          python3 - <<'PY'
+          import os, re, subprocess, tomllib
+          from pathlib import Path
+
+          project = tomllib.loads(Path("pyproject.toml").read_text())["project"]
+          version = project["version"]
+          if project["name"] != "codegraphcontext":
+              raise SystemExit("Unexpected project")
+          if not re.fullmatch(r"(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}", version):
+              raise SystemExit("Only stable X.Y.Z releases are supported")
+          if os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch":
+              if os.environ["REQUESTED"] != version:
+                  raise SystemExit("Requested version does not match main")
+          else:
+              data = subprocess.check_output(["git", "show", os.environ["PREVIOUS"] + ":pyproject.toml"])
+              old = tuple(map(int, tomllib.loads(data.decode())["project"]["version"].split(".")))
+              new = tuple(map(int, version.split(".")))
+              if not (new[0] > old[0] or (new[0] == old[0] == 0 and new[1] > old[1])):
+                  print("No major upgrade")
+                  raise SystemExit(0)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print(f"version={version}", file=out)
+          PY
+
+  build:
+    needs: select
+    if: needs.select.outputs.version != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      VERSION: ${{ needs.select.outputs.version }}
+      CGC_EMBEDDED_BUFFER_POOL_MB: "2048"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Build and validate both distributions
+        run: |
+          python -m pip install build twine
+          bash scripts/sync_viz_dist.sh
+          python -m build
+          python -m twine check --strict dist/*
+          test -s "dist/codegraphcontext-$VERSION.tar.gz"
+          wheel="dist/codegraphcontext-$VERSION-py3-none-any.whl"
+          unzip -p "$wheel" codegraphcontext/viz/dist/index.html | cmp - src/codegraphcontext/viz/dist/index.html
+          python -m pip install "${wheel}[dev,parsing]"
+          (cd "$RUNNER_TEMP" && cgc version | grep -Fx "CodeGraphContext $VERSION" && codegraphcontext --help >/dev/null)
+      - name: Run unit and integration tests
+        run: bash tests/run_tests.sh fast
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: distributions
+          path: |
+            dist/codegraphcontext-${{ env.VERSION }}-py3-none-any.whl
+            dist/codegraphcontext-${{ env.VERSION }}.tar.gz
+          if-no-files-found: error
+
+  publish:
+    needs: [select, build]
+    runs-on: ubuntu-latest
+    environment: pypi
+    concurrency: pypi-${{ needs.select.outputs.version }}
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: distributions
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
