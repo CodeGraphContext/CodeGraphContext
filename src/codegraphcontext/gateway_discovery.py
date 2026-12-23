@@ -14,6 +14,7 @@ import hashlib
 import hmac
 import http.client
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -80,7 +81,10 @@ def _state_dir(create=False):
         raise OSError("Private gateway discovery is unavailable on this platform")
     parent = CONFIG_DIR.lstat()
     if not stat.S_ISDIR(parent.st_mode) or parent.st_uid != os.getuid() or parent.st_mode & 0o022:
-        raise OSError("Unsafe gateway state parent")
+        raise OSError(
+            "~/.codegraphcontext must be a directory you own, "
+            "without group or other write access"
+        )
     directory = CONFIG_DIR / "gateways"
     if create:
         directory.mkdir(mode=0o700, exist_ok=True)
@@ -209,8 +213,13 @@ class GatewayOwner:
         }
         try:
             _store_record(record)
-        except (OSError, ValueError):
-            return  # Discovery is optional; never break normal gateway startup.
+        except (OSError, ValueError) as exc:
+            # Discovery is optional. The gateway can still serve its normal API.
+            if os.name == "posix":
+                logging.getLogger(__name__).warning(
+                    "CGC gateway discovery disabled (%s). CLI reads cannot use this gateway.", exc
+                )
+            return
         self.record = record
 
     def invalidate(self):

@@ -375,13 +375,22 @@ def normalize_config_path(value: str, *, absolute: bool = False, base_dir: Optio
     return str(path_obj)
 
 
+def _creation_mode(path: Path) -> int:
+    """Keep the global gateway parent private even under umask 0002.
+
+    Only affects newly created directories. Preserve normal mkdir behavior for
+    custom database paths, intermediate directories and non-POSIX systems.
+    """
+    return 0o700 if os.name == "posix" and path == CONFIG_DIR else 0o777
+
+
 def ensure_config_dir(path: Optional[Path] = None):
     """
     Ensure that the configuration directory exists.
     Creates the directory and a logs subdirectory if they do not already exist.
     """
     path = path or CONFIG_DIR
-    path.mkdir(parents=True, exist_ok=True)
+    path.mkdir(mode=_creation_mode(path), parents=True, exist_ok=True)
     (path / "logs").mkdir(parents=True, exist_ok=True)
 
 
@@ -1264,7 +1273,8 @@ def _prepare_context_directory(directory: Path, rollback: ExitStack) -> None:
 
     for path in reversed(missing):
         try:
-            path.mkdir()
+            # A named context can be created before ensure_config_dir runs.
+            path.mkdir(mode=_creation_mode(path))
         except FileExistsError:
             if not path.is_dir():
                 raise
