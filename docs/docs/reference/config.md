@@ -234,6 +234,11 @@ default. When a request exceeds the ceiling, the response reports the original
 `result_limit_requested` and the applied `result_limit`. The serialized response
 budget still applies.
 
+`module_deps` queries take no per-call `result_limit`. Their `importers` and
+`imports` lists are each cut at `TOOL_RESULT_LIMITS={"module_deps": N}` (default
+50). The response sets `truncated` when either list was cut, and
+`importers_truncated` / `imports_truncated` in its `results` name the list.
+
 Read-timeout resolution uses a tool-specific configured value, then a built-in tool ceiling where defined, then the configured `default`, then the general built-in ceiling. Output limits constrain serialized responses, not native query memory. See [operating notes](mcp-operating-notes.md#memory-response-limits-and-ownership).
 
 ## Runtime environment controls
