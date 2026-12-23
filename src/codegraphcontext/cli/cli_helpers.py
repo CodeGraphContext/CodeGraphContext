@@ -41,6 +41,7 @@ from .config_manager import (
     ResolvedContext,
     register_repo_in_context,
     ensure_first_run_bootstrap,
+    ContextConfigError,
     ContextNotFoundError,
     is_db_deletion_allowed,
 )
@@ -169,7 +170,7 @@ def _print_index_execution_summary(graph_builder: GraphBuilder) -> None:
 def _initialize_services(
     cli_context_flag: Optional[str] = None,
     cwd: Optional[Path] = None,
-    *, read_only: bool = False,
+    *, read_only: bool = False, require_valid_config: bool = False,
 ) -> tuple[Any, Any, Any, ResolvedContext]:
     """
     Initializes and returns core service managers based on the resolved context.
@@ -178,8 +179,8 @@ def _initialize_services(
     ensure_first_run_bootstrap()
     console.print("[dim]Resolving context...[/dim]")
     try:
-        ctx = resolve_context(cli_context_flag, cwd=cwd)
-    except ContextNotFoundError as exc:
+        ctx = resolve_context(cli_context_flag, cwd=cwd, require_valid_config=require_valid_config)
+    except ContextConfigError as exc:
         console.print(f"[bold red]Error:[/bold red] {exc}")
         raise typer.Exit(code=1)
     
@@ -363,6 +364,26 @@ async def _run_index_with_progress(graph_builder: GraphBuilder, path_obj: Path, 
         os.environ.pop("CGC_ACTIVE_PROGRESS_BAR", None)
 
 
+def _initialize_index_services(path_obj: Path, context: Optional[str]) -> tuple[Any, Any, Any, ResolvedContext]:
+    index_cwd = path_obj if path_obj.is_dir() else path_obj.parent
+    services = _initialize_services(context, cwd=index_cwd, require_valid_config=True)
+    if not all(services[:3]):
+        _fail_services_init()
+
+    db_manager, _, _, ctx = services
+
+    if not path_obj.exists():
+        console.print(f"[red]Error: Path does not exist: {path_obj}[/red]")
+        db_manager.close_driver()
+        raise typer.Exit(code=1)
+
+    # Register before skipping an existing graph (#1317) or deleting it for a forced rebuild.
+    if ctx.mode == "named" and not register_repo_in_context(ctx.context_name, str(path_obj), auto_create=False):
+        db_manager.close_driver()
+        raise typer.Exit(code=1)
+    return services
+
+
 def index_helper(path: str, context: Optional[str] = None, no_progress: bool = False):
     """Synchronously indexes a repository in a given context."""
     time_start = time.time()
@@ -371,32 +392,7 @@ def index_helper(path: str, context: Optional[str] = None, no_progress: bool = F
     # The graph DB always stores paths via Path.resolve().as_posix(),
     # so Cypher queries must also use forward slashes on Windows.
     repo_path_str = path_obj.as_posix()
-    index_cwd = path_obj if path_obj.is_dir() else path_obj.parent
-    services = _initialize_services(context, cwd=index_cwd)
-    if not all(services[:3]):
-        _fail_services_init()
-
-    db_manager, graph_builder, code_finder, ctx = services
-
-    if not path_obj.exists():
-        console.print(f"[red]Error: Path does not exist: {path_obj}[/red]")
-        db_manager.close_driver()
-        raise typer.Exit(code=1)
-
-    # Register the repo in its named context BEFORE the already-indexed skip
-    # guard below: the early return used to sit above this call, so a graph
-    # populated by any path that skipped registration (MCP add_code_to_graph,
-    # an interrupted run) could never reconcile config.yaml through the normal
-    # command — 'cgc context list' showed "Repos Linked: 0" forever (#1317).
-    # Registration is idempotent, so running it on every invocation is safe.
-    # The resolved context name is used so a *default* named context registers
-    # too, not only an explicit --context flag.
-    if ctx.mode == "named":
-        register_context_name = context or getattr(ctx, "context_name", None)
-        if register_context_name:
-            if not register_repo_in_context(register_context_name, str(path_obj), auto_create=False):
-                db_manager.close_driver()
-                raise typer.Exit(code=1)
+    db_manager, graph_builder, code_finder, ctx = _initialize_index_services(path_obj, context)
 
     indexed_repos = code_finder.list_indexed_repositories()
     repo_exists = any_repo_matches_path(indexed_repos, path_obj)
@@ -992,17 +988,7 @@ def reindex_helper(path: str, context: Optional[str] = None, no_progress: bool =
     """Force re-index by deleting and rebuilding the repository."""
     time_start = time.time()
     path_obj = Path(path).resolve()
-    index_cwd = path_obj if path_obj.is_dir() else path_obj.parent
-    services = _initialize_services(context, cwd=index_cwd)
-    if not all(services[:3]):
-        _fail_services_init()
-
-    db_manager, graph_builder, code_finder, ctx = services
-
-    if not path_obj.exists():
-        console.print(f"[red]Error: Path does not exist: {path_obj}[/red]")
-        db_manager.close_driver()
-        raise typer.Exit(code=1)
+    db_manager, graph_builder, code_finder, ctx = _initialize_index_services(path_obj, context)
 
     # Check if already indexed
     indexed_repos = code_finder.list_indexed_repositories()

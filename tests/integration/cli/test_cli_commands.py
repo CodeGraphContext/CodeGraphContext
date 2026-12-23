@@ -239,6 +239,7 @@ def kuzudb_env():
 def cli_test_stubs(monkeypatch, tmp_path):
     monkeypatch.setattr(cli_main.config_manager, "CONFIG_DIR", tmp_path)
     monkeypatch.setattr(cli_main.config_manager, "CONFIG_FILE", tmp_path / "config.json")
+    monkeypatch.setattr(cli_main.config_manager, "CONTEXT_CONFIG_FILE", tmp_path / "config.yaml")
     # `delete`/`rm` are gated behind ALLOW_DB_DELETION; enable it so the
     # canonical-command smoke matrix can exercise them without a real config.
     monkeypatch.setattr(cli_main.config_manager, "is_db_deletion_allowed", lambda: True)
