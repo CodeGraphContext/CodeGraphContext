@@ -180,3 +180,68 @@ def test_regression_untruncated_results(tmp_path):
         assert "(truncated" not in res["summary"]
     finally:
         manager.close_driver()
+
+
+@pytest.fixture(params=["kuzudb", "generic"])
+def module_graph(request, tmp_path):
+    """60 files import 'json'; the first also imports 'rare' and 60 other modules.
+
+    "generic" runs the query every non-Kuzu backend gets, on the same embedded database.
+    """
+    manager = KuzuDBManager(str(tmp_path / "db"))
+    driver = manager.get_driver()
+    adapter = _KuzuDBAdapter(driver)
+    adapter.get_backend_type = lambda: request.param
+    modules = ["json", "rare"] + [f"other{i:02}" for i in range(60)]
+    files = [f"f{i:02}.py" for i in range(60)]
+    imports = [(path, "json", 1) for path in files]
+    imports += [(files[0], name, line) for line, name in enumerate(modules[1:], start=2)]
+    try:
+        with driver.session() as session:
+            session.run("UNWIND $names AS n CREATE (:Module {name: n, full_import_name: n})", names=modules)
+            session.run(
+                "UNWIND $paths AS p CREATE (:File {name: p, path: p, relative_path: p, is_dependency: false})",
+                paths=files,
+            )
+            session.run(
+                "UNWIND $rows AS row MATCH (f:File {path: row.p}), (m:Module {name: row.m}) "
+                "CREATE (f)-[:IMPORTS {line_number: row.n}]->(m)",
+                rows=[{"p": path, "m": name, "n": line} for path, name, line in imports],
+            )
+        yield CodeFinder(adapter)
+    finally:
+        manager.close_driver()
+
+
+@pytest.mark.parametrize("query_type", ["module_deps", "module_dependencies", "module_usage"])
+def test_module_deps_reports_cut_lists(module_graph, query_type):
+    response = analysis_handlers.analyze_code_relationships(module_graph, query_type=query_type, target="json")
+    assert (response["truncated"], response["result_limit"]) == (True, 50)
+    answer = response["results"]
+    assert [row["importer_file_path"] for row in answer["results"]["importers"]] == [f"f{i:02}.py" for i in range(50)]
+    assert len(answer["results"]["imports"]) == 50
+    assert answer["summary"] == (
+        "Showing the first 50 imports of module 'json' (importers and imports truncated — more exist)"
+    )
+
+
+def test_module_deps_names_the_only_cut_list(module_graph):
+    answer = module_graph.analyze_code_relationships("module_deps", "rare")
+    assert answer["truncated"] is True
+    assert answer["results"]["importers_truncated"] is False
+    assert answer["results"]["imports_truncated"] is True
+    assert answer["summary"] == "Module 'rare' is imported by 1 files (imports truncated — more exist)"
+
+
+def test_module_deps_honours_configured_limit(module_graph, monkeypatch):
+    def ask(limit):
+        monkeypatch.setenv("TOOL_RESULT_LIMITS", json.dumps({"module_deps": limit}))
+        return module_graph.analyze_code_relationships("module_deps", "json")
+
+    full, small = ask(61), ask(10)
+    assert (len(full["results"]["importers"]), len(full["results"]["imports"])) == (60, 61)
+    assert full["truncated"] is False  # exactly at the limit is not a cut
+    assert full["summary"] == "Module 'json' is imported by 60 files"
+    assert small["truncated"] is True
+    for key in ("importers", "imports"):
+        assert small["results"][key] == full["results"][key][:10]

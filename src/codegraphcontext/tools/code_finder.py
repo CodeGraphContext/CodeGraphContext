@@ -1326,8 +1326,24 @@ class CodeFinder:
             return result.data()
     
     def find_module_dependencies(self, module_name: str, repo_path: Optional[str] = None) -> Dict[str, Any]:
-        """Find all dependencies and dependents of a module"""
+        """Find all dependencies and dependents of a module.
+
+        ``importers`` and ``imports`` are each cut at the ``module_deps`` result limit;
+        ``importers_truncated`` / ``imports_truncated`` say which of them was cut.
+        """
         repo_path = self._repo_path_prefix(repo_path)
+        limit = get_tool_result_limit("module_deps")
+
+        def cut(importers: List[Dict], imports: List[Dict]) -> Dict[str, Any]:
+            return {
+                "module_name": module_name,
+                "importers": importers[:limit],
+                "imports": imports[:limit],
+                "result_limit": limit,
+                "importers_truncated": len(importers) > limit,
+                "imports_truncated": len(imports) > limit,
+            }
+
         with self.driver.session() as session:
             repo_filter = "AND file.path STARTS WITH $repo_path" if repo_path else ""
             backend = getattr(self.db_manager, "get_backend_type", lambda: "")()
@@ -1343,9 +1359,9 @@ class CodeFinder:
                         imp.line_number as import_line_number,
                         file.is_dependency as file_is_dependency,
                         '' as repository_name
-                    ORDER BY file_is_dependency ASC, importer_file_path
-                    LIMIT 50
-                """, module_name=module_name, repo_path=repo_path)
+                    ORDER BY file_is_dependency ASC, importer_file_path, import_line_number
+                    LIMIT $limit
+                """, module_name=module_name, repo_path=repo_path, limit=limit + 1)
 
                 imports_result = session.run(f"""
                     MATCH (file:File)-[:IMPORTS]->(target_module:Module)
@@ -1356,15 +1372,11 @@ class CodeFinder:
                     RETURN DISTINCT
                         other_module.name as imported_module,
                         imp.alias as import_alias
-                    ORDER BY imported_module
-                    LIMIT 50
-                """, module_name=module_name, repo_path=repo_path)
+                    ORDER BY imported_module, import_alias
+                    LIMIT $limit
+                """, module_name=module_name, repo_path=repo_path, limit=limit + 1)
 
-                return {
-                    "module_name": module_name,
-                    "importers": importers_result.data(),
-                    "imports": imports_result.data()
-                }
+                return cut(importers_result.data(), imports_result.data())
 
             # Find files that import this module (who imports this module)
             importers_result = session.run(f"""
@@ -1376,9 +1388,9 @@ class CodeFinder:
                     imp.line_number as import_line_number,
                     file.is_dependency as file_is_dependency,
                     repo.name as repository_name
-                ORDER BY file_is_dependency ASC, importer_file_path
-                LIMIT 50
-            """, module_name=module_name, repo_path=repo_path)
+                ORDER BY file_is_dependency ASC, importer_file_path, import_line_number, repository_name
+                LIMIT $limit
+            """, module_name=module_name, repo_path=repo_path, limit=limit + 1)
             
             # Find modules that are imported by files that also import the target module
             # This helps understand what this module is typically used with
@@ -1389,15 +1401,11 @@ class CodeFinder:
                 RETURN DISTINCT
                     other_module.name as imported_module,
                     imp.alias as import_alias
-                ORDER BY imported_module
-                LIMIT 50
-            """, module_name=module_name, repo_path=repo_path)
+                ORDER BY imported_module, import_alias
+                LIMIT $limit
+            """, module_name=module_name, repo_path=repo_path, limit=limit + 1)
             
-            return {
-                "module_name": module_name,
-                "importers": importers_result.data(),
-                "imports": imports_result.data()
-            }
+            return cut(importers_result.data(), imports_result.data())
     
     def find_variable_usage_scope(self, variable_name: str, path: Optional[str] = None, repo_path: Optional[str] = None) -> Dict[str, Any]:
         """Find the scope and usage patterns of a variable, optional file path filtering"""
@@ -1683,9 +1691,19 @@ class CodeFinder:
             
             elif query_type in ["module_deps", "module_dependencies", "module_usage"]:
                 results = self.find_module_dependencies(target, repo_path=repo_path)
+                cut_lists = [name for name in ("importers", "imports") if results[f"{name}_truncated"]]
+
+                # A cut importers list holds import statements, not every importing file.
+                if results["importers_truncated"]:
+                    summary = f"Showing the first {len(results['importers'])} imports of module '{target}'"
+                else:
+                    summary = f"Module '{target}' is imported by {len(results['importers'])} files"
+                if cut_lists:
+                    summary += f" ({' and '.join(cut_lists)} truncated — more exist)"
+
                 return {
                     "query_type": "module_dependencies", "target": target, "results": results,
-                    "summary": f"Module '{target}' is imported by {len(results['importers'])} files"
+                    "summary": summary, "truncated": bool(cut_lists), "result_limit": results["result_limit"],
                 }
             
             elif query_type in ["variable_scope", "var_scope", "variable_usage_scope"]:

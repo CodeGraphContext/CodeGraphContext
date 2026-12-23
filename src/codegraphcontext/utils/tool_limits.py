@@ -44,7 +44,7 @@ _BUILTIN_DEFAULTS: dict[str, int] = {
     "class_hierarchy": 20,
     "overrides": 20,
     "call_chain": 20,
-    "module_deps": 20,
+    "module_deps": 50,
     "variable_scope": 20,
     "find_complexity": 20,
     "find_functions_by_argument": 20,
