@@ -1,5 +1,7 @@
 from unittest.mock import MagicMock
 from types import SimpleNamespace
+import signal
+import subprocess
 import sys
 
 import pytest
@@ -35,6 +37,23 @@ def test_worker_failure_shuts_down_redis_it_started(tmp_path, monkeypatch, healt
         falkor_worker.run_worker()
     assert exc_info.value.code == (2 if health_failure else 1)
     database.execute_command.assert_called_once_with("SAVE")
+    assert falkor_worker.db_instance is None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="FalkorDB Lite needs Unix")
+def test_orphaned_server_is_stopped_when_redislite_leaves_it_running(monkeypatch):
+    """redislite skips its shutdown if a client connects while it is closing."""
+    server = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    database = SimpleNamespace(client=SimpleNamespace(pid=server.pid), close=MagicMock())
+    monkeypatch.setattr(falkor_worker, "db_instance", database)
+    try:
+        falkor_worker._stop_orphaned_server()
+
+        assert server.wait(timeout=10) == -signal.SIGTERM
+    finally:
+        server.kill()
+        server.wait()
+    database.close.assert_called_once_with()
     assert falkor_worker.db_instance is None
 
 

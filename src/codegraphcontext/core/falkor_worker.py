@@ -55,6 +55,21 @@ def _has_other_clients() -> bool:
     return len(db_instance.client.client_list()) > 1
 
 
+def _stop_orphaned_server():
+    """Stop our server for good once its owner is gone."""
+    global db_instance
+    database, db_instance = db_instance, None
+    server_pid = database.client.pid
+    database.close()
+    # redislite counts clients again while closing and leaves the server running
+    # if one connected in the meantime. Nobody would be left to stop it later.
+    if server_pid:
+        try:
+            os.kill(server_pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+
+
 def get_falkordb_port(socket_path: str | None = None) -> int:
     """Return an explicit port or a stable port unique to a Unix socket path."""
     configured_port = os.getenv("FALKORDB_PORT")
@@ -190,6 +205,7 @@ def run_worker():
         while not _owner_exited() or _has_other_clients():
             time.sleep(1)
         logger.info("Owner process exited. Stopping FalkorDB worker...")
+        _stop_orphaned_server()
 
     except ImportError as e:
         logger.error(f"Failed to import redislite.falkordb_client: {e}")

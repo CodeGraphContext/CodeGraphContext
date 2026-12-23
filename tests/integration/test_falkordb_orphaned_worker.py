@@ -1,9 +1,11 @@
 """The embedded server must not outlive a CGC process that dies without cleanup (#1974)."""
 
 import os
+import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 import pytest
@@ -56,7 +58,9 @@ def owner(tmp_path):
     pytest.importorskip("redislite.falkordb_client")
     import redis
 
-    socket_path = str(tmp_path / "f.sock")
+    # Not under tmp_path: on macOS that exceeds the 104-byte limit for Unix socket paths.
+    socket_dir = tempfile.mkdtemp(prefix="cgc-", dir="/tmp")
+    socket_path = os.path.join(socket_dir, "f.sock")
     process = subprocess.Popen(
         [sys.executable, "-c", OWNER, str(tmp_path / "f.db"), socket_path],
         stdout=subprocess.PIPE,
@@ -79,6 +83,7 @@ def owner(tmp_path):
                 os.kill(worker_pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
+        shutil.rmtree(socket_dir, ignore_errors=True)
 
 
 @pytest.mark.parametrize("signum", [signal.SIGTERM, getattr(signal, "SIGKILL", None)])
