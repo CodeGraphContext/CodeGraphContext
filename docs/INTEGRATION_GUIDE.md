@@ -40,6 +40,14 @@ only to `127.0.0.1` or `::1`, uses no HTTP proxy/netrc credentials or redirects,
 and bounds connection establishment to 0.3 seconds and the whole HTTP exchange
 to five seconds. The response is limited to 4 MiB.
 
+New POSIX CLI configurations create `~/.codegraphcontext` with owner-only
+permissions, even under umask `0002`. Existing permissions are left unchanged.
+If a gateway warns that this directory allows group or other writes, check
+`ls -ld ~/.codegraphcontext`. If it is your own private directory, is not a
+symlink, and other users do not need write access, run
+`chmod go-w ~/.codegraphcontext` and restart the gateway. For intentionally
+shared directories, keep discovery disabled and use the running gateway API.
+
 Context switches take the same lock as delegated read collection. The old
 identity is withdrawn before database teardown, and a new generation is
 published only after successful initialization. Failed switches leave no usable

@@ -153,6 +153,42 @@ def test_untrusted_or_stale_records_fall_back_without_network(owner, monkeypatch
     network.assert_not_called()
 
 
+@pytest.mark.parametrize("named_context", [False, True])
+def test_first_use_under_group_writable_umask_allows_discovery(tmp_path, monkeypatch, named_context):
+    root = tmp_path / ".codegraphcontext"
+    monkeypatch.setattr(config_manager, "CONFIG_DIR", root)
+    monkeypatch.setattr(config_manager, "CONTEXT_CONFIG_FILE", root / "config.yaml")
+    monkeypatch.setattr(config_manager, "_LEGACY_CONTEXT_CONFIG_FILE", root / "cgc_config.yaml")
+    previous = os.umask(0o002)
+    try:
+        if named_context:
+            assert config_manager.create_context("example", database="ladybugdb")
+        else:
+            config_manager.ensure_config_dir()
+    finally:
+        os.umask(previous)
+    assert root.stat().st_mode & 0o777 == 0o700
+    with discovery._state_dir(create=True) as fd:
+        assert os.fstat(fd).st_mode & 0o777 == 0o700
+
+
+@pytest.mark.parametrize("mode", [0o775, 0o777])
+def test_writable_parent_is_unchanged_and_discovery_warns(owner, monkeypatch, caplog, mode):
+    root = config_manager.CONFIG_DIR
+    root.chmod(mode)
+    config_manager.ensure_config_dir()
+    network = MagicMock(side_effect=AssertionError("Unsafe parent reached network"))
+    monkeypatch.setattr(discovery.http.client, "HTTPConnection", network)
+    with caplog.at_level("WARNING", logger=discovery.__name__):
+        owner.publish(owner.server)
+    assert owner.record is None
+    assert "discovery disabled" in caplog.text
+    assert "group" in caplog.text
+    assert root.stat().st_mode & 0o777 == mode
+    assert discovery.try_gateway_read(owner.server.resolved_context, "list") is None
+    network.assert_not_called()
+
+
 def test_missing_state_and_unsafe_parent_fall_back(owner, monkeypatch):
     owner.path.unlink()
     assert discovery.try_gateway_read(owner.server.resolved_context, "list") is None
