@@ -152,3 +152,24 @@ async def test_graph_file_count_matches_discovery(tmp_path: Path):
         f"graph would hold {written} File nodes but discovery expects "
         f"{len(discovered)} — `cgc index` will warn on every run"
     )
+
+
+@pytest.mark.asyncio
+async def test_scip_documents_and_supplements_follow_index_scope(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("MAX_DEPTH", "2")
+    monkeypatch.setenv("IGNORE_HIDDEN_FILES", "true")
+    monkeypatch.setenv("IGNORE_TEST_FILES", "false")
+    monkeypatch.setenv("IGNORE_DIRS", "")
+    documents = ["src/Program.cs", ".cache/Scip.cs", "src/deep/Scip.cs"]
+    supplements = ["Support.cs", "src/.temp.cs", "src/deep/Extra.cs", ".env"]
+    for name in documents + supplements:
+        file = tmp_path / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.touch()
+
+    writer = MagicMock()
+    await _run(tmp_path, writer, supported={".cs"}, scip_files=tuple(tmp_path / f for f in documents))
+    assert {Path(call.args[0]["path"]) for call in writer.add_file_to_graph.call_args_list} == {
+        tmp_path / "src/Program.cs", tmp_path / "Support.cs",
+    }
+    writer.add_minimal_file_node.assert_not_called()

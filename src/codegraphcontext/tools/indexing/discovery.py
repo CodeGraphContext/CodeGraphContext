@@ -7,7 +7,7 @@ from typing import Any, FrozenSet, List, Optional, Set, Tuple
 
 from ...core.cgcignore import build_ignore_spec
 from ...utils.debug_log import debug_log, warning_logger
-from ...utils.path_ignore import ignore_test_files_enabled, is_test_file
+from ...utils.path_ignore import IndexPathFilter
 from ...utils.path_sandbox import is_index_path_allowed
 from .constants import DEFAULT_IGNORE_PATTERNS
 
@@ -29,10 +29,13 @@ def safe_walk(
     spec: Optional[Any] = None,
     ignore_dirs: Optional[Set[str]] = None,
     ignore_root: Optional[Path] = None,
+    max_depth: Optional[int] = None,
+    ignore_hidden: bool = False,
 ) -> List[Path]:
     """Recursively find files under path while:
     1. Pruning directories early if they match ignore_dirs or spec (avoiding walking into ignored directories).
-    2. Logging and recovering from PermissionError / OSError.
+    2. Pruning hidden folders when requested and stopping at ``max_depth`` levels.
+    3. Logging and recovering from PermissionError / OSError.
     """
     if not path.exists():
         return []
@@ -52,6 +55,12 @@ def safe_walk(
 
     for root_str, dirs, files in os.walk(str(path), topdown=True, onerror=onerror):
         root_path = Path(root_str)
+
+        # Files in the indexed directory have depth 1.
+        if max_depth is not None and len(root_path.relative_to(path).parts) + 1 >= max_depth:
+            dirs.clear()
+        elif ignore_hidden:
+            dirs[:] = [name for name in dirs if not name.startswith(".")]
 
         # Prune ignored directories in-place so os.walk does not descend into them
         i = len(dirs) - 1
@@ -121,7 +130,16 @@ def discover_files_to_index(
     if ignore_dirs_str and path.is_dir():
         ignore_dirs = {d.strip().lower() for d in ignore_dirs_str.split(",") if d.strip()}
 
-    all_files = safe_walk(path, spec=spec, ignore_dirs=ignore_dirs, ignore_root=ignore_root)
+    scope = IndexPathFilter.from_config()
+
+    all_files = safe_walk(
+        path,
+        spec=spec,
+        ignore_dirs=ignore_dirs,
+        ignore_root=ignore_root,
+        max_depth=scope.max_depth,
+        ignore_hidden=scope.ignore_hidden,
+    )
 
     if supported_extensions is not None:
         allowed_exts = supported_extensions | _GENERIC_EXTENSIONS
@@ -132,10 +150,10 @@ def discover_files_to_index(
     else:
         files = [f for f in all_files if f.is_file()]
 
-    if ignore_test_files_enabled():
+    if scope.active:
         # Match the lexical relative path, before the symlink check and resolution.
         walk_root = path if path.is_dir() else path.parent
-        files = [f for f in files if not is_test_file(f.relative_to(walk_root))]
+        files = [f for f in files if not scope.excludes(f.relative_to(walk_root))]
 
     if spec:
         filtered_files = []
@@ -157,7 +175,12 @@ def discover_files_to_index(
     safe_files = set()
     for file in files:
         if is_index_path_allowed(file, admitted_root):
-            safe_files.add(file.resolve())
+            resolved = file.resolve()
+            # A visible symlink can point back into a pruned subtree.
+            if scope.active and resolved != file and resolved.is_relative_to(ignore_root):
+                if scope.excludes(resolved.relative_to(ignore_root)):
+                    continue
+            safe_files.add(resolved)
         else:
             warning_logger(f"Skipping file outside allowed indexing roots: {file}")
     return sorted(safe_files, key=lambda file: file.as_posix()), ignore_root
