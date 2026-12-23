@@ -35,7 +35,15 @@ def _shutdown_owned_database():
 
 def handle_signal(signum, frame):
     logger.info(f"Received signal {signum}. Stopping FalkorDB worker...")
+    database = db_instance
     _shutdown_owned_database()
+    # Our owner may be signalled together with us and still be connected, in
+    # which case redislite would leave the server running with nobody to stop it.
+    if database is not None:
+        try:
+            _stop_server(database)
+        except Exception as exc:
+            logger.warning(f"Could not stop FalkorDB before exiting: {exc}")
     sys.exit(0)
 
 def _owner_exited() -> bool:
@@ -55,19 +63,26 @@ def _has_other_clients() -> bool:
     return len(db_instance.client.client_list()) > 1
 
 
+def _stop_server(database):
+    """Close our server and make sure it is gone, whoever is still connected."""
+    server_pid = database.client.pid
+    try:
+        database.close()
+    finally:
+        # redislite counts clients again while closing and leaves the server
+        # running if there are others. Nobody would be left to stop it later.
+        if server_pid:
+            try:
+                os.kill(server_pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+
+
 def _stop_orphaned_server():
     """Stop our server for good once its owner is gone."""
     global db_instance
     database, db_instance = db_instance, None
-    server_pid = database.client.pid
-    database.close()
-    # redislite counts clients again while closing and leaves the server running
-    # if one connected in the meantime. Nobody would be left to stop it later.
-    if server_pid:
-        try:
-            os.kill(server_pid, signal.SIGTERM)
-        except ProcessLookupError:
-            pass
+    _stop_server(database)
 
 
 def get_falkordb_port(socket_path: str | None = None) -> int:

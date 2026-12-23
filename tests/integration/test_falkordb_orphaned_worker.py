@@ -69,7 +69,7 @@ def owner(tmp_path):
     worker_pid = None
     try:
         worker_pid = int(process.stdout.readline())
-        yield process, socket_path
+        yield process, socket_path, worker_pid
     finally:
         process.kill()
         process.wait()
@@ -88,7 +88,7 @@ def owner(tmp_path):
 
 @pytest.mark.parametrize("signum", [signal.SIGTERM, getattr(signal, "SIGKILL", None)])
 def test_server_stops_when_its_owner_is_killed(owner, signum):
-    process, socket_path = owner
+    process, socket_path, _ = owner
 
     process.send_signal(signum)
     process.wait()
@@ -96,10 +96,22 @@ def test_server_stops_when_its_owner_is_killed(owner, signum):
     assert _wait_until_stopped(socket_path), "redis-server outlived the CGC process that started it"
 
 
+def test_server_stops_when_the_worker_is_signalled_before_its_owner(owner):
+    """A client that signals the whole process group reaches the worker too."""
+    process, socket_path, worker_pid = owner
+
+    os.kill(worker_pid, signal.SIGTERM)
+    time.sleep(1)
+    process.send_signal(signal.SIGTERM)
+    process.wait()
+
+    assert _wait_until_stopped(socket_path), "redis-server outlived both its worker and its owner"
+
+
 def test_server_stays_up_until_other_clients_leave(owner):
     import redis
 
-    process, socket_path = owner
+    process, socket_path, _ = owner
     borrower = redis.Redis(unix_socket_path=socket_path)
     assert borrower.ping()
 
