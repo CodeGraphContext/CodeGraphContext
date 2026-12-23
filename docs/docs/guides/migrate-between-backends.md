@@ -98,8 +98,13 @@ Compare repositories, node and relationship counts, and representative code
 queries with the source. Migration retains the source graph and leaves backend
 configuration unchanged so you can continue using it until the target is verified.
 
-Import is not transactional across the entire graph. If it fails, the target may
-contain a partial import; the completed export is retained. Inspect the failure,
+Migration checks that the target is empty before export and again before import.
+If the first check fails, CGC removes the empty checkpoint it just reserved.
+If the target becomes occupied during export, CGC leaves it untouched and keeps
+the completed checkpoint.
+
+If the import itself fails, the target may contain a partial import. CGC keeps
+the completed export. Inspect the failure,
 then use a fresh empty target and the retained bundle with `cgc bundle import`.
 The migration command never clears a populated target or automatically deletes
 the source. Keep the source backup and bundle until verification is complete.
