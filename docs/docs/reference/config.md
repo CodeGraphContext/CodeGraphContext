@@ -122,11 +122,16 @@ cgc config set ALLOW_DB_DELETION false
 | Config Key | Default | Description |
 | :--- | :--- | :--- |
 | **`MAX_FILE_SIZE_MB`** | `10` | Skips source files exceeding this size limit (in Megabytes). |
+| **`MAX_DEPTH`** | `unlimited` | Limits indexing and watch to a depth relative to each root, including indexed dependencies. `1` includes only files in the root directory. `2` also includes files in its immediate subdirectories. Blank, non-numeric and non-positive values leave the depth unlimited. |
 | **`IGNORE_TEST_FILES`** | `false` | When `true`, indexing and watch skip files under `test/`, `tests/`, or `__tests__/` within the index root, and filenames such as `test_app.py`, `app_test.go`, `app.test.ts`, and `app.spec.ts`. Matching is case-insensitive. |
-| **`IGNORE_HIDDEN_FILES`** | `true` | When `true`, skips dotfiles and hidden folders (e.g., `.github/`). |
+| **`IGNORE_HIDDEN_FILES`** | `false` | When `true`, indexing and watch skip dotfiles (including `.gitignore` and `.env`) and dot-directories such as `.github/` below the index root. The root itself may have a leading dot. Ignore rules still apply in both modes. |
 | **`INDEX_VARIABLES`** | `true` | Extracts variable assignments into the graph. Set to `false` for smaller graph database sizes. |
 | **`INDEX_SOURCE`** | `true` | Stores raw source snippets in node attributes. Set to `false` for a lighter graph. |
 | **`SKIP_EXTERNAL_RESOLUTION`** | `false` | Skips looking up external Java dependencies. |
+
+**Upgrading with a saved configuration**
+
+Earlier versions could save `IGNORE_HIDDEN_FILES=true` without applying it. To keep indexing dotfiles on upgrade, run `cgc config set IGNORE_HIDDEN_FILES false` before your next index or watch sync. Projects with no saved value keep their previous behavior.
 
 ### Optional SCIP Indexer Configurations
 

@@ -7,14 +7,62 @@ dirs inside a repo (e.g. node_modules). Analysis queries must also exclude
 those paths when IGNORE_DIRS would skip them during indexing.
 """
 
+from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional
 
-from ..cli.config_manager import DEFAULT_CONFIG, get_config_value
+from ..cli.config_manager import DEFAULT_CONFIG, get_config_value, load_config
 
 
-def ignore_test_files_enabled() -> bool:
-    return (get_config_value("IGNORE_TEST_FILES") or "").strip().lower() == "true"
+def _index_depth_limit(raw: Optional[str]) -> Optional[int]:
+    """Positive ``MAX_DEPTH``, or None when the walk stays unbounded.
+
+    Depth is the number of directories from the indexed path down to the
+    file: 1 keeps files in that directory only, 2 also keeps files in its
+    immediate subdirectories. ``unlimited``, blank, and non-positive or
+    non-numeric values do not cap the walk (the historical default).
+    """
+    if raw is None:
+        return None
+    text = str(raw).strip().lower()
+    if text in ("", "unlimited"):
+        return None
+    try:
+        depth = int(text)
+    except ValueError:
+        return None
+    if depth <= 0:
+        return None
+    return depth
+
+
+@dataclass(frozen=True)
+class IndexPathFilter:
+    """Shared file scope for directory walks, watch events and SCIP documents."""
+
+    max_depth: Optional[int]
+    ignore_hidden: bool
+    ignore_tests: bool
+
+    @classmethod
+    def from_config(cls) -> "IndexPathFilter":
+        config = load_config()
+        return cls(
+            max_depth=_index_depth_limit(config.get("MAX_DEPTH")),
+            ignore_hidden=config.get("IGNORE_HIDDEN_FILES", "").strip().lower() == "true",
+            ignore_tests=config.get("IGNORE_TEST_FILES", "").strip().lower() == "true",
+        )
+
+    @property
+    def active(self) -> bool:
+        return self.max_depth is not None or self.ignore_hidden or self.ignore_tests
+
+    def excludes(self, relative_path: Path) -> bool:
+        if self.max_depth is not None and len(relative_path.parts) > self.max_depth:
+            return True
+        if self.ignore_hidden and any(part.startswith(".") for part in relative_path.parts):
+            return True
+        return self.ignore_tests and is_test_file(relative_path)
 
 
 def is_test_file(relative_path: Path) -> bool:

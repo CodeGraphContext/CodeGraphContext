@@ -21,7 +21,7 @@ from .cgcignore import build_ignore_spec
 from ..tools.indexing.constants import DEFAULT_IGNORE_PATTERNS
 from ..cli.config_manager import get_config_value
 from ..utils.debug_log import debug_log, info_logger, error_logger, warning_logger
-from ..utils.path_ignore import ignore_test_files_enabled, is_test_file
+from ..utils.path_ignore import IndexPathFilter
 
 
 POLLING_ENV_VAR = "CGC_WATCH_POLLING"
@@ -100,15 +100,20 @@ class RepositoryEventHandler(FileSystemEventHandler):
 
         if not is_index_path_allowed(Path(path), self.repo_path):
             return True
-        path_obj = Path(path).resolve()
+        lexical_path = Path(path).absolute()
+        path_obj = lexical_path.resolve()
         ignore_root = getattr(self, "ignore_root", self.repo_path)
+        scope = IndexPathFilter.from_config()
+        if lexical_path != path_obj and lexical_path.is_relative_to(ignore_root):
+            if scope.excludes(lexical_path.relative_to(ignore_root)):
+                return True
 
         try:
             relative_path = path_obj.relative_to(ignore_root)
         except ValueError:
             return False
 
-        if ignore_test_files_enabled() and is_test_file(relative_path):
+        if scope.excludes(relative_path):
             return True
 
         ignore_dirs_str = get_config_value("IGNORE_DIRS") or ""
