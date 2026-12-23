@@ -3,6 +3,7 @@ This module implements the live file-watching functionality using the `watchdog`
 It observes directories for changes and triggers updates to the code graph.
 """
 
+import hashlib
 import os
 import threading
 import time
@@ -26,6 +27,37 @@ from ..utils.path_ignore import IndexPathFilter
 
 POLLING_ENV_VAR = "CGC_WATCH_POLLING"
 TRUE_ENV_VALUES = {"1", "true", "yes", "on"}
+
+
+def _resolution_facts(parsed: dict, source_digest=None) -> dict:
+    """Keep symbol metadata for linking without retaining indexed source bodies.
+
+    A module, its classes and their methods can each contain the same source.
+    The writer needs those strings, but the resolvers only need symbol facts.
+    In particular, leave imports alone: their 'source' is a module specifier.
+    """
+    facts = parsed.copy()
+    for key in (
+        "functions", "classes", "traits", "variables", "interfaces", "macros",
+        "structs", "enums", "unions", "records", "properties", "mixins",
+        "extensions", "modules", "objects", "enum_members", "type_aliases", "components",
+    ):
+        symbols = parsed.get(key)
+        if not isinstance(symbols, list):
+            continue
+        for index, symbol in enumerate(symbols):
+            if not isinstance(symbol, dict) or not isinstance(symbol.get("source"), str):
+                continue
+            if facts[key] is symbols:
+                facts[key] = symbols.copy()
+            stripped = symbol.copy()
+            source = stripped.pop("source")
+            facts[key][index] = stripped
+            if source_digest is not None:
+                # Preserve invalidation on source-only edits without caching the text.
+                source_digest.update(f"{key}:{index}:{len(source)}:".encode())
+                source_digest.update(source.encode("utf-8", errors="surrogatepass"))
+    return facts
 
 
 def should_use_polling_observer(use_polling: typing.Optional[bool] = None) -> bool:
@@ -158,23 +190,24 @@ class RepositoryEventHandler(FileSystemEventHandler):
 
         self.imports_map = self.graph_builder.pre_scan_imports(all_files)
 
-        for f in all_files:
-            parsed = self.graph_builder.parse_file(self.repo_path, f)
-            if "error" not in parsed:
-                self.all_file_data.append(parsed)
-
         repo_name = self.repo_path.name
         repo_path_str = self.repo_path.resolve().as_posix()
 
-        for fd in self.all_file_data:
-            self.graph_builder.add_file_to_graph(
-                fd, repo_name, self.imports_map, repo_path_str=repo_path_str
-            )
+        try:
+            for path in all_files:
+                parsed = self.graph_builder.parse_file(self.repo_path, path)
+                if "error" in parsed:
+                    continue
+                self.graph_builder.add_file_to_graph(
+                    parsed, repo_name, self.imports_map, repo_path_str=repo_path_str
+                )
+                self.all_file_data.append(_resolution_facts(parsed))
+                del parsed
 
-        self.graph_builder.link_function_calls(self.all_file_data, self.imports_map)
-        self.graph_builder.link_inheritance(self.all_file_data, self.imports_map)
-
-        self.all_file_data.clear()
+            self.graph_builder.link_function_calls(self.all_file_data, self.imports_map)
+            self.graph_builder.link_inheritance(self.all_file_data, self.imports_map)
+        finally:
+            self.all_file_data.clear()
         info_logger("Initial scan complete")
 
     def synchronize_with_disk(self) -> None:
@@ -202,8 +235,9 @@ class RepositoryEventHandler(FileSystemEventHandler):
                 p, self.repo_path, self.imports_map
             )
             if fd and "error" not in fd:
-                refreshed.append(fd)
+                refreshed.append(_resolution_facts(fd))
                 refreshed_paths.append(p.resolve().as_posix())
+            del fd
 
         if refreshed_paths:
             # Only clear edges originating from the files we touched — do not
@@ -339,13 +373,17 @@ class RepositoryEventHandler(FileSystemEventHandler):
             else:
                 parsed = self.graph_builder.parse_file(self.repo_path, path)
             if isinstance(parsed, dict) and parsed.get('path') and 'error' not in parsed:
-                current[key] = (signature, deepcopy(parsed))
+                source_digest = hashlib.sha256()
+                facts = _resolution_facts(parsed, source_digest)
+                current[key] = (signature, deepcopy(facts), source_digest.digest())
         self._resolution_context_changed = cache.keys() != current.keys() or any(
-            key not in cache or cache[key][1] != value[1]
+            cache[key][1:] != value[1:]
             for key, value in current.items()
         )
         self._resolution_cache = current
-        return deepcopy([current[key][1] for key in sorted(current)])
+        del cache
+        # Bound deepcopy's temporary memo to one file, even for a large repository.
+        return [deepcopy(current[key][1]) for key in sorted(current)]
 
     def _handle_modification_locked(self, event_path_str: str):
         info_logger(f"File change detected (incremental update): {event_path_str}")
