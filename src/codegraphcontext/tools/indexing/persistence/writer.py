@@ -137,7 +137,7 @@ def build_import_rows(imports: Iterable[Dict[str, Any]], file_lang: Optional[str
             module_name = _indexable_module_name(imp.get("source"))
             if not module_name:
                 continue
-            target = reexports if imp.get("kind") == "reexport" else rows
+            target = reexports if imp.get("kind") in ("reexport", "dynamic", "type") else rows
             target.append({
                 "name": module_name,
                 "imported_name": imp.get("imported_name") or imp.get("name") or "*",

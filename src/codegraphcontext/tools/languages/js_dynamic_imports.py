@@ -50,3 +50,21 @@ def extract_dynamic_import_call(parser, node):
         "is_dependency": False,
         "call_kind": "dynamic_import",
     }
+
+
+def extract_dynamic_import_record(parser, node):
+    """Record literal module dependencies without introducing local bindings."""
+    arguments = node.child_by_field_name("arguments")
+    if arguments is None:
+        return None
+    specifier = next((c for c in arguments.named_children if c.type != "comment"), None)
+    if specifier is None or specifier.type != "string" or specifier.has_error:
+        return None
+    source = parser._get_node_text(specifier)[1:-1]
+    if not source:
+        return None
+    return {
+        "kind": "dynamic" if extract_dynamic_import_call(parser, node) else "type",
+        "source": source, "name": "*", "alias": None,
+        "line_number": node.start_point[0] + 1, "lang": parser.language_name,
+    }
