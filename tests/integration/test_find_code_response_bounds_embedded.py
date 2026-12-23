@@ -37,8 +37,15 @@ try:
         server = MCPServer.__new__(MCPServer)
         server.disabled_tools, server._context_note_pending = set(), False
         server.find_code_tool = lambda **a: analysis_handlers.find_code(finder, **a)
-        return await server.handle_tool_call("find_code", {"query": "handle_request", "repo_path": str(repo)})
-    response = asyncio.run(run())
+        args = {"query": "handle_request", "repo_path": str(repo)}
+        default = await server.handle_tool_call("find_code", args)
+        # Thirty functions (and possibly synthetic module rows) match.
+        raised = await server.handle_tool_call("find_code", {**args, "result_limit": 27})
+        assert default["truncated"] and raised["truncated"]
+        assert len(raised["results"]["ranked_results"]) == 27
+        assert default["results"]["ranked_results"] == raised["results"]["ranked_results"][:15]
+        return default, raised
+    response, raised = asyncio.run(run())
     text = encode_response(response)
     results = response["results"]
     rows = [row for value in results.values() if isinstance(value, list) for row in value if isinstance(row, dict)]
@@ -49,6 +56,7 @@ try:
         "ranked": len(results["ranked_results"]),
         "bodies": sum(1 for row in rows if row.get("source")),
         "chars": len(text),
+        "raised_chars": len(encode_response(raised)),
         "capped": capped.get("truncated", False),
         "answer_in_preview": '"ranked_results"' in capped.get("preview", ""),
     }))
@@ -68,7 +76,7 @@ def _index_and_query(tmp_path: Path, backend: str) -> dict:
         path.write_text(f"def handle_request_{i}(payload):\n{body}\n    return payload\n", encoding="utf-8")
     env = os.environ.copy()
     env.update(CGC_RUNTIME_DB_TYPE=backend, CGC_RUNTIME_DB_PATH=str(tmp_path / "graph.db"),
-               SCIP_INDEXER="false", ENABLE_INHERIT_RESOLVE="false", ENABLE_VECTOR_RESOLVE="false")
+               TOOL_RESULT_LIMITS="{}", SCIP_INDEXER="false", ENABLE_INHERIT_RESOLVE="false", ENABLE_VECTOR_RESOLVE="false")
     env["PYTHONPATH"] = str(Path(__file__).resolve().parents[2] / "src")
     result = subprocess.run([sys.executable, "-c", _SCRIPT, str(repo)], env=env,
                             capture_output=True, text=True, timeout=300)
@@ -87,4 +95,5 @@ def test_find_code_response_is_bounded_and_the_answer_survives_the_text_cap(tmp_
     # 20 distinct matches: each source body is sent once, not 35 times (155 KB, ~39k tokens before)
     assert got["bodies"] == 20
     assert got["chars"] < 100_000  # under the 25k-token MCP output limit cited in #1855
+    assert got["chars"] < got["raised_chars"] < 160_000
     assert got["capped"] and got["answer_in_preview"]

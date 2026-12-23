@@ -457,8 +457,8 @@ class CodeFinder:
                 WHERE {name_filter} {repo_filter}
                 RETURN node.name as name, node.path as path, node.line_number as line_number,
                     node.source as source, node.docstring as docstring, node.is_dependency as is_dependency
-                ORDER BY node.is_dependency ASC, node.name
-                LIMIT 20
+                ORDER BY node.is_dependency ASC, node.name, node.path, node.line_number
+                LIMIT $limit
             """
         return f"""
             CALL db.index.fulltext.queryNodes("code_search_index", $search_term) YIELD node, score
@@ -466,8 +466,8 @@ class CodeFinder:
                 WHERE node:{find_by} {'AND node.name CONTAINS $search_term' if not fuzzy_search else ''} {repo_filter}
                 RETURN node.name as name, node.path as path, node.line_number as line_number,
                     node.source as source, node.docstring as docstring, node.is_dependency as is_dependency
-                ORDER BY score DESC
-                LIMIT 20
+                ORDER BY node.is_dependency ASC, score DESC, node.name, node.path, node.line_number
+                LIMIT $limit
             """
 
     def _find_by_name_fuzzy_portable(
@@ -476,6 +476,7 @@ class CodeFinder:
         search_term: str,
         edit_distance: int,
         repo_path: Optional[str],
+        limit: int = 20,
     ) -> List[Dict]:
         """Fuzzy name match for backends without Lucene fuzzy syntax (Kùzu, FalkorDB, …).
 
@@ -497,6 +498,7 @@ class CodeFinder:
             {where_clause}
             RETURN node.name as name, node.path as path, node.line_number as line_number,
                 node.source as source, node.docstring as docstring, node.is_dependency as is_dependency
+            ORDER BY node.name, node.path, node.line_number
             {limit_tail}
         """
         with self.driver.session() as session:
@@ -524,8 +526,8 @@ class CodeFinder:
             )
             if d <= edit_distance:
                 scored.append((d, row))
-        scored.sort(key=lambda x: x[0])
-        return [r for _, r in scored[:20]]
+        scored.sort(key=lambda x: (bool(x[1].get("is_dependency")), x[0]))
+        return [r for _, r in scored[:limit]]
 
     def find_by_function_name(
         self,
@@ -533,6 +535,7 @@ class CodeFinder:
         fuzzy_search: bool,
         repo_path: Optional[str] = None,
         edit_distance: int = 2,
+        limit: int = 20,
     ) -> List[Dict]:
         """Find functions by name matching."""
         repo_path = self._repo_path_prefix(repo_path)
@@ -543,13 +546,14 @@ class CodeFinder:
                     {"WHERE node.path STARTS WITH $repo_path" if repo_path else ""}
                     RETURN node.name as name, node.path as path, node.line_number as line_number,
                            node.source as source, node.docstring as docstring, node.is_dependency as is_dependency
-                    LIMIT 20
-                """, name=search_term, repo_path=repo_path)
+                    ORDER BY node.is_dependency ASC, node.path, node.line_number
+                    LIMIT $limit
+                """, name=search_term, repo_path=repo_path, limit=limit)
                 return result.data()
 
         if self._lacks_native_fulltext:
             return self._find_by_name_fuzzy_portable(
-                "Function", search_term, edit_distance, repo_path
+                "Function", search_term, edit_distance, repo_path, limit
             )
 
         formatted_search_term = _lucene_query(search_term, edit_distance, field='name')
@@ -559,7 +563,7 @@ class CodeFinder:
             result = session.run(
                 self.format_query("Function", fuzzy_search, repo_path),
                 search_term=formatted_search_term,
-                repo_path=repo_path,
+                repo_path=repo_path, limit=limit,
             )
             return result.data()
 
@@ -569,6 +573,7 @@ class CodeFinder:
         fuzzy_search: bool,
         repo_path: Optional[str] = None,
         edit_distance: int = 2,
+        limit: int = 20,
     ) -> List[Dict]:
         """Find classes by name matching."""
         repo_path = self._repo_path_prefix(repo_path)
@@ -579,13 +584,14 @@ class CodeFinder:
                     {"WHERE node.path STARTS WITH $repo_path" if repo_path else ""}
                     RETURN node.name as name, node.path as path, node.line_number as line_number,
                            node.source as source, node.docstring as docstring, node.is_dependency as is_dependency
-                    LIMIT 20
-                """, name=search_term, repo_path=repo_path)
+                    ORDER BY node.is_dependency ASC, node.path, node.line_number
+                    LIMIT $limit
+                """, name=search_term, repo_path=repo_path, limit=limit)
                 return result.data()
 
         if self._lacks_native_fulltext:
             return self._find_by_name_fuzzy_portable(
-                "Class", search_term, edit_distance, repo_path
+                "Class", search_term, edit_distance, repo_path, limit
             )
 
         formatted_search_term = _lucene_query(search_term, edit_distance, field='name')
@@ -595,11 +601,11 @@ class CodeFinder:
             result = session.run(
                 self.format_query("Class", fuzzy_search, repo_path),
                 search_term=formatted_search_term,
-                repo_path=repo_path,
+                repo_path=repo_path, limit=limit,
             )
             return result.data()
 
-    def find_by_variable_name(self, search_term: str, repo_path: Optional[str] = None) -> List[Dict]:
+    def find_by_variable_name(self, search_term: str, repo_path: Optional[str] = None, limit: int = 20) -> List[Dict]:
         """Find variables by name matching"""
         repo_path = self._repo_path_prefix(repo_path)
         with self.driver.session() as session:
@@ -608,18 +614,18 @@ class CodeFinder:
                 WHERE v.name CONTAINS $search_term {"AND v.path STARTS WITH $repo_path" if repo_path else ""}
                 RETURN v.name as name, v.path as path, v.line_number as line_number,
                        v.value as value, v.context as context, v.is_dependency as is_dependency
-                ORDER BY v.is_dependency ASC, v.name
-                LIMIT 20
-            """, search_term=search_term, repo_path=repo_path)
+                ORDER BY v.is_dependency ASC, v.name, v.path, v.line_number
+                LIMIT $limit
+            """, search_term=search_term, repo_path=repo_path, limit=limit)
             
             return result.data()
 
     def find_by_content(self, search_term: str, repo_path: Optional[str] = None,
-                        *, fuzzy_search: bool = False, edit_distance: int = 2) -> List[Dict]:
+                        *, fuzzy_search: bool = False, edit_distance: int = 2, limit: int = 20) -> List[Dict]:
         """Find code by content matching in source or docstrings using the full-text index."""
         repo_path = self._repo_path_prefix(repo_path)
         if self._lacks_native_fulltext:
-            return self._find_by_content_falkordb(search_term, repo_path)
+            return self._find_by_content_falkordb(search_term, repo_path, limit)
         search_term = _lucene_query(search_term, edit_distance if fuzzy_search else None)
         if not search_term:
             return []
@@ -638,12 +644,12 @@ class CodeFinder:
                     node.name as name, f.path as path,
                     node.line_number as line_number, node.source as source,
                     node.docstring as docstring, node.is_dependency as is_dependency
-                ORDER BY score DESC
-                LIMIT 20
-            """, search_term=search_term, repo_path=repo_path)
+                ORDER BY node.is_dependency ASC, score DESC, node.name, node.path, node.line_number
+                LIMIT $limit
+            """, search_term=search_term, repo_path=repo_path, limit=limit)
             return result.data()
 
-    def _find_by_content_falkordb(self, search_term: str, repo_path: Optional[str] = None) -> List[Dict]:
+    def _find_by_content_falkordb(self, search_term: str, repo_path: Optional[str] = None, limit: int = 20) -> List[Dict]:
         """FalkorDB-compatible content search using pure Cypher CONTAINS matching.
         FalkorDB does not support CALL db.idx.fulltext.queryNodes, so we fall back
         to substring matching on name, source, and docstring fields."""
@@ -663,13 +669,15 @@ class CodeFinder:
                             node.name as name, node.path as path,
                             node.line_number as line_number, node.source as source,
                             node.docstring as docstring, node.is_dependency as is_dependency
-                        ORDER BY node.is_dependency ASC, node.name
-                        LIMIT 20
-                    """, search_term=search_term, repo_path=repo_path)
+                        ORDER BY node.is_dependency ASC, node.name, node.path, node.line_number
+                        LIMIT $limit
+                    """, search_term=search_term, repo_path=repo_path, limit=limit)
                     all_results.extend(result.data())
                 except Exception:
                     logger.debug(f"FalkorDB content query failed for label {label}", exc_info=True)
-        return all_results[:20]
+        # Keep local rows ahead of dependency rows across both labels.
+        all_results.sort(key=lambda row: bool(row.get("is_dependency")))
+        return all_results[:limit]
     
     def find_by_module_name(self, search_term: str) -> List[Dict]:
         """Find modules by name matching"""
@@ -700,9 +708,13 @@ class CodeFinder:
             """, search_term=search_term)
             return result.data()
 
-    def find_related_code(self, user_query: str, fuzzy_search: bool, edit_distance: int, repo_path: Optional[str] = None, graph_name: str = None) -> Dict[str, Any]:
+    def find_related_code(
+        self, user_query: str, fuzzy_search: bool, edit_distance: int,
+        repo_path: Optional[str] = None, graph_name: Optional[str] = None,
+        *, source_limit: int = 20, ranked_limit: int = 15,
+    ) -> Dict[str, Any]:
+        """Find code related to a query using multiple search strategies."""
         self._graph_context.set(graph_name)
-        """Find code related to a query using multiple search strategies"""
         repo_path = self._normalize_repo_path_filter(repo_path)
         edit_distance = _sanitize_edit_distance(edit_distance)
         # The standard analyzer retains underscores inside identifiers. Escape
@@ -719,17 +731,17 @@ class CodeFinder:
         results: Dict[str, Any] = {
             "query": lucene_fuzzy_query if fuzzy_search else user_query,
             "functions_by_name": self.find_by_function_name(
-                name_lookup_q, fuzzy_search, repo_path, edit_distance
+                name_lookup_q, fuzzy_search, repo_path, edit_distance, source_limit
             ),
             "classes_by_name": self.find_by_class_name(
-                name_lookup_q, fuzzy_search, repo_path, edit_distance
+                name_lookup_q, fuzzy_search, repo_path, edit_distance, source_limit
             ),
-            "variables_by_name": self.find_by_variable_name(user_query, repo_path),  # no fuzzy for variables as they are not using full-text index
+            "variables_by_name": self.find_by_variable_name(user_query, repo_path, source_limit),
             "content_matches": [],
         }
         try:
             results["content_matches"] = self.find_by_content(
-                content_lookup_q, repo_path, fuzzy_search=fuzzy_search, edit_distance=edit_distance
+                content_lookup_q, repo_path, fuzzy_search=fuzzy_search, edit_distance=edit_distance, limit=source_limit
             )
         except ReadQueryTimeout:
             raise
@@ -761,7 +773,7 @@ class CodeFinder:
         
         all_results.sort(key=lambda x: x["relevance_score"], reverse=True)
         
-        results["ranked_results"] = all_results[:15]
+        results["ranked_results"] = all_results[:ranked_limit]
         results["total_matches"] = len(all_results)
         
         return results
