@@ -1177,7 +1177,7 @@ class CodeFinder:
                     func.decorators as decorators,
                     func.modifiers as modifiers,
                     file.name as file_name
-                ORDER BY func.path, func.line_number
+                ORDER BY func.path, func.line_number, func.name
             """
 
             result = session.run(query, **params)
@@ -1232,7 +1232,7 @@ class CodeFinder:
                         func.decorators as decorators,
                         func.modifiers as modifiers,
                         file.name as file_name
-                    ORDER BY func.path, func.line_number
+                    ORDER BY func.path, func.line_number, func.name
                 """
                 low_rows = session.run(low_query, **params).data()
                 for row in low_rows:
@@ -1242,7 +1242,7 @@ class CodeFinder:
                     row["confidence"] = "low" if confidence == "high" else confidence
                     row["confidence_reason"] = reason
                 rows = rows + low_rows
-                rows.sort(key=lambda r: (str(r.get("path") or ""), r.get("line_number") or 0))
+                rows.sort(key=lambda r: (str(r.get("path") or ""), r.get("line_number") or 0, str(r.get("function_name") or "")))
 
             total_count = len(rows)
             confidence_counts = {"high": 0, "medium": 0, "low": 0}

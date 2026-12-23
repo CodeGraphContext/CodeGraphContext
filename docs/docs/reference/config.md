@@ -225,7 +225,7 @@ CGC resolves configuration keys in the following hierarchical priority (highest 
 | --- | --- | --- |
 | `MAX_TOOL_RESPONSE_TOKENS` | `0` | Approximate response budget, using four characters per token; `0` disables it. |
 | `MAX_PROMPT_CHARS` | `0` | Serialized character budget; the stricter nonzero response budget wins. |
-| `TOOL_RESULT_LIMITS` | `{}` | JSON map of per-tool result-count limits and ceilings for supported relationship queries. Missing entries use tool defaults. |
+| `TOOL_RESULT_LIMITS` | `{}` | JSON map of per-tool result-count limits and ceilings for supported relationship queries. Missing entries use tool defaults. Two special keys cap every list in every tool response: `response_list` (default `100`) for envelope and row lists, and `nested_list` (default `20`) for lists inside rows. Each named list that gets cut gains a `<key>_total` sibling holding its full length, and the response gets `truncated: true`. A tool, query type or per-call `result_limit` above `response_list` keeps its limit for its row list. `execute_cypher_query` results are not rewritten, because their row shape comes from the query. |
 | `TOOL_QUERY_TIMEOUTS` | `{}` | JSON map of per-statement read ceilings in seconds, enforced for Neo4j/Nornic/Relate. `0` disables an applicable ceiling. |
 
 MCP clients can set `result_limit` to a positive integer for `find_callers`,
@@ -243,6 +243,18 @@ budget still applies.
 `imports` lists are each cut at `TOOL_RESULT_LIMITS={"module_deps": N}` (default
 50). The response sets `truncated` when either list was cut, and
 `importers_truncated` / `imports_truncated` in its `results` name the list.
+
+`find_dead_code` also accepts a positive integer `result_limit` (default 50,
+default ceiling 200). Configure it with `TOOL_RESULT_LIMITS={"find_dead_code":
+50, "find_dead_code_max": 200}`. The effective ceiling is never below the
+configured default, and clamped calls report `result_limit_requested` and
+`result_limit_notice`.
+
+`find_code` puts complete ranked matches in `results.ranked_results`. In the
+per-source lists, a match already present there is represented by
+`{"ranked_results_index": 0}` for the first ranked match, and so on. Resolve
+these zero-based indexes against `ranked_results` to read the full rows.
+Other matches remain complete objects.
 
 Read-timeout resolution uses a tool-specific configured value, then a built-in tool ceiling where defined, then the configured `default`, then the general built-in ceiling. Output limits constrain serialized responses, not native query memory. See [operating notes](mcp-operating-notes.md#memory-response-limits-and-ownership).
 

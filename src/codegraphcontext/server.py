@@ -16,6 +16,7 @@ from dataclasses import asdict
 from typing import Any, Dict, Coroutine, Optional, List, Set
 
 from .utils.gcf_encoder import encode_response
+from .utils.tool_limits import bound_tool_response
 
 from .prompts import LLM_SYSTEM_PROMPT, build_system_prompt
 from .core import get_database_manager
@@ -844,6 +845,7 @@ class MCPServer:
                     result["_context_discovery_note"] = note
                 self._context_note_pending = False
 
+            result = bound_tool_response(tool_name, args, result)
             return result
         else:
             return {"error": f"Unknown tool: {tool_name}"}
