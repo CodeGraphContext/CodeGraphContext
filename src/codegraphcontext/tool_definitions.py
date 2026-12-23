@@ -72,6 +72,11 @@ TOOLS = {
                     "description": "Edit distance for fuzzy search (between 0-2)",
                     "default": 2
                 },
+                "result_limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Maximum rows for each search list, including ranked results. Subject to server limits."
+                },
                 "repo_path": {
                     "type": "string",
                     "description": "Optional: Path to the repository to restrict the search to."

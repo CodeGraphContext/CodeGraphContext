@@ -347,10 +347,9 @@ def test_every_registered_tool_response_is_bounded_by_the_dispatcher(tool, monke
 
 @pytest.mark.parametrize("extra", [
     {"query_type": ["x"]}, {"query_type": {"a": 1}}, {"query_type": 7},
-    {"result_limit": ["x"]}, {"result_limit": {"a": 1}}, {"result_limit": "5"},
 ])
 def test_unexpected_extra_fields_cannot_break_the_response_bound(extra):
-    # find_code's schema allows extra fields; the bound reads query_type/result_limit from the same args.
+    # Unknown fields must not affect the response budget.
     value = server()
     value.find_code_tool.return_value = {"success": True, "results": list(range(150))}
     result = asyncio.run(value.handle_tool_call("find_code", {"query": "x", **extra}))

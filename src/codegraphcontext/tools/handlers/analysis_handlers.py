@@ -184,7 +184,9 @@ def _bound_find_code_results(results: Dict[str, Any], ranked: list, limit):
         if isinstance(value, list):
             if limit and len(value) > limit:
                 if f"{key}_total" not in results:
+                    # Each query fetches one extra candidate, not a full count.
                     bounded[f"{key}_total"] = len(value)
+                    bounded[f"{key}_total_is_lower_bound"] = True
                 value = value[:limit]
                 cut = True
             value = [{"ranked_results_index": ranked_index[id(row)]} if id(row) in ranked_index else row
@@ -204,23 +206,41 @@ def find_code(code_finder: CodeFinder, **args) -> Dict[str, Any]:
     repo_path = args.get("repo_path")
     graph_name = args.get("graph_name")
 
+    requested = args.get("result_limit")
+    if "result_limit" in args and requested is None:
+        return {"error": "Invalid 'result_limit' value. Must be a positive integer."}
     try:
-        debug_log(f"Finding code for query: {query} with fuzzy_search={fuzzy_search}, edit_distance={edit_distance}, repo_path={repo_path}")
-        results = code_finder.find_related_code(query, fuzzy_search, edit_distance, repo_path=repo_path, graph_name=graph_name)
+        limit = (
+            get_tool_result_limit("find_code")
+            if requested is None else resolve_tool_result_limit("find_code", requested)
+        )
+    except ValueError as error:
+        return {"error": str(error)}
 
-        limit = get_tool_result_limit("find_code")
+    try:
+        # Keep the legacy 15 ranked / 20 per-source split when no override
+        # is supplied. Fetch one extra per source so an exact fit is visible.
+        rank_limit = min(15, limit) if requested is None else limit
+        results = code_finder.find_related_code(
+            query, fuzzy_search, edit_distance, repo_path=repo_path, graph_name=graph_name,
+            source_limit=limit + 1, ranked_limit=rank_limit + 1,
+        )
         ranked = results.get("ranked_results", [])
-        truncated = False
-        if limit and len(ranked) > limit:
-            ranked = ranked[:limit]
-            truncated = True
-
-        bounded, cut = _bound_find_code_results(results, ranked, limit)
-        truncated = truncated or cut
-        response = {"success": True, "query": query, "results": bounded}
-        if truncated:
-            response["result_limit"] = limit
-            response["truncated"] = True
+        bounded, cut = _bound_find_code_results(results, ranked[:rank_limit], limit)
+        if cut:
+            bounded["total_matches_is_lower_bound"] = True
+        response = {
+            "success": True, "query": query, "results": bounded,
+            "result_limit": limit, "truncated": cut or len(ranked) > rank_limit,
+        }
+        if rank_limit != limit:
+            response["ranked_result_limit"] = rank_limit
+        if requested is not None and requested > limit:
+            response["result_limit_requested"] = requested
+            response["result_limit_notice"] = (
+                f"Reduced result_limit to the configured ceiling of {limit}. "
+                "Use execute_cypher_query for the full list."
+            )
         return _attach_repo_path_warning(response, code_finder, repo_path, graph_name)
 
     except Exception as e:

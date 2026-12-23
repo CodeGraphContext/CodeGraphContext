@@ -74,6 +74,7 @@ _RELATIONSHIP_RESULT_LIMITS = {
 
 # Built-in ceilings for top-level tools that accept a per-call result_limit.
 _BUILTIN_CEILINGS: dict[str, int] = {
+    "find_code": 50,
     "find_dead_code": 200,
 }
 
