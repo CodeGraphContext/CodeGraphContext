@@ -208,7 +208,7 @@ class JavascriptTreeSitterParser:
         complexity_nodes = {
             "if_statement", "for_statement", "while_statement", "do_statement",
             "switch_statement", "case_statement", "conditional_expression",
-            "logical_expression", "binary_expression", "catch_clause"
+            "logical_expression", "catch_clause"
         }
         count = 1
         skipped = False
@@ -218,7 +218,12 @@ class JavascriptTreeSitterParser:
             if depth > MAX_AST_DEPTH:
                 skipped = True
                 return
-            if n.type in complexity_nodes:
+            if n.type == "binary_expression":
+                # Arithmetic and comparisons do not branch.
+                operator = n.child_by_field_name("operator")
+                if operator and self._get_node_text(operator) in ("&&", "||", "??"):
+                    count += 1
+            elif n.type in complexity_nodes:
                 count += 1
             for child in n.children:
                 traverse(child, depth + 1)
