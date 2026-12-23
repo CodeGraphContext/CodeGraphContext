@@ -238,16 +238,25 @@ export function getJsdelivrMetaUrl(ref: RepoRef, branch: string): string | null 
   return `https://data.jsdelivr.net/v1/packages/gh/${ref.owner}/${ref.repo}@${branch}`;
 }
 
+function encodePathSegments(path: string): string {
+  return path
+    .split("/")
+    .map((segment) => encodeURIComponent(segment))
+    .join("/");
+}
+
 export function getRawFileUrl(ref: RepoRef, branch: string, filePath: string): string {
+  const encodedBranch = encodePathSegments(branch);
+  const encodedPath = encodePathSegments(filePath);
   if (ref.provider === "gitlab") {
-    return `https://gitlab.com/${ref.fullPath}/-/raw/${branch}/${filePath}`;
+    return `https://gitlab.com/${ref.fullPath}/-/raw/${encodedBranch}/${encodedPath}`;
   }
-  return `https://raw.githubusercontent.com/${ref.owner}/${ref.repo}/${branch}/${filePath}`;
+  return `https://raw.githubusercontent.com/${ref.owner}/${ref.repo}/${encodedBranch}/${encodedPath}`;
 }
 
 export function getCdnFileUrl(ref: RepoRef, branch: string, filePath: string): string | null {
   if (ref.provider === "github") {
-    return `https://cdn.jsdelivr.net/gh/${ref.owner}/${ref.repo}@${branch}/${filePath}`;
+    return `https://cdn.jsdelivr.net/gh/${ref.owner}/${ref.repo}@${encodeURIComponent(branch)}/${encodePathSegments(filePath)}`;
   }
   return null;
 }
