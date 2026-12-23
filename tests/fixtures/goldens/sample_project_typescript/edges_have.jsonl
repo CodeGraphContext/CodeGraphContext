@@ -1544,3 +1544,7 @@
 {"from": {"offset": 10, "table": 1}, "to": {"offset": 7, "table": 3}, "type": "IMPORTS", "properties": {"line_number": 57, "alias": "Logger", "imported_name": "default", "lang": "typescript"}}
 {"from": {"offset": 10, "table": 1}, "to": {"offset": 2, "table": 3}, "type": "IMPORTS", "properties": {"line_number": 48, "alias": "", "imported_name": "*", "lang": "typescript"}}
 {"from": {"offset": 11, "table": 1}, "to": {"offset": 13, "table": 3}, "type": "IMPORTS", "properties": {"line_number": 24, "alias": "", "imported_name": "*", "lang": "typescript"}}
+{"from": {"offset": 10, "table": 1}, "to": {"offset": 3, "table": 3}, "type": "IMPORTS", "properties": {"line_number": 307, "alias": "", "imported_name": "*", "lang": "typescript"}}
+{"from": {"offset": 10, "table": 1}, "to": {"offset": 4, "table": 3}, "type": "IMPORTS", "properties": {"line_number": 309, "alias": "", "imported_name": "*", "lang": "typescript"}}
+{"from": {"offset": 10, "table": 1}, "to": {"offset": 2, "table": 3}, "type": "IMPORTS", "properties": {"line_number": 311, "alias": "", "imported_name": "*", "lang": "typescript"}}
+{"from": {"offset": 10, "table": 1}, "to": {"offset": 2, "table": 3}, "type": "IMPORTS", "properties": {"line_number": 323, "alias": "", "imported_name": "*", "lang": "typescript"}}
