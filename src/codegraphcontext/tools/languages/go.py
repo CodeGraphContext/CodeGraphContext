@@ -194,12 +194,10 @@ class GoTreeSitterParser:
                 # Still traverse children because nested constructs also contribute.
             elif n.type == "binary_expression":
                 # Only count logical operators, not all binary expressions/comparisons.
-                # Example patterns: "a && b", "a || b".
-                try:
-                    txt = self._get_node_text(n)
-                except Exception:
-                    txt = ""
-                if "&&" in txt or "||" in txt:
+                # Example patterns: "a && b", "a || b". The operands are not
+                # checked: they are traversed below, and may be string literals.
+                operator = n.child_by_field_name("operator")
+                if operator and self._get_node_text(operator) in ("&&", "||"):
                     count += 1
 
             for child in n.children:
