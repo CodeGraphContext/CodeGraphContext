@@ -124,13 +124,14 @@ def test_explicit_limit_pages_the_result_but_keeps_the_true_total(finder):
     assert result["total_count"] == TOTAL_DEAD
 
 
-def test_handler_reports_total_and_truncation(finder):
+def test_handler_reports_total_and_truncation(finder, monkeypatch):
     """The handler already had TOOL_RESULT_LIMITS plumbing; the cap starved it.
 
     `total_count` must survive to the tool response unconditionally --
     a count that appears only when truncated is nearly as unusable as no
     count at all.
     """
+    monkeypatch.setenv("TOOL_RESULT_LIMITS", "{}")
     response = find_dead_code_handler(finder)
 
     assert response["success"] is True
@@ -139,3 +140,107 @@ def test_handler_reports_total_and_truncation(finder):
     assert response["truncated"] is True
     assert response["result_limit"] == 50
     assert len(response["results"]["potentially_unused_functions"]) == 50
+
+
+def test_handler_honors_per_call_result_limit(finder, monkeypatch):
+    """MCP callers can request fewer or more rows per call up to the ceiling (#1924)."""
+    monkeypatch.setenv("TOOL_RESULT_LIMITS", "{}")
+
+    default = find_dead_code_handler(finder)
+    small = find_dead_code_handler(finder, result_limit=10)
+    exact = find_dead_code_handler(finder, result_limit=TOTAL_DEAD)
+    above_total = find_dead_code_handler(finder, result_limit=100)
+    clamped_default = find_dead_code_handler(finder, result_limit=500)
+
+    assert len(small["results"]["potentially_unused_functions"]) == 10
+    assert small["truncated"] is True
+    assert small["result_limit"] == 10
+    assert small["results"]["total_count"] == TOTAL_DEAD
+    assert "result_limit_requested" not in small
+
+    assert len(exact["results"]["potentially_unused_functions"]) == TOTAL_DEAD
+    assert exact["truncated"] is False
+    assert exact["result_limit"] == TOTAL_DEAD
+    assert exact["results"]["total_count"] == TOTAL_DEAD
+    assert (
+        small["results"]["potentially_unused_functions"]
+        == default["results"]["potentially_unused_functions"][:10]
+    )
+    assert (
+        default["results"]["potentially_unused_functions"]
+        == exact["results"]["potentially_unused_functions"][:50]
+    )
+
+    assert len(above_total["results"]["potentially_unused_functions"]) == TOTAL_DEAD
+    assert above_total["truncated"] is False
+    assert above_total["result_limit"] == 100
+    assert "result_limit_requested" not in above_total
+
+    # Built-in default ceiling for find_dead_code is 200.
+    assert len(clamped_default["results"]["potentially_unused_functions"]) == TOTAL_DEAD
+    assert clamped_default["truncated"] is False
+    assert clamped_default["result_limit"] == 200
+    assert clamped_default["result_limit_requested"] == 500
+    assert "200" in clamped_default["result_limit_notice"]
+    assert "execute_cypher_query" in clamped_default["result_limit_notice"]
+
+    # Configurable ceiling via TOOL_RESULT_LIMITS["find_dead_code_max"].
+    monkeypatch.setenv("TOOL_RESULT_LIMITS", '{"find_dead_code": 20, "find_dead_code_max": 35}')
+    clamped_custom = find_dead_code_handler(finder, result_limit=60)
+    assert len(clamped_custom["results"]["potentially_unused_functions"]) == 35
+    assert clamped_custom["truncated"] is True
+    assert clamped_custom["result_limit"] == 35
+    assert clamped_custom["result_limit_requested"] == 60
+    assert clamped_custom["results"]["total_count"] == TOTAL_DEAD
+    assert (
+        clamped_custom["results"]["potentially_unused_functions"]
+        == exact["results"]["potentially_unused_functions"][:35]
+    )
+
+    # Configured ceiling is never lower than the configured default.
+    monkeypatch.setenv("TOOL_RESULT_LIMITS", '{"find_dead_code": 60, "find_dead_code_max": 10}')
+    floor_clamped = find_dead_code_handler(finder, result_limit=80)
+    assert len(floor_clamped["results"]["potentially_unused_functions"]) == 60
+    assert floor_clamped["truncated"] is True
+    assert floor_clamped["result_limit"] == 60
+    assert floor_clamped["result_limit_requested"] == 80
+
+
+@pytest.mark.parametrize("bad_limit", [0, -1, True, False, 1.0, "10", None])
+def test_handler_rejects_invalid_result_limit(bad_limit):
+    mock_finder = MagicMock()
+    response = find_dead_code_handler(mock_finder, result_limit=bad_limit)
+
+    assert "error" in response
+    assert "result_limit" in response["error"]
+    assert "success" not in response
+    mock_finder.find_dead_code.assert_not_called()
+
+
+def test_same_line_functions_order_deterministically_for_prefix_paging(tmp_path, monkeypatch):
+    """Two unused functions on the same line must still produce a stable prefix."""
+    monkeypatch.setenv("TOOL_RESULT_LIMITS", "{}")
+    manager = KuzuDBManager(str(tmp_path / "db"))
+    try:
+        driver = manager.get_driver()
+        with driver.session() as session:
+            for name in ("zebra", "alpha"):
+                session.run(
+                    "CREATE (:Function {uid: $uid, name: $name, path: '/repo/one_line.py', "
+                    "line_number: 1, is_dependency: false})",
+                    uid=f"{name}:/repo/one_line.py:1",
+                    name=name,
+                )
+        finder = CodeFinder(manager)
+        first = find_dead_code_handler(finder, result_limit=1)
+        both = find_dead_code_handler(finder, result_limit=2)
+
+        assert [r["function_name"] for r in both["results"]["potentially_unused_functions"]] == [
+            "alpha",
+            "zebra",
+        ]
+        assert first["results"]["potentially_unused_functions"] == both["results"]["potentially_unused_functions"][:1]
+        assert first["truncated"] is True
+        assert both["truncated"] is False
+    finally:
+        manager.close_driver()

@@ -3,7 +3,7 @@ from typing import Any, Dict
 from ...core.read_timeout import ReadQueryTimeout, timeout_error
 from ..code_finder import CodeFinder
 from ...utils.debug_log import debug_log
-from ...utils.tool_limits import get_tool_result_limit
+from ...utils.tool_limits import get_tool_result_limit, resolve_tool_result_limit
 
 
 def _attach_repo_path_warning(response: Dict[str, Any], code_finder: CodeFinder, repo_path: Any, graph_name: Any = None) -> Dict[str, Any]:
@@ -22,6 +22,15 @@ def find_dead_code(code_finder: CodeFinder, **args) -> Dict[str, Any]:
     exclude_decorated_with = args.get("exclude_decorated_with", [])
     repo_path = args.get("repo_path")
     graph_name = args.get("graph_name")
+    has_result_limit = "result_limit" in args
+    requested_limit = args.get("result_limit")
+    if has_result_limit and requested_limit is None:
+        return {"error": "Invalid 'result_limit' value. Must be a positive integer."}
+    try:
+        limit = resolve_tool_result_limit("find_dead_code", requested_limit if has_result_limit else None)
+    except ValueError as error:
+        return {"error": str(error)}
+
     try:
         debug_log(f"Finding dead code. repo_path={repo_path}")
         results = code_finder.find_dead_code(exclude_decorated_with=exclude_decorated_with, repo_path=repo_path, graph_name=graph_name)
@@ -30,20 +39,27 @@ def find_dead_code(code_finder: CodeFinder, **args) -> Dict[str, Any]:
         # now reached with the real result set behind it. It previously never
         # saw more than the 50 rows the query itself returned, which made
         # raising TOOL_RESULT_LIMITS above 50 a no-op (#1606).
-        limit = get_tool_result_limit("find_dead_code")
         unused = results.get("potentially_unused_functions", [])
-        truncated = False
-        if limit and len(unused) > limit:
+        truncated = bool(limit and len(unused) > limit)
+        if truncated:
             unused = unused[:limit]
-            truncated = True
 
-        response = {
+        response: Dict[str, Any] = {
             "success": True,
             "query_type": "dead_code",
             "results": {**results, "potentially_unused_functions": unused},
-            **({"result_limit": limit, "truncated": truncated} if truncated else {}),
+            "result_limit": limit,
+            "truncated": truncated,
         }
+        if has_result_limit and limit is not None and requested_limit > limit:
+            response["result_limit_requested"] = requested_limit
+            response["result_limit_notice"] = (
+                f"Reduced result_limit to the configured ceiling of {limit}. "
+                "Use execute_cypher_query for the full list."
+            )
         return _attach_repo_path_warning(response, code_finder, repo_path, graph_name)
+    except ReadQueryTimeout as e:
+        return timeout_error(e, query_type="dead_code")
     except Exception as e:
         debug_log(f"Error finding dead code: {str(e)}")
         return {"error": f"Failed to find dead code: {str(e)}"}
@@ -149,6 +165,34 @@ def analyze_code_relationships(code_finder: CodeFinder, **args) -> Dict[str, Any
         return {"error": f"Failed to analyze relationships: {str(e)}"}
 
 
+def _bound_find_code_results(results: Dict[str, Any], ranked: list, limit):
+    """Bound every list in a find_code payload, not only ``ranked_results`` (#1855).
+
+    ``ranked_results`` is the answer, so it is emitted first: a text-cap preview
+    is a prefix of the JSON and would otherwise cut it off. The per-source lists
+    it was built from are capped at *limit* (a cut list gains ``<key>_total``),
+    and a row that ``ranked_results`` already carries is replaced by
+    ``{"ranked_results_index": i}`` so no row is serialized twice. Positions
+    and list lengths are kept. Returns the payload and whether any list was cut.
+    """
+    ranked_index = {id(row): i for i, row in enumerate(ranked)}
+    bounded: Dict[str, Any] = {"ranked_results": ranked}
+    cut = False
+    for key, value in results.items():
+        if key == "ranked_results":
+            continue
+        if isinstance(value, list):
+            if limit and len(value) > limit:
+                if f"{key}_total" not in results:
+                    bounded[f"{key}_total"] = len(value)
+                value = value[:limit]
+                cut = True
+            value = [{"ranked_results_index": ranked_index[id(row)]} if id(row) in ranked_index else row
+                     for row in value]
+        bounded[key] = value
+    return bounded, cut
+
+
 def find_code(code_finder: CodeFinder, **args) -> Dict[str, Any]:
     """Tool to find relevant code snippets"""
     query = args.get("query")
@@ -171,7 +215,9 @@ def find_code(code_finder: CodeFinder, **args) -> Dict[str, Any]:
             ranked = ranked[:limit]
             truncated = True
 
-        response = {"success": True, "query": query, "results": {**results, "ranked_results": ranked}}
+        bounded, cut = _bound_find_code_results(results, ranked, limit)
+        truncated = truncated or cut
+        response = {"success": True, "query": query, "results": bounded}
         if truncated:
             response["result_limit"] = limit
             response["truncated"] = True

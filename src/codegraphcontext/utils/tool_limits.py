@@ -49,6 +49,10 @@ _BUILTIN_DEFAULTS: dict[str, int] = {
     "find_complexity": 20,
     "find_functions_by_argument": 20,
     "find_functions_by_decorator": 20,
+    # Ceilings for lists in any tool response (see bound_response_lists):
+    # "response_list" for envelope and row lists, "nested_list" for lists inside rows.
+    "response_list": 100,
+    "nested_list": 20,
 }
 
 # Canonical query keys for the relationship handlers that support per-call limits.
@@ -66,6 +70,11 @@ _RELATIONSHIP_RESULT_LIMITS = {
     "overrides": "overrides",
     "implementations": "overrides",
     "polymorphism": "overrides",
+}
+
+# Built-in ceilings for top-level tools that accept a per-call result_limit.
+_BUILTIN_CEILINGS: dict[str, int] = {
+    "find_dead_code": 200,
 }
 
 
@@ -123,6 +132,93 @@ def resolve_relationship_result_limit(query_type: str, requested: Optional[int])
     default = get_tool_result_limit(key)
     ceiling = get_tool_result_limit(f"{key}_max", default=100)
     return min(requested, max(default, ceiling))
+
+
+def response_list_cap(tool_name: str, args: dict, result: dict) -> int:
+    """The ceiling for envelope and row lists in *tool_name*'s response (#1855).
+
+    The largest of ``response_list``, the tool's own limit, the query type's
+    limit, and the limit this very call was answered with: the per-call
+    ``result_limit`` (resolved like the handler does, so a request above the
+    ceiling counts as the ceiling) and the ``result_limit`` the handler reports.
+    A response bound must never cut rows the handler deliberately returned, or
+    the envelope would say ``result_limit: 300, truncated: false`` over 100 rows.
+    """
+    query_type = args.get("query_type") if tool_name == "analyze_code_relationships" else None
+    if not isinstance(query_type, str):  # tool schemas allow extra fields, whatever their type
+        query_type = None
+    candidates = [get_tool_result_limit(name) or 0 for name in ("response_list", tool_name, query_type)]
+    reported = result.get("result_limit")
+    if type(reported) is int:
+        candidates.append(reported)
+    if query_type is not None and args.get("result_limit") is not None:
+        try:
+            candidates.append(resolve_relationship_result_limit(query_type, args["result_limit"]) or 0)
+        except ValueError:
+            pass  # the handler rejects it with its own error, so there are no rows to protect
+    return max(candidates)
+
+
+def bound_response_lists(value, cap: int, nested_cap: Optional[int] = None, _in_row: bool = False):
+    """Cut every list in a tool response, at any depth (#1855).
+
+    Row caps bound one list per tool; sibling lists and lists inside rows
+    (a ``definition_paths`` with 611 entries) stay unbounded, and the text cap
+    then turns them into an unparseable prefix. Lists at the envelope or row
+    level are cut to *cap*; lists inside a row to the smaller *nested_cap*
+    (when given). A cut list keeps its first entries and gains a ``<key>_total``
+    sibling holding the full length. Returns *value* itself when nothing needed
+    cutting.
+    """
+    if isinstance(value, dict):
+        out, changed = {}, False
+        for key, item in value.items():
+            limit = min(cap, nested_cap) if _in_row and nested_cap else cap
+            bounded = bound_response_lists(item, limit, nested_cap, _in_row)
+            if isinstance(item, list) and len(item) > limit and f"{key}_total" not in value:
+                out[f"{key}_total"] = len(item)
+            changed = changed or bounded is not item
+            out[key] = bounded
+        return out if changed else value
+    if isinstance(value, list):
+        # A list may itself be a row, without an intervening dictionary.
+        if _in_row and nested_cap:
+            cap = min(cap, nested_cap)
+        items = [bound_response_lists(item, cap, nested_cap, True) for item in value[:cap]]
+        if len(value) > cap or any(new is not old for new, old in zip(items, value)):
+            return items
+    return value
+
+
+#: Tools whose result rows are shaped by the caller (a Cypher RETURN clause) and already row-capped by
+#: their handler: adding ``*_total`` keys or cutting a ``collect()`` list would change what was asked for.
+_CALLER_SHAPED_ROWS = frozenset({"execute_cypher_query"})
+
+
+def bound_tool_response(tool_name: str, args: dict, result):
+    """Bound every list in a tool's response; report the cut with ``<key>_total`` and ``truncated`` (#1855).
+
+    Returns *result* itself when nothing was cut, so a small response is never copied or altered.
+    """
+    if not isinstance(result, dict) or tool_name in _CALLER_SHAPED_ROWS:
+        return result
+    args = args if isinstance(args, dict) else {}
+    bounded = bound_response_lists(
+        result, response_list_cap(tool_name, args, result), get_tool_result_limit("nested_list"))
+    return result if bounded is result else {**bounded, "truncated": True}
+
+
+def resolve_tool_result_limit(tool_name: str, requested: Optional[int]) -> Optional[int]:
+    """Resolve the default or clamp a validated override to the tool's ceiling."""
+    default = get_tool_result_limit(tool_name)
+    if requested is None:
+        return default
+    if type(requested) is not int or requested < 1:
+        raise ValueError("Invalid 'result_limit' value. Must be a positive integer.")
+
+    default_ceiling = _BUILTIN_CEILINGS.get(tool_name, 100)
+    ceiling = get_tool_result_limit(f"{tool_name}_max", default=default_ceiling)
+    return min(requested, max(default or 1, ceiling))
 
 
 # ── per-tool read-query time ceilings ─────────────────────────────────────────
