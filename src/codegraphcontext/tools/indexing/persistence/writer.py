@@ -2090,13 +2090,24 @@ class GraphWriter:
         backend = get_backend_type(self.driver, self._db_manager)
         def _work(session):
             for i in range(0, len(endpoint_batch), batch_size):
-                batch = endpoint_batch[i : i + batch_size]
+                batch = [
+                    {
+                        "func_name": row["func_name"],
+                        "path": row["path"],
+                        "line_number": row["line_number"],
+                        "http_method": row.get("http_method"),
+                        "http_path": row.get("http_path"),
+                        "transactional": row.get("transactional"),
+                    }
+                    for row in endpoint_batch[i : i + batch_size]
+                ]
                 session.run(
                     """
                     UNWIND $batch AS row
                     MATCH (fn:Function {name: row.func_name, path: row.path, line_number: row.line_number})
                     SET fn.http_method = row.http_method,
-                        fn.http_path = row.http_path
+                        fn.http_path = row.http_path,
+                        fn.transactional = row.transactional
                     """,
                     batch=batch,
                 )

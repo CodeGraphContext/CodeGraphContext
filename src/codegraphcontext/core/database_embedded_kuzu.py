@@ -422,10 +422,11 @@ class EmbeddedGraphManager(GraphQueryInterface):
             ("Object", "occurrence_index", "INT64"),
             ("Repository", "indexed_at", "STRING"),
             ("Repository", "commit_hash", "STRING"),
-            # Spring endpoint properties on Function
+            # Spring endpoint / transactional properties on Function
             ("Function", "is_composable", "BOOLEAN"),
             ("Function", "http_method", "STRING"),
             ("Function", "http_path", "STRING"),
+            ("Function", "transactional", "BOOLEAN"),
             ("Function", "arg_types", "STRING[]"),
             # Kotlin/JVM precision improvements
             ("Function", "class_context_line", "INT64"),

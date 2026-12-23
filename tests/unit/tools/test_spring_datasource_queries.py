@@ -10,6 +10,7 @@ from codegraphcontext.tools.handlers.analysis_handlers import (
 )
 from codegraphcontext.tools.indexing.persistence.writer import GraphWriter
 from codegraphcontext.tools.languages.java import JavaTreeSitterParser
+from codegraphcontext.tools.query_tool_languages.java_toolkit import JavaToolkit
 from codegraphcontext.utils.tree_sitter_manager import get_tree_sitter_manager
 
 
@@ -72,3 +73,128 @@ def test_populated_datasource_graph_filters_order_and_columns(graph):
     assert result["datasources"][0]["columns"]["alpha.users"][0]["name"] == "id"
     assert find_datasource_nodes(finder, kind="redis")["datasources"] == []
     assert find_datasource_nodes(finder, name="alpha")["count"] == 1
+
+
+def test_transactional_methods_indexed_and_queried(graph, tmp_path):
+    _, writer, finder = graph
+    source = tmp_path / "OrderService.java"
+    source.write_text('''@Service
+public class OrderService {
+    @Transactional
+    public void createOrder() {}
+
+    @Transactional(readOnly = true)
+    public String getOrder() { return "ok"; }
+
+    @org.springframework.transaction.annotation.Transactional
+    public void updateOrder() {}
+
+    public void helperWithoutTx() {}
+}
+
+@Service
+@Transactional
+class BatchService {
+    public void runBatch() {}
+    private void internalHelper() {}
+}
+
+@RestController
+@RequestMapping("/api/orders")
+class OrderController {
+    @PostMapping
+    @Transactional
+    public String create() { return "created"; }
+
+    @GetMapping
+    public String list() { return "list"; }
+}
+''')
+    ts = get_tree_sitter_manager()
+    parser = JavaTreeSitterParser(
+        SimpleNamespace(
+            language_name="java",
+            language=ts.get_language_safe("java"),
+            parser=ts.create_parser("java"),
+        )
+    )
+    parsed = parser.parse(source)
+    parsed["repo_path"] = str(tmp_path)
+    writer.add_repository_to_graph(tmp_path)
+    writer.add_file_to_graph(parsed, tmp_path.name, {}, str(tmp_path))
+
+    toolkit = JavaToolkit()._init_with(finder)
+    tx_methods = toolkit.find_transactional_methods()
+    assert [r["name"] for r in tx_methods] == [
+        "createOrder",
+        "getOrder",
+        "updateOrder",
+        "runBatch",
+        "create",
+    ]
+    assert all(r["file"] == str(source) for r in tx_methods)
+
+    # Repo-scoped query includes this repo and excludes an unrelated path
+    scoped = toolkit.find_transactional_methods(repo_path=str(tmp_path))
+    assert [r["name"] for r in scoped] == [
+        "createOrder",
+        "getOrder",
+        "updateOrder",
+        "runBatch",
+        "create",
+    ]
+    assert toolkit.find_transactional_methods(repo_path=str(tmp_path / "other")) == []
+
+    # Combined @PostMapping + @Transactional method is also queryable as an endpoint
+    endpoints = find_java_spring_endpoints(finder, http_method="POST", path_pattern="/api/orders")
+    assert [(r["handler"], r["path"]) for r in endpoints["endpoints"]] == [("create", "/api/orders")]
+
+
+def test_write_spring_endpoint_properties_sets_transactional(graph, tmp_path):
+    _, writer, finder = graph
+    source = tmp_path / "TxRepo.java"
+    source.write_text('''class TxRepo {
+    public void saveItem() {}
+    public void ping() {}
+}
+''')
+    ts = get_tree_sitter_manager()
+    parser = JavaTreeSitterParser(
+        SimpleNamespace(
+            language_name="java",
+            language=ts.get_language_safe("java"),
+            parser=ts.create_parser("java"),
+        )
+    )
+    parsed = parser.parse(source)
+    parsed["repo_path"] = str(tmp_path)
+    writer.add_repository_to_graph(tmp_path)
+    writer.add_file_to_graph(parsed, tmp_path.name, {}, str(tmp_path))
+
+    save_fn = next(f for f in parsed["functions"] if f["name"] == "saveItem")
+    ping_fn = next(f for f in parsed["functions"] if f["name"] == "ping")
+
+    # Exercise both transactional-only rows and endpoint-only rows without a transactional key
+    writer.write_spring_endpoint_properties([
+        {
+            "func_name": save_fn["name"],
+            "path": str(source),
+            "line_number": save_fn["line_number"],
+            "http_method": None,
+            "http_path": None,
+            "transactional": True,
+        },
+        {
+            "func_name": ping_fn["name"],
+            "path": str(source),
+            "line_number": ping_fn["line_number"],
+            "http_method": "GET",
+            "http_path": "/ping",
+        },
+    ])
+
+    toolkit = JavaToolkit()._init_with(finder)
+    tx_methods = toolkit.find_transactional_methods()
+    assert [r["name"] for r in tx_methods] == ["saveItem"]
+    endpoints = find_java_spring_endpoints(finder, http_method="GET")
+    assert [(r["handler"], r["path"]) for r in endpoints["endpoints"]] == [("ping", "/ping")]
