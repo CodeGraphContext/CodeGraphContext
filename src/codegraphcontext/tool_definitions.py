@@ -216,6 +216,11 @@ TOOLS = {
                     "items": {"type": "string"},
                     "default": []
                 },
+                "result_limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Optional maximum rows to return. Requests above the server ceiling are reduced."
+                },
                 "repo_path": {
                     "type": "string"
                 },

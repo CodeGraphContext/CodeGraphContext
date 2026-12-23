@@ -113,6 +113,75 @@ def test_stdio_relationship_result_limit(monkeypatch, capsys):
     finder.find_class_hierarchy.assert_not_called()
 
 
+def test_stdio_find_dead_code_result_limit(monkeypatch, capsys):
+    from codegraphcontext.tools.code_finder import CodeFinder
+
+    config = {
+        "TOOL_RESULT_LIMITS": '{"find_dead_code": 2, "find_dead_code_max": 3}',
+        "MAX_PROMPT_CHARS": "10000",
+        "MAX_PROMPT_TOKENS": "0",
+    }
+    monkeypatch.setattr("codegraphcontext.cli.config_manager.get_config_value", config.get)
+    value = server()
+    finder = CodeFinder(MagicMock())
+    rows = [
+        {"function_name": f"unused_{i}", "path": "app.py", "line_number": i + 1, "confidence": "high"}
+        for i in range(4)
+    ]
+    finder.find_dead_code = MagicMock(return_value={
+        "potentially_unused_functions": rows,
+        "total_count": len(rows),
+        "confidence_counts": {"high": len(rows), "medium": 0, "low": 0},
+        "note": "potentially unused",
+    })
+    value.code_finder = finder
+    requests = [
+        {},
+        {"result_limit": 1},
+        {"result_limit": 3},
+        {"result_limit": 40},
+        {"result_limit": True},
+        {"result_limit": 1.0},
+        {"result_limit": 0},
+        {"result_limit": -1},
+        {"result_limit": "2"},
+        {"result_limit": None},
+    ]
+    monkeypatch.setattr("sys.stdin", io.StringIO("".join(
+        json.dumps({"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": {
+            "name": "find_dead_code", "arguments": args,
+        }}) + "\n" for i, args in enumerate(requests, 1)
+    )))
+
+    async def run():
+        await value._run_loop(asyncio.get_running_loop())
+
+    asyncio.run(run())
+    replies = [json.loads(line)["result"] for line in capsys.readouterr().out.splitlines()]
+    assert len(replies) == len(requests)
+    assert [reply["isError"] for reply in replies] == [False] * 4 + [True] * 6
+    default, small, raised, clamped = [
+        json.loads(reply["content"][0]["text"]) for reply in replies[:4]
+    ]
+    assert default["result_limit"] == 2 and default["truncated"] is True
+    assert len(default["results"]["potentially_unused_functions"]) == 2
+    assert default["results"]["total_count"] == 4
+    assert small["result_limit"] == 1 and small["truncated"] is True
+    assert raised["result_limit"] == 3 and raised["truncated"] is True
+    assert "result_limit_requested" not in raised
+    assert clamped["result_limit"] == 3 and clamped["truncated"] is True
+    assert clamped["result_limit_requested"] == 40
+    assert "execute_cypher_query" in clamped["result_limit_notice"]
+    assert small["results"]["potentially_unused_functions"] == default["results"]["potentially_unused_functions"][:1]
+    assert default["results"]["potentially_unused_functions"] == raised["results"]["potentially_unused_functions"][:2]
+    assert finder.find_dead_code.call_count == 4
+    invalid_payloads = [json.loads(reply["content"][0]["text"]) for reply in replies[4:]]
+    assert all("error" in payload for payload in invalid_payloads)
+    assert invalid_payloads[1]["error"] == "Invalid 'result_limit' value. Must be a positive integer."
+    for idx in (0, 2, 3, 4, 5):
+        assert invalid_payloads[idx]["error_type"] == "invalid_arguments"
+
+
 def test_stdio_invalid_shapes_and_tool_errors(monkeypatch, capsys):
     value = server()
     requests = ['{', '[]', 'null', '"text"', '{"jsonrpc":"2.0","id":4}',

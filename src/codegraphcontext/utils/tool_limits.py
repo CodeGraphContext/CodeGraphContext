@@ -68,6 +68,11 @@ _RELATIONSHIP_RESULT_LIMITS = {
     "polymorphism": "overrides",
 }
 
+# Built-in ceilings for top-level tools that accept a per-call result_limit.
+_BUILTIN_CEILINGS: dict[str, int] = {
+    "find_dead_code": 200,
+}
+
 
 def get_tool_result_limit(tool_name: str, default: Optional[int] = None) -> Optional[int]:
     """Return the configured result-count limit for *tool_name*.
@@ -123,6 +128,19 @@ def resolve_relationship_result_limit(query_type: str, requested: Optional[int])
     default = get_tool_result_limit(key)
     ceiling = get_tool_result_limit(f"{key}_max", default=100)
     return min(requested, max(default, ceiling))
+
+
+def resolve_tool_result_limit(tool_name: str, requested: Optional[int]) -> Optional[int]:
+    """Resolve the default or clamp a validated override to the tool's ceiling."""
+    default = get_tool_result_limit(tool_name)
+    if requested is None:
+        return default
+    if type(requested) is not int or requested < 1:
+        raise ValueError("Invalid 'result_limit' value. Must be a positive integer.")
+
+    default_ceiling = _BUILTIN_CEILINGS.get(tool_name, 100)
+    ceiling = get_tool_result_limit(f"{tool_name}_max", default=default_ceiling)
+    return min(requested, max(default or 1, ceiling))
 
 
 # ── per-tool read-query time ceilings ─────────────────────────────────────────

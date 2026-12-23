@@ -234,6 +234,12 @@ default. When a request exceeds the ceiling, the response reports the original
 `result_limit_requested` and the applied `result_limit`. The serialized response
 budget still applies.
 
+`find_dead_code` also accepts a positive integer `result_limit` (default 50,
+default ceiling 200). Configure it with `TOOL_RESULT_LIMITS={"find_dead_code":
+50, "find_dead_code_max": 200}`; the effective ceiling is never below the
+configured default, and clamped calls report `result_limit_requested` and
+`result_limit_notice`.
+
 Read-timeout resolution uses a tool-specific configured value, then a built-in tool ceiling where defined, then the configured `default`, then the general built-in ceiling. Output limits constrain serialized responses, not native query memory. See [operating notes](mcp-operating-notes.md#memory-response-limits-and-ownership).
 
 ## Runtime environment controls

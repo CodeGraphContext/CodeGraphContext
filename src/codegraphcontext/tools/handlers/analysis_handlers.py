@@ -3,7 +3,7 @@ from typing import Any, Dict
 from ...core.read_timeout import ReadQueryTimeout, timeout_error
 from ..code_finder import CodeFinder
 from ...utils.debug_log import debug_log
-from ...utils.tool_limits import get_tool_result_limit
+from ...utils.tool_limits import get_tool_result_limit, resolve_tool_result_limit
 
 
 def find_dead_code(code_finder: CodeFinder, **args) -> Dict[str, Any]:
@@ -11,6 +11,15 @@ def find_dead_code(code_finder: CodeFinder, **args) -> Dict[str, Any]:
     exclude_decorated_with = args.get("exclude_decorated_with", [])
     repo_path = args.get("repo_path")
     graph_name = args.get("graph_name")
+    has_result_limit = "result_limit" in args
+    requested_limit = args.get("result_limit")
+    if has_result_limit and requested_limit is None:
+        return {"error": "Invalid 'result_limit' value. Must be a positive integer."}
+    try:
+        limit = resolve_tool_result_limit("find_dead_code", requested_limit if has_result_limit else None)
+    except ValueError as error:
+        return {"error": str(error)}
+
     try:
         debug_log(f"Finding dead code. repo_path={repo_path}")
         results = code_finder.find_dead_code(exclude_decorated_with=exclude_decorated_with, repo_path=repo_path, graph_name=graph_name)
@@ -19,19 +28,27 @@ def find_dead_code(code_finder: CodeFinder, **args) -> Dict[str, Any]:
         # now reached with the real result set behind it. It previously never
         # saw more than the 50 rows the query itself returned, which made
         # raising TOOL_RESULT_LIMITS above 50 a no-op (#1606).
-        limit = get_tool_result_limit("find_dead_code")
         unused = results.get("potentially_unused_functions", [])
-        truncated = False
-        if limit and len(unused) > limit:
+        truncated = bool(limit and len(unused) > limit)
+        if truncated:
             unused = unused[:limit]
-            truncated = True
 
-        return {
+        response: Dict[str, Any] = {
             "success": True,
             "query_type": "dead_code",
             "results": {**results, "potentially_unused_functions": unused},
-            **({"result_limit": limit, "truncated": truncated} if truncated else {}),
+            "result_limit": limit,
+            "truncated": truncated,
         }
+        if has_result_limit and limit is not None and requested_limit > limit:
+            response["result_limit_requested"] = requested_limit
+            response["result_limit_notice"] = (
+                f"Reduced result_limit to the configured ceiling of {limit}. "
+                "Use execute_cypher_query for the full list."
+            )
+        return response
+    except ReadQueryTimeout as e:
+        return timeout_error(e, query_type="dead_code")
     except Exception as e:
         debug_log(f"Error finding dead code: {str(e)}")
         return {"error": f"Failed to find dead code: {str(e)}"}
