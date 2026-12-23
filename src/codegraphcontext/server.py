@@ -120,20 +120,55 @@ def _limit_source_label(max_tokens: int, max_chars_direct: int, effective: int) 
     return f"MAX_PROMPT_CHARS ({effective} chars)"
 
 
+def _fit_find_code_snippets(payload: Any, budget: int, notice: str) -> Optional[str]:
+    """Preserve ranking, paths and row references when large bodies dominate (#412).
+
+    Only the local decoded copy is changed. If even the metadata will not fit,
+    let the usual size-checked preview handle it.
+    """
+    results = payload.get("results") if isinstance(payload, dict) else None
+    if not isinstance(results, dict):
+        return None
+    fields = [
+        (row, key, row[key])
+        for rows in results.values() if isinstance(rows, list)
+        for row in rows if isinstance(row, dict)
+        for key in ("source", "docstring") if isinstance(row.get(key), str) and row[key]
+    ]
+    if not fields:
+        return None
+
+    # Dropping whitespace alone may suffice, without losing any information.
+    if sum(len(value) for _, _, value in fields) <= budget:
+        compact = json.dumps(payload, separators=(",", ":"))
+        if len(compact) <= budget:
+            return compact
+    payload["truncated"] = True
+    payload["notice"] = notice
+    # Restrict the initial prefix before encoding. Escaped Unicode, quotes and
+    # newlines can cost several JSON characters for one source character.
+    width = budget // len(fields)
+    while True:
+        for row, key, original in fields:
+            if len(original) > width:
+                row[key + "_total_chars"] = len(original)
+                row[key] = original[:width]
+        text = json.dumps(payload, separators=(",", ":"))
+        if len(text) <= budget:
+            return text
+        if not width:
+            return None
+        width //= 2
+
+
 def _apply_response_token_limit(tool_name: str, text: str) -> str:
     """Truncate *text* to the configured budget and append a visible notice.
 
-    Reads two independent config knobs at call time so live changes are
-    respected without a server restart:
-
-    * ``MAX_TOOL_RESPONSE_TOKENS`` — token-based cap (4 chars/token)
-    * ``MAX_PROMPT_CHARS``         — direct character cap
-
-    The stricter non-zero value wins.  When both are 0 the text is returned
-    unchanged.  A structured warning is printed to stdout whenever truncation
-    fires so operators can trace oversized payloads.
+    The stricter nonzero global budget wins (four characters per estimated
+    token). For find_code, a separate budget also applies to source-heavy
+    results. Warnings go to stderr to keep the JSON-RPC stream clean.
     """
-    from .cli.config_manager import get_config_value
+    from .cli.config_manager import DEFAULT_CONFIG, get_config_value
 
     raw_tokens = get_config_value("MAX_TOOL_RESPONSE_TOKENS") or "0"
     try:
@@ -148,10 +183,22 @@ def _apply_response_token_limit(tool_name: str, text: str) -> str:
         max_chars_direct = 0
 
     max_chars = _effective_char_limit(max_tokens, max_chars_direct)
+    search_limit = 0
+    if tool_name == "find_code":
+        try:
+            search_limit = int(get_config_value("FIND_CODE_MAX_CHARS"))
+            if search_limit < 0:
+                raise ValueError
+        except (TypeError, ValueError):
+            search_limit = int(DEFAULT_CONFIG["FIND_CODE_MAX_CHARS"])
+    limit_search = search_limit > 0 and (not max_chars or search_limit < max_chars)
+    if limit_search:
+        max_chars = search_limit
     if max_chars <= 0 or len(text) <= max_chars:
         return text
 
-    label = _limit_source_label(max_tokens, max_chars_direct, max_chars)
+    label = (f"FIND_CODE_MAX_CHARS ({max_chars} chars)" if limit_search
+             else _limit_source_label(max_tokens, max_chars_direct, max_chars))
     notice = (
         f"[CGC] Response truncated: output exceeded {label} "
         f"for tool '{tool_name}'. "
@@ -167,7 +214,12 @@ def _apply_response_token_limit(tool_name: str, text: str) -> str:
     )
 
     try:
-        preview = json.dumps(json.loads(text), indent=2)
+        payload = json.loads(text)
+        if limit_search:
+            fitted = _fit_find_code_snippets(payload, max_chars, notice)
+            if fitted is not None:
+                return fitted
+        preview = json.dumps(payload, indent=2)
     except json.JSONDecodeError:
         preview = text
 

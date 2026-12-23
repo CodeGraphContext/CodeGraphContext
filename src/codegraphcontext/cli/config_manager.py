@@ -122,6 +122,7 @@ DEFAULT_CONFIG = {
     # When both MAX_TOOL_RESPONSE_TOKENS and MAX_PROMPT_CHARS are set, the
     # stricter (smaller) effective character budget wins.
     "MAX_PROMPT_CHARS": "0",
+    "FIND_CODE_MAX_CHARS": "24000",
     # JSON object mapping tool names to integer result-count limits.
     # Example: {"find_code": 20, "analyze_code_relationships": 10, "find_dead_code": 30}
     "TOOL_RESULT_LIMITS": "{}",
@@ -183,6 +184,7 @@ CONFIG_DESCRIPTIONS = {
     "SCIP_LOCAL_INDEXER_TIMEOUT_SECONDS": "Timeout in seconds for the local SCIP indexer subprocess (default 300). Raise it for large repositories whose indexer runs longer than 5 minutes; a value <= 0 or non-numeric falls back to 300.",
     "SKIP_EXTERNAL_RESOLUTION": "Skip resolution attempts for external library method calls (recommended for enterprise large Java/Spring codebases)",
     "MAX_TOOL_RESPONSE_TOKENS": "Maximum tokens per MCP tool response (0 = unlimited). Truncates oversized payloads and appends a notice.",
+    "FIND_CODE_MAX_CHARS": "Maximum serialized characters for MCP find_code (0 disables this tool-specific budget).",
     "MAX_PROMPT_CHARS": "Maximum characters per MCP tool response (0 = unlimited). When set alongside MAX_TOOL_RESPONSE_TOKENS the stricter limit wins. Truncated payloads receive a visible [CGC] notice and a stdout warning is emitted.",
     "TOOL_RESULT_LIMITS": "JSON object mapping tool names to max result counts, e.g. {\"find_code\": 20, \"analyze_code_relationships\": 10}. Missing keys use built-in defaults. Two special keys cap every list in any tool response: \"response_list\" (default 100) for envelope and row lists, and \"nested_list\" (default 20) for lists inside rows. A cut list gains a <key>_total sibling.",
     "TOOL_QUERY_TIMEOUTS": (
@@ -669,13 +671,13 @@ def validate_config_value(key: str, value: str) -> tuple[bool, Optional[str]]:
         except ValueError:
             return False, "MAX_TOOL_RESPONSE_TOKENS must be an integer (0 = unlimited)"
 
-    if key == "MAX_PROMPT_CHARS":
+    if key in {"MAX_PROMPT_CHARS", "FIND_CODE_MAX_CHARS"}:
         try:
             limit = int(value)
             if limit < 0:
-                return False, "MAX_PROMPT_CHARS must be 0 (unlimited) or a positive integer"
+                return False, f"{key} must be 0 (unlimited) or a positive integer"
         except ValueError:
-            return False, "MAX_PROMPT_CHARS must be an integer (0 = unlimited)"
+            return False, f"{key} must be an integer (0 = unlimited)"
 
     if key == "TOOL_RESULT_LIMITS":
         import json as _json
