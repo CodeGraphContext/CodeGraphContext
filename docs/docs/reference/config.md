@@ -224,7 +224,8 @@ CGC resolves configuration keys in the following hierarchical priority (highest 
 | Setting | Default | Behavior |
 | --- | --- | --- |
 | `MAX_TOOL_RESPONSE_TOKENS` | `0` | Approximate response budget, using four characters per token; `0` disables it. |
-| `MAX_PROMPT_CHARS` | `0` | Serialized character budget; the stricter nonzero response budget wins. |
+| `MAX_PROMPT_CHARS` | `0` | Serialized character budget. The stricter nonzero response budget wins. |
+| `FIND_CODE_MAX_CHARS` | `24000` | Character budget for serialized MCP `find_code` text. Set to `0` to disable only this limit. |
 | `TOOL_RESULT_LIMITS` | `{}` | JSON map of per-tool result-count limits and ceilings for supported relationship queries. Missing entries use tool defaults. Two special keys cap every list in every tool response: `response_list` (default `100`) for envelope and row lists, and `nested_list` (default `20`) for lists inside rows. Each named list that gets cut gains a `<key>_total` sibling holding its full length, and the response gets `truncated: true`. A tool, query type or per-call `result_limit` above `response_list` keeps its limit for its row list. `execute_cypher_query` results are not rewritten, because their row shape comes from the query. |
 | `TOOL_QUERY_TIMEOUTS` | `{}` | JSON map of per-statement read ceilings in seconds, enforced for Neo4j/Nornic/Relate. `0` disables an applicable ceiling. |
 
@@ -268,7 +269,13 @@ can match more than one source.
 per-source lists, a match already present there is represented by
 `{"ranked_results_index": 0}` for the first ranked match, and so on. Resolve
 these zero-based indexes against `ranked_results` to read the full rows.
-Other matches remain complete objects.
+Other matches remain objects. If `FIND_CODE_MAX_CHARS` is the binding limit,
+large JSON responses keep the match locations and shorten source and docstring
+fields first. A shortened field has a `source_total_chars` or
+`docstring_total_chars` count, and the response includes `truncated` and a notice.
+If the metadata alone is too large, the output uses the usual bounded preview.
+A stricter global budget still takes precedence. These settings limit serialized
+text, not the amount of data fetched from the database.
 
 Read-timeout resolution uses a tool-specific configured value, then a built-in tool ceiling where defined, then the configured `default`, then the general built-in ceiling. Output limits constrain serialized responses, not native query memory. See [operating notes](mcp-operating-notes.md#memory-response-limits-and-ownership).
 
