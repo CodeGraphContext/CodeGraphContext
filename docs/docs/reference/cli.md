@@ -174,7 +174,8 @@ cgc bundle inspect <file.cgc> [--json]
 cgc bundle verify <file.cgc>
 cgc bundle diff <before.cgc> <after.cgc> [--json]
 cgc bundle merge <first.cgc> <second.cgc> --output combined.cgc
-cgc bundle migrate <checkpoint.cgc> --from BACKEND --to BACKEND [--source-path PATH] [--target-path PATH]
+cgc bundle migrate <checkpoint.cgc> --from BACKEND --to BACKEND \
+  [--source-path PATH] [--target-path PATH] [--source-python PATH]
 
 # Shortcuts
 cgc export my-project.cgc --repo /path/to/project
@@ -187,7 +188,8 @@ Use `--yes` / `-y` with `--clear` to skip the destructive-import confirmation (r
 
 `bundle migrate` copies the entire indexed graph into an empty target and retains
 the export checkpoint. Embedded endpoints require explicit paths. Use
-`--source-python` when the source driver needs another interpreter. See
+`--source-python` to export with a Python executable that has CGC and the source
+driver installed. The target uses the interpreter running CGC. See
 [Migrate Between Backends](../guides/migrate-between-backends.md) for preparation,
 verification, and recovery.
 
