@@ -86,7 +86,7 @@ cgc analyze <subcommand> [args] [options]
 | `analyze callers <function>` | Direct callers of a function. |
 | `analyze calls <function>` | Direct callees of a function. |
 | `analyze chain <source> <target>` | Call paths between two symbols; depth and result limits apply. |
-| `analyze deps <module>` | Module import dependencies. |
+| `analyze deps <module>` | Module import dependencies. For a local JS/TS file, pass its name or path; `tsconfig.json` path aliases are not resolved. |
 | `analyze tree <class>` | Class inheritance tree. |
 | `analyze complexity [function-or-file]` | Stored complexity scores; `--threshold`, `--format text\|json\|csv`, and `--fail-on-violations` support CI gates. |
 | `analyze dead-code` | Functions without indexed callers, as candidates for review (with optional filters). |
