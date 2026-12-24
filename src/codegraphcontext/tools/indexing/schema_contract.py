@@ -54,7 +54,6 @@ RELATIONSHIP_TYPES = frozenset({
     "EMBEDS",
     # Spring DI semantic edges (#887)
     "INJECTS",
-    "EXPOSES_ENDPOINT",
     "PROVIDES_BEAN",
     # Build graph edges (#888)
     "MODULE_DEPENDS_ON",

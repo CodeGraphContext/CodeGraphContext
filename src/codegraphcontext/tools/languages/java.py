@@ -30,6 +30,18 @@ _SPRING_HTTP_MAPPINGS: Dict[str, Optional[str]] = {
 # Annotations that indicate dependency injection (#887)
 _SPRING_INJECT_ANNOTATIONS = frozenset({"Autowired", "Inject", "Resource"})
 
+_JAVA_NON_CLASS_RETURN_TYPES = frozenset({
+    "void", "boolean", "byte", "short", "int", "long", "float", "double", "char",
+})
+
+
+def _extract_bean_name(args_text: str, default_name: str) -> str:
+    """Extract explicit bean name from @Bean('name') / @Bean(name='name'), else default_name."""
+    if not args_text:
+        return default_name
+    match = re.search(r'(?:(?:name|value)\s*=\s*)?["\']([^"\']+)["\']', args_text)
+    return match.group(1) if match else default_name
+
 # ── ORM / Datasource annotation constants (#843) ─────────────────────────────
 
 # JPA / Hibernate class-level annotations that map a class to a DB table
@@ -235,8 +247,9 @@ class JavaTreeSitterParser:
                 elif capture_name == "calls":
                     parsed_calls = self._parse_calls(results, source_code, var_type_map)
 
-            # Spring injection extraction (#887) — needs tree + all types
+            # Spring injection & @Bean extraction (#887) — needs tree + all types
             spring_injections = self._extract_spring_injections(tree, path, parsed_classes + parsed_interfaces)
+            spring_bean_provisions = self._extract_spring_bean_provisions(tree, path, parsed_classes)
 
             # ORM / datasource mapping extraction (#843)
             orm_mappings = self._extract_orm_mappings(tree, path, parsed_classes + parsed_interfaces, parsed_functions)
@@ -251,6 +264,7 @@ class JavaTreeSitterParser:
                 "imports": parsed_imports,
                 "function_calls": parsed_calls,
                 "spring_injections": spring_injections,
+                "spring_bean_provisions": spring_bean_provisions,
                 "orm_mappings": orm_mappings,
                 "is_dependency": is_dependency,
                 "lang": self.language_name,
@@ -911,6 +925,56 @@ class JavaTreeSitterParser:
 
         _walk(tree.root_node)
         return injections
+
+    def _extract_spring_bean_provisions(
+        self,
+        tree: Any,
+        path: Path,
+        parsed_classes: List[Dict[str, Any]],
+    ) -> List[Dict[str, Any]]:
+        """Emit PROVIDES_BEAN records for @Bean methods inside @Configuration classes."""
+        config_ranges = [
+            (cls["line_number"], cls.get("end_line", 999999))
+            for cls in parsed_classes
+            if cls.get("spring_stereotype") == "CONFIGURATION"
+        ]
+        if not config_ranges:
+            return []
+
+        def _in_config_class(line: int) -> bool:
+            return any(start <= line <= end for start, end in config_ranges)
+
+        provisions: List[Dict[str, Any]] = []
+
+        def _walk(node: Any) -> None:
+            if node.type == "method_declaration":
+                method_line = node.start_point[0] + 1
+                if _in_config_class(method_line):
+                    bean_args = None
+                    for ann_name, ann_args in self._get_node_annotations(node):
+                        if ann_name == "Bean" or ann_name.endswith(".Bean"):
+                            bean_args = ann_args
+                            break
+                    if bean_args is not None:
+                        name_node = node.child_by_field_name("name")
+                        type_node = node.child_by_field_name("type")
+                        if name_node and type_node:
+                            raw_type = self._strip_generic(self._get_node_text(type_node))
+                            simple_type = raw_type.rstrip("[]").strip().split(".")[-1]
+                            if simple_type and simple_type not in _JAVA_NON_CLASS_RETURN_TYPES:
+                                func_name = self._get_node_text(name_node)
+                                provisions.append({
+                                    "provider_func": func_name,
+                                    "provider_path": str(path),
+                                    "provider_line": method_line,
+                                    "bean_class": simple_type,
+                                    "bean_name": _extract_bean_name(bean_args, func_name),
+                                })
+            for child in node.children:
+                _walk(child)
+
+        _walk(tree.root_node)
+        return provisions
 
     def _parse_imports(self, captures: list, source_code: str) -> list[dict]:
         imports = []

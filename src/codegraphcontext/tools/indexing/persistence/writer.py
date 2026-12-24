@@ -2081,6 +2081,30 @@ class GraphWriter:
         execute_write_operation(self.driver, backend, _work)
         info_logger("[SPRING] INJECTS edges written.")
 
+    def write_spring_bean_links(self, bean_batch: List[Dict[str, Any]]) -> None:
+        """Create PROVIDES_BEAN edges: @Bean Function -> target Class."""
+        if not bean_batch:
+            return
+        info_logger(f"[SPRING] Writing {len(bean_batch)} PROVIDES_BEAN edges...")
+        batch_size = 500
+        backend = get_backend_type(self.driver, self._db_manager)
+        def _work(session):
+            for i in range(0, len(bean_batch), batch_size):
+                batch = bean_batch[i : i + batch_size]
+                session.run(
+                    """
+                    UNWIND $batch AS row
+                    MATCH (fn:Function {name: row.provider_func, path: row.provider_path, line_number: row.provider_line})
+                    MATCH (bean_cls:Class {name: row.bean_class})
+                    MERGE (fn)-[r:PROVIDES_BEAN]->(bean_cls)
+                    SET r.bean_name = row.bean_name,
+                        r.confidence_label = 'EXTRACTED'
+                    """,
+                    batch=batch,
+                )
+        execute_write_operation(self.driver, backend, _work)
+        info_logger("[SPRING] PROVIDES_BEAN edges written.")
+
     def write_spring_endpoint_properties(self, endpoint_batch: List[Dict[str, Any]]) -> None:
         """Set http_method / http_path / transactional properties on Function nodes."""
         if not endpoint_batch:
