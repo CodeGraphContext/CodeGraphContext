@@ -1,0 +1,30 @@
+[build]
+  base = "website"
+  command = "npm run build"
+  publish = "dist"
+
+[build.environment]
+  NODE_VERSION = "22"
+  VITE_HOSTING_PROVIDER = "netlify"
+
+# Keep the existing Vercel API deployment during the frontend migration.
+# A direct SSE redirect avoids Netlify's 26-second proxy timeout. The endpoint
+# advertises its absolute Vercel messages URL, so the stream stays on Vercel.
+[[redirects]]
+  from = "/api/v1/mcp/sse"
+  to = "https://codegraphcontext.vercel.app/api/v1/mcp/sse"
+  status = 302
+  force = true
+
+# Use the provider alias, not cgc.codes, to avoid loops after a DNS cutover.
+[[redirects]]
+  from = "/api/*"
+  to = "https://codegraphcontext.vercel.app/api/:splat"
+  status = 200
+  force = true
+
+# Keep this last so API routes and static assets retain their own responses.
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
