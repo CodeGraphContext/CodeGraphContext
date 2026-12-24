@@ -63,7 +63,12 @@ try:
         for scope in (None, sys.argv[1]):
             deps = finder.find_module_dependencies(target, repo_path=scope)
             files = finder.analyze_code_relationships('find_importers', target, repo_path=scope)['results']
+            limited = finder.analyze_code_relationships('find_importers', target, repo_path=scope, result_limit=1)
             out[f'{target}|{bool(scope)}'] = {
+                'limited': len(limited['results']),
+                'limited_total': limited.get('results_total'),
+                'limited_truncated': limited['truncated'],
+                'limited_lower_bound': limited.get('results_total_is_lower_bound', False),
                 'deps': sorted([Path(r['importer_file_path']).name, r['import_line_number']] for r in deps['importers']),
                 'alongside': sorted({r['imported_module'] for r in deps['imports']}),
                 'files': sorted(r['file_name'] for r in files),
@@ -76,7 +81,7 @@ finally:
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("backend,module", [("kuzudb", "kuzu"), ("ladybugdb", "ladybug")])
+@pytest.mark.parametrize("backend,module", [("kuzudb", "kuzu"), ("ladybugdb", "ladybug"), ("relate", "relate")])
 def test_importers_of_a_local_js_file(tmp_path, backend, module):
     if importlib.util.find_spec(module) is None:
         pytest.skip(f"{module} unavailable")
@@ -104,6 +109,11 @@ def test_importers_of_a_local_js_file(tmp_path, backend, module):
             answer = answers[f"{target}|{scoped}"]
             assert answer["deps"] == expected, (target, scoped)
             assert answer["files"] == sorted({name for name, _ in expected}), (target, scoped)
+            total = len({name for name, _ in expected})
+            assert answer["limited"] == min(1, total), (target, scoped)
+            assert answer["limited_truncated"] == (total > 1), (target, scoped)
+            assert answer["limited_total"] == (total if total > 1 else None), (target, scoped)
+            assert answer["limited_lower_bound"] is False, (target, scoped)
     # `both.ts` reaches this target through one of its two namesake specifiers.
     admin = answers["src/admin/DashboardPage.ts|False"]
     assert admin["specifiers"] == ["./admin/DashboardPage"]

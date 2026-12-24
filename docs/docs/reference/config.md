@@ -237,8 +237,13 @@ The default row limit is 20 and the default ceiling for an override is 100.
 Set `TOOL_RESULT_LIMITS={"find_callers": 30, "find_callers_max": 80}` to change
 both for callers. The effective ceiling is at least as high as the configured
 default. When a request exceeds the ceiling, the response reports the original
-`result_limit_requested` and the applied `result_limit`. The serialized response
-budget still applies.
+`result_limit_requested` and the applied `result_limit`. When a one-hop page is
+truncated, the response also reports the exact `results_total` from a companion
+count query over the same scoped relation (no extra query runs when the page is
+complete). If that optional count fails, the page is preserved and
+`results_total_is_lower_bound` is true, indicating that `results_total` is
+a confirmed minimum rather than an exact count. The serialized response budget
+still applies.
 
 `module_deps` queries take no per-call `result_limit`. Their `importers` and
 `imports` lists are each cut at `TOOL_RESULT_LIMITS={"module_deps": N}` (default
