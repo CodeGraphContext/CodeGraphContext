@@ -1,4 +1,4 @@
-"""Only `&&`, `||` and `??` add a branch. Other binary operators do not."""
+"""Of the binary operators, only `&&`, `||` and `??` add a branch. JS/TS ternaries, cases and for...in/of do too."""
 
 import pytest
 
@@ -50,3 +50,32 @@ def test_only_logical_operators_add_complexity(tmp_path, language, filename, cod
     functions = TreeSitterParser(language).parse(path)["functions"]
 
     assert {f["name"]: f["cyclomatic_complexity"] for f in functions} == expected
+
+
+BRANCHES = """
+function pick(a) { return a ? 1 : 2; }
+function kind(n) {
+  switch (n) {
+    case 1: return "one";
+    case 2: return "two";
+    default: return "many";
+  }
+}
+function each(items) { for (const item of items) { item(); } }
+function keys(obj) { for (const key in obj) { key(); } }
+"""
+
+
+@pytest.mark.parametrize(
+    ("language", "filename"), [("javascript", "m.js"), ("typescript", "m.ts"), ("tsx", "m.tsx")]
+)
+def test_js_ternaries_cases_and_for_in_loops_add_complexity(tmp_path, language, filename):
+    path = tmp_path / filename
+    path.write_text(BRANCHES, encoding="utf-8")
+
+    functions = TreeSitterParser(language).parse(path)["functions"]
+
+    # A switch counts once and once more per case, as in C.
+    assert {f["name"]: f["cyclomatic_complexity"] for f in functions} == {
+        "pick": 2, "kind": 4, "each": 2, "keys": 2,
+    }
