@@ -128,6 +128,27 @@ precedence over all provider keys. Use only the WorldRouter key and unset
 `LITELLM_MODEL` to select it. AI queries send the question, graph schema and query
 results to the selected provider to generate and explain read-only Cypher queries.
 
+### Natural-language graph queries with Xindu
+
+The AI query feature can also use [Xindu](https://xindu.xyz), an OpenAI-compatible
+multi-model gateway. Create a key at [xindu.xyz](https://xindu.xyz) and set it
+before starting the server:
+
+```bash
+export XINDU_API_KEY="your-xindu-key"
+cgc visualize
+```
+
+The default endpoint is `https://xindu.xyz/v1` and the default model is
+`gpt-5.4-mini`. Available model IDs depend on your API-key group (`GET /v1/models`,
+see [xindu.xyz/docs](https://xindu.xyz/docs)); set `XINDU_API_BASE` or
+`XINDU_MODEL` to override them.
+
+Existing providers (`GEMINI_API_KEY`, `OPENAI_API_KEY`, `ATLASCLOUD_API_KEY`,
+`CHEAPER_INFERENCE_API_KEY`, `API_ROUTE_API_KEY`, `STANDARDCOMPUTE_API_KEY`,
+`RUNCRATE_API_KEY`, and `WORLDROUTER_API_KEY`) keep their priority over Xindu,
+and an explicit `LITELLM_MODEL` takes precedence over all provider keys.
+
 ---
 
 ## 3. Neo4j Browser Visualizations (Neo4j Backend Only)
