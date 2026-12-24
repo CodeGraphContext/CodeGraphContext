@@ -57,6 +57,13 @@
       "description": "Find paths from 'wrapper' to 'helper' with a bounded depth.",
       "tool": "analyze_code_relationships",
       "args": {"query_type": "call_chain", "target": "wrapper->helper", "context": "4", "repo_path": "/path/to/project"}
+    },
+    {
+      "id": "repository-map",
+      "title": "Map a repository around a focus",
+      "description": "Return a graph-ranked, token-budgeted overview of the repository centred on 'AuthService'.",
+      "tool": "get_repository_map",
+      "args": {"repo_path": "/path/to/project", "budget": 4000, "focus": "AuthService", "max_files": 15}
     }
   ],
   "cypher": [
