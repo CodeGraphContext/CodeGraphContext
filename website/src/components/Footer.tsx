@@ -203,6 +203,16 @@ const Footer = () => {
                   Issues
                 </a>
               </li>
+              <li>
+                <a
+                  href="https://github.com/CodeGraphContext/CodeGraphContext/blob/main/CODE_OF_CONDUCT.md"
+                  className="hover:text-white transition-colors"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Code of Conduct
+                </a>
+              </li>
             </ul>
           </div>
 
@@ -291,7 +301,29 @@ const Footer = () => {
         {/* Bottom Bar - Centered & Cohesive */}
         <div className="border-t border-white/10 mt-16 pt-8">
           <div className="flex flex-col md:flex-row justify-between items-center gap-6 text-xs text-gray-500 font-mono tracking-widest">
-            <p>© 2026 CodeGraphContext. Released under the MIT License.</p>
+            <div className="space-y-2 text-center md:text-left">
+              <p>
+                © 2026 CodeGraphContext. Released under the{" "}
+                <a
+                  href="https://github.com/CodeGraphContext/CodeGraphContext/blob/main/LICENSE"
+                  className="hover:text-white transition-colors"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  MIT License
+                </a>.
+              </p>
+              {import.meta.env.VITE_HOSTING_PROVIDER === "netlify" && (
+                <a
+                  href="https://www.netlify.com/"
+                  className="inline-block hover:text-white transition-colors"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  This site is powered by Netlify
+                </a>
+              )}
+            </div>
 
             <div className="flex items-center gap-6 text-center md:text-left">
               {version && (

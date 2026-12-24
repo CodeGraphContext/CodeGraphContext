@@ -17,6 +17,40 @@ npm run test:summary
 
 Vite emits `dist/`. `scripts/sync_viz_dist.sh` at the repository root copies a built website into the Python package's visualization assets when preparing that bundle. See [updating docs and website](../docs/UPDATING_DOCS.md) for checks and deployment behavior.
 
+## Netlify deployment
+
+Import this repository into Netlify. The root `netlify.toml` sets the base
+directory to `website`, build command to `npm run build`, publish directory to
+`dist`, and Node version to 22. It also enables the Netlify attribution in the
+footer through `VITE_HOSTING_PROVIDER=netlify`; builds on other hosts do not show
+that attribution. The footer links the project's MIT license and Code of Conduct.
+
+This is a staged **frontend** migration. `/api/*` is proxied to the existing
+`https://codegraphcontext.vercel.app` deployment, which must remain available
+with its current server environment variables. The Vercel alias is intentional:
+proxying to `cgc.codes` would loop once that domain points to Netlify. The MCP SSE
+GET endpoint instead uses a temporary 302 redirect to Vercel to
+avoid Netlify's 26-second proxy timeout. Other API requests remain subject to
+that timeout. Migrating the handlers in `api/` is separate work before retiring
+Vercel.
+
+Copy the existing **public browser configuration** (`VITE_SUPABASE_URL` and
+`VITE_SUPABASE_ANON_KEY`) into Netlify's build environment to retain newsletter
+availability and the same realtime service. Keep server secrets such as
+`GITHUB_TOKEN` and `HF_ADMIN_WRITE_TOKEN` on the Vercel API deployment; do not put
+them into `VITE_*` variables. If `BUNDLE_TRIGGER_ALLOWED_ORIGINS` is configured
+on the API, add the Netlify site's exact origin there before testing triggers.
+
+Verify the generated `*.netlify.app` URL before changing DNS: open `/`, refresh
+`/explore` and `/contributing` directly, check a static asset, fetch
+`/api/bundles`, and compare `/api/v1/query` validation with the existing site.
+Check the MCP SSE redirect/stream and newsletter configuration separately. For
+the Open Source plan review, provide this live Netlify URL and ensure the site
+meets [Netlify's Open Source policy](https://www.netlify.com/legal/open-source-policy/).
+Moving `cgc.codes` is optional for that initial review and should happen only
+after the Netlify deployment is verified. Keep the Vercel API deployment active
+after the DNS change.
+
 ## Content and indexing modes
 
 - `src/pages/Index.tsx`: landing page composition.
