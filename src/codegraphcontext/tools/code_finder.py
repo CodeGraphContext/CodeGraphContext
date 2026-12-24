@@ -4,6 +4,7 @@ import logging
 import re
 from collections import Counter
 from contextvars import ContextVar
+from functools import lru_cache
 
 from typing import Any, Dict, List, Literal, Optional, Tuple, TYPE_CHECKING
 from pathlib import Path
@@ -957,6 +958,66 @@ class CodeFinder:
                 row.pop("call_args_key", None)
             return results
     
+    def _local_js_imports(self, session, target: str, repo_path: Optional[str]) -> List[str]:
+        """``importer path|specifier`` of each relative JS/TS import that reaches the file ``target`` names.
+
+        The graph keeps a JS/TS specifier as written ('./pages/Home'), so it never equals
+        the file's own name or path. Resolving it per query, instead of storing the result,
+        means that adding or moving a file cannot leave a stale link.
+
+        shortcut: relative specifiers only, tsconfig ``paths`` aliases ('@/pages/Home') need the
+        project's config; add them here once it is indexed.
+        """
+        from .indexing.resolution.javascript_import_targets import EXTENSIONS, JavascriptImportTargets
+        from .indexing.resolution.python_import_targets import _resolved_posix
+
+        def importable_names(path: str) -> List[str]:
+            """The path itself, without its extension, and its directory for an index file."""
+            stem = next((path[:-len(ext)] for ext in (*EXTENSIONS, ".vue", ".svelte") if path.endswith(ext)), path)
+            return [path, stem] + ([stem[:-len("/index")]] if stem.endswith("/index") else [])
+
+        if target.startswith("."):
+            return []  # a specifier as written, which the Module name already matches
+        target = "/" + Path(target).as_posix().strip("/")
+        name = importable_names(target)[-1].rpartition("/")[2]
+        if not name:
+            return []
+
+        # Every file sharing the name, so that a specifier picks between Home.ts and Home/index.ts.
+        repo_filter = "AND file.path STARTS WITH $repo_path" if repo_path else ""
+        paths = [row["path"] for row in session.run(f"""
+            MATCH (file:File)
+            WHERE (file.path ENDS WITH $whole_name OR file.path CONTAINS $file_stem OR file.path CONTAINS $index_file) {repo_filter}
+            RETURN file.path as path
+        """, whole_name=f"/{name}", file_stem=f"/{name}.", index_file=f"/{name}/index.", repo_path=repo_path).data()]
+        targets = {path for path in paths if any(n.endswith(target) for n in importable_names(path))}
+        if not targets:
+            return []
+
+        # './Home', './Home.js', './Home/index'; an index file is also '.', '..' or './index' from nearby.
+        index_filter = ""
+        if any(len(importable_names(path)) == 3 for path in targets):
+            index_filter = "OR module.name ENDS WITH '.' OR module.name ENDS WITH './' OR module.name CONTAINS './index'"
+        rows = session.run(f"""
+            MATCH (file:File)-[:IMPORTS]->(module:Module)
+            WHERE module.name STARTS WITH '.' AND (module.name CONTAINS $name {index_filter}) {repo_filter}
+            RETURN DISTINCT file.path as path, module.name as specifier
+        """, name=f"/{name}", repo_path=repo_path).data()
+        # Only the path matters to module(); the language just admits the file.
+        resolver = JavascriptImportTargets({"path": path, "lang": "typescript"} for path in paths)
+        reached = {_resolved_posix(path) for path in targets}
+
+        @lru_cache(maxsize=None)
+        def reaches_target(directory: str, specifier: str) -> bool:
+            # Sibling files resolve a specifier alike; a shared module can have thousands of importers.
+            return resolver.module(f"{directory}/_", specifier) in reached
+
+        return [
+            f"{row['path']}|{row['specifier']}" for row in rows
+            if row["path"].endswith((*EXTENSIONS, ".vue", ".svelte"))
+            and reaches_target(row["path"].rpartition("/")[0], row["specifier"])
+        ]
+
     def who_imports_module(self, module_name: str, repo_path: Optional[str] = None, limit: Optional[int] = None) -> List[Dict]:
         """Find what files import a specific module using IMPORTS relationships"""
         repo_path = self._repo_path_prefix(repo_path)
@@ -964,11 +1025,15 @@ class CodeFinder:
             repo_filter = "AND file.path STARTS WITH $repo_path" if repo_path else ""
             limit_clause = "LIMIT $limit" if limit is not None else ""
             params = {"module_name": module_name, "repo_path": repo_path}
+            local_filter = ""
+            if local_imports := self._local_js_imports(session, module_name, repo_path):
+                local_filter = "OR (file.path + '|' + module.name) IN $local_imports"
+                params["local_imports"] = local_imports
             if limit is not None:
                 params["limit"] = limit
             result = session.run(f"""
                 MATCH (file:File)-[imp:IMPORTS]->(module:Module)
-                WHERE (module.name = $module_name OR module.full_import_name CONTAINS $module_name) {repo_filter}
+                WHERE (module.name = $module_name OR module.full_import_name CONTAINS $module_name {local_filter}) {repo_filter}
                 OPTIONAL MATCH (repo:Repository)-[:CONTAINS]->(file)
                 WITH file, repo, COLLECT({{
                     imported_module: module.name,
@@ -1406,13 +1471,19 @@ class CodeFinder:
         with self.driver.session() as session:
             repo_filter = "AND file.path STARTS WITH $repo_path" if repo_path else ""
             backend = getattr(self.db_manager, "get_backend_type", lambda: "")()
+            params = {"module_name": module_name, "repo_path": repo_path, "limit": limit + 1}
+            local_filter = local_target_filter = ""
+            if local_imports := self._local_js_imports(session, module_name, repo_path):
+                local_filter = "OR (file.path + '|' + module.name) IN $local_imports"
+                local_target_filter = "OR (file.path + '|' + target_module.name) IN $local_imports"
+                params["local_imports"] = local_imports
 
             # KuzuDB is stricter about OPTIONAL MATCH variable scoping, and nested
             # repository ownership is already represented in the file path.
             if backend == "kuzudb":
                 importers_result = session.run(f"""
                     MATCH (file:File)-[imp:IMPORTS]->(module:Module)
-                    WHERE (module.name = $module_name OR module.full_import_name CONTAINS $module_name) {repo_filter}
+                    WHERE (module.name = $module_name OR module.full_import_name CONTAINS $module_name {local_filter}) {repo_filter}
                     RETURN DISTINCT
                         file.path as importer_file_path,
                         imp.line_number as import_line_number,
@@ -1420,11 +1491,11 @@ class CodeFinder:
                         '' as repository_name
                     ORDER BY file_is_dependency ASC, importer_file_path, import_line_number
                     LIMIT $limit
-                """, module_name=module_name, repo_path=repo_path, limit=limit + 1)
+                """, **params)
 
                 imports_result = session.run(f"""
                     MATCH (file:File)-[:IMPORTS]->(target_module:Module)
-                    WHERE (target_module.name = $module_name OR target_module.full_import_name CONTAINS $module_name) {repo_filter}
+                    WHERE (target_module.name = $module_name OR target_module.full_import_name CONTAINS $module_name {local_target_filter}) {repo_filter}
                     WITH file, target_module
                     MATCH (file)-[imp:IMPORTS]->(other_module:Module)
                     WHERE other_module.name <> target_module.name
@@ -1433,14 +1504,14 @@ class CodeFinder:
                         imp.alias as import_alias
                     ORDER BY imported_module, import_alias
                     LIMIT $limit
-                """, module_name=module_name, repo_path=repo_path, limit=limit + 1)
+                """, **params)
 
                 return cut(importers_result.data(), imports_result.data())
 
             # Find files that import this module (who imports this module)
             importers_result = session.run(f"""
-                MATCH (file:File)-[imp:IMPORTS]->(module:Module {{name: $module_name}})
-                WHERE 1=1 {repo_filter}
+                MATCH (file:File)-[imp:IMPORTS]->(module:Module)
+                WHERE (module.name = $module_name {local_filter}) {repo_filter}
                 OPTIONAL MATCH (repo:Repository)-[:CONTAINS]->(file)
                 RETURN DISTINCT
                     file.path as importer_file_path,
@@ -1449,20 +1520,21 @@ class CodeFinder:
                     repo.name as repository_name
                 ORDER BY file_is_dependency ASC, importer_file_path, import_line_number, repository_name
                 LIMIT $limit
-            """, module_name=module_name, repo_path=repo_path, limit=limit + 1)
+            """, **params)
             
             # Find modules that are imported by files that also import the target module
             # This helps understand what this module is typically used with
             imports_result = session.run(f"""
-                MATCH (file:File)-[:IMPORTS]->(target_module:Module {{name: $module_name}})
+                MATCH (file:File)-[:IMPORTS]->(target_module:Module)
+                WHERE (target_module.name = $module_name {local_target_filter}) {repo_filter}
                 MATCH (file)-[imp:IMPORTS]->(other_module:Module)
-                WHERE other_module <> target_module {repo_filter}
+                WHERE other_module <> target_module
                 RETURN DISTINCT
                     other_module.name as imported_module,
                     imp.alias as import_alias
                 ORDER BY imported_module, import_alias
                 LIMIT $limit
-            """, module_name=module_name, repo_path=repo_path, limit=limit + 1)
+            """, **params)
             
             return cut(importers_result.data(), imports_result.data())
     
