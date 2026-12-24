@@ -62,6 +62,7 @@ codegraph_viz.html
 Temp
 tests_sample
 .vercel
+.netlify/
 .env*.local
 STATUS.md
 visualizations/
