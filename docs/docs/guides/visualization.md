@@ -128,6 +128,27 @@ precedence over all provider keys. Use only the WorldRouter key and unset
 `LITELLM_MODEL` to select it. AI queries send the question, graph schema and query
 results to the selected provider to generate and explain read-only Cypher queries.
 
+### Natural-language graph queries with AIGROW
+
+The AI query feature can also use [AIGROW](https://aigrow.gg/ai-api), an
+OpenAI-compatible gateway for Claude, GPT, Gemini and other models. Create a key at
+[aigrow.gg/dashboard/api](https://aigrow.gg/dashboard/api) and set it before starting
+the server:
+
+```bash
+export AIGROW_API_KEY="your-aigrow-key"
+cgc visualize
+```
+
+The default endpoint is `https://aigrow.gg/v1` and the default model is
+`claude-haiku-5.5`. Set `AIGROW_API_BASE` or `AIGROW_MODEL` to override them. Model IDs
+have no vendor prefix; see the [model list](https://aigrow.gg/v1/models).
+
+Every other provider key keeps its priority over AIGROW, and an explicit
+`LITELLM_MODEL` takes precedence over all provider keys. Use only the AIGROW key and
+unset `LITELLM_MODEL` to select it. AI queries send the question, graph schema and
+query results to the selected provider to generate and explain read-only Cypher queries.
+
 ---
 
 ## 3. Neo4j Browser Visualizations (Neo4j Backend Only)
