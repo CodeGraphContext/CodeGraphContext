@@ -207,8 +207,8 @@ class JavascriptTreeSitterParser:
         from codegraphcontext.tools.indexing.constants import MAX_AST_DEPTH
         # JS specific complexity nodes
         complexity_nodes = {
-            "if_statement", "for_statement", "while_statement", "do_statement",
-            "switch_statement", "case_statement", "conditional_expression",
+            "if_statement", "for_statement", "for_in_statement", "while_statement",
+            "do_statement", "switch_statement", "switch_case", "ternary_expression",
             "logical_expression", "catch_clause"
         }
         count = 1
