@@ -12,6 +12,7 @@
 - 🇮🇳 [தமிழ்](docs/translations/README.ta.md)
 - 🇮🇳 [हिन्दी](docs/translations/README.hi.md)
 - 🇪🇸 [Español (parcial)](./docs/translations/README.es.md)
+- 🇧🇷 [Português (Brasil)](docs/translations/README.pt-BR.md)
 
 🌍 **Help translate CodeGraphContext to your language by raising an issue & PR on [GitHub Issues](https://github.com/CodeGraphContext/CodeGraphContext/issues)!**
 
