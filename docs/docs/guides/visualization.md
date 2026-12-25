@@ -128,6 +128,31 @@ precedence over all provider keys. Use only the WorldRouter key and unset
 `LITELLM_MODEL` to select it. AI queries send the question, graph schema and query
 results to the selected provider to generate and explain read-only Cypher queries.
 
+### Natural-language graph queries with Sidehop
+
+The AI query feature can also use [Sidehop](https://sidehop.com/),
+an OpenAI-compatible API for open and uncensored models.
+Create a key at [sidehop.com/dashboard/settings/keys](https://sidehop.com/dashboard/settings/keys/)
+and set it before starting the server:
+
+```bash
+export SIDEHOP_API_KEY="your-sidehop-key"
+cgc visualize
+```
+
+The default endpoint is `https://api.sidehop.com/v1` and the default model is
+`deepseek-v4.1-flash-1214`. Set `SIDEHOP_API_BASE` or `SIDEHOP_MODEL` to override
+them, for example `SIDEHOP_MODEL=glm-5.3` or
+`SIDEHOP_MODEL=deepseek-v4.1-flash-1214-uncensored`. See the
+[model list](https://sidehop.com/models/).
+
+Gemini, OpenAI, Atlas Cloud, Cheaper Inference, API Route, Standard Compute,
+Runcrate and WorldRouter keep their priority over Sidehop. An explicit
+`LITELLM_MODEL` takes precedence over all provider keys. Use only the Sidehop key
+and unset `LITELLM_MODEL` to select it. AI queries send the question, graph schema
+and query results to the selected provider to generate and explain read-only Cypher
+queries.
+
 ---
 
 ## 3. Neo4j Browser Visualizations (Neo4j Backend Only)
