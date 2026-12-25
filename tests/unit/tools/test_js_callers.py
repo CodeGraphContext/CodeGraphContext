@@ -78,3 +78,17 @@ def test_a_dynamic_import_in_a_function_without_a_node(tmp_path):
     outside = "export const routes = [\n  { component: () => import('./lib.ts') },\n]\n"
     assert _callers(tmp_path, source) == {("routes", "lib.ts")}
     assert _callers(tmp_path, outside) == set()
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "((...args) => { load() }) as Run",
+        "(async (a, b) => { load() }) satisfies Run",
+        "(function (a) { load() }) as unknown as Run",
+        "(a => { load() }) as Run",
+    ],
+)
+def test_a_function_with_a_cast(tmp_path, value):
+    source = f"import {{ load }} from './lib'\ntype Run = any\nexport const run = {value}\nrun(1)\n"
+    assert _callers(tmp_path, source) == {("run", "load"), (None, "run")}

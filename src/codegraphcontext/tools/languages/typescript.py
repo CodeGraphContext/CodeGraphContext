@@ -48,6 +48,8 @@ TS_QUERIES = {
             ) @function_node
         )
 
+        (parenthesized_expression [(arrow_function) (function_expression)] @cast_function)
+
         (method_definition
             name: (property_identifier) @name
             parameters: (formal_parameters) @params
@@ -119,6 +121,18 @@ TS_QUERIES = {
 def is_typescript_file(path: Path) -> bool:
     return path.suffix in {".ts", ".tsx", ".d.ts"}
 
+_CASTS = ("as_expression", "satisfies_expression")
+
+
+def _outside_cast(function):
+    """What holds *function*, without a cast around it: the declarator in `const f = ((…) => …) as Type`."""
+    holder = function.parent
+    if holder and holder.type == "parenthesized_expression" and holder.parent and holder.parent.type in _CASTS:
+        while holder.type == "parenthesized_expression" or holder.type in _CASTS:
+            holder = holder.parent
+    return holder
+
+
 class TypescriptTreeSitterParser:
     """A TypeScript-specific parser using tree-sitter, encapsulating language-specific logic."""
 
@@ -137,19 +151,20 @@ class TypescriptTreeSitterParser:
             if curr.type in types:
                 name_node = curr.child_by_field_name('name')
                 if not name_node and curr.type in ('function_expression', 'arrow_function', 'generator_function'):
+                    holder = _outside_cast(curr)
                     # Try to find name from variable declaration
-                    if curr.parent and curr.parent.type == 'variable_declarator':
-                        name_node = curr.parent.child_by_field_name('name')
-                    elif curr.parent and curr.parent.type == 'assignment_expression':
-                        left = curr.parent.child_by_field_name('left')
+                    if holder and holder.type == 'variable_declarator':
+                        name_node = holder.child_by_field_name('name')
+                    elif holder and holder.type == 'assignment_expression':
+                        left = holder.child_by_field_name('left')
                         if left and left.type == 'member_expression':
                             name_node = left.child_by_field_name('property') or left
                         else:
                             name_node = left
-                    elif curr.parent and curr.parent.type == 'pair': # property: function
-                        name_node = curr.parent.child_by_field_name('key')
-                    elif curr.parent and curr.parent.type in ('public_field_definition', 'field_definition', 'property_definition'):
-                        name_node = curr.parent.child_by_field_name('name') or curr.parent.child_by_field_name('property')
+                    elif holder and holder.type == 'pair': # property: function
+                        name_node = holder.child_by_field_name('key')
+                    elif holder and holder.type in ('public_field_definition', 'field_definition', 'property_definition'):
+                        name_node = holder.child_by_field_name('name') or holder.child_by_field_name('property')
 
                 if name_node:
                     name_text = self._get_node_text(name_node)
@@ -284,6 +299,14 @@ class TypescriptTreeSitterParser:
         for node, capture_name in execute_query(self.language, query_str, root_node):
             if capture_name == 'function_node':
                 _bucket_for(node)
+            elif capture_name == 'cast_function':
+                holder = _outside_cast(node)
+                declared = holder.child_by_field_name('name') if holder.type == 'variable_declarator' else None
+                if declared and declared.type == 'identifier':
+                    b = _bucket_for(node)
+                    b['name'] = self._get_node_text(declared)
+                    b['params'] = node.child_by_field_name('parameters')
+                    b['single_param'] = node.child_by_field_name('parameter')
             elif capture_name == 'name':
                 fn = _fn_for_name(node)
                 if fn:
@@ -724,6 +747,8 @@ def pre_scan_typescript(files: list[Path], parser_wrapper) -> dict:
                             name_node = node.child_by_field_name('name')
                             value_node = node.child_by_field_name('value')
                             if name_node and value_node:
+                                while value_node.type in ('parenthesized_expression', *_CASTS) and value_node.named_children:
+                                    value_node = value_node.named_children[0]
                                 if value_node.type in ('function', 'function_expression', 'arrow_function', 'generator_function'):
                                     name = name_node.text.decode('utf-8')
                         
