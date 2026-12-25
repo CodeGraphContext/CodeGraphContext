@@ -13,6 +13,7 @@ from ....utils.debug_log import info_logger
 from .commonjs_targets import CommonjsTargets
 from .java_targets import JavaTargets
 from .cpp_types import CppTypes
+from .go_calls import GoCalls
 from .javascript_import_targets import JS_FAMILY, JavascriptImportTargets
 from .js_runtime_globals import JS_RUNTIME_GLOBALS, js_import_rebound, js_module_bound_names, js_nested_function_visible
 # the path helpers live in the Python import-target layer (standard library only)
@@ -2476,6 +2477,8 @@ def build_function_call_groups(
     for fd in all_file_data:
         caller_fp = _resolved_posix(fd["path"])
         caller_site_lang = detect_lang_from_path(caller_fp)
+        if caller_site_lang == "go":  # see GoCalls
+            continue
         for call in fd.get("function_calls", []):
             callee_name = call.get("name")
             if not callee_name:
@@ -2545,6 +2548,7 @@ def build_function_call_groups(
     py_targets: Optional[PythonImportTargets] = None
     py_receivers: Optional[PythonReceiverTypes] = None
     java_targets = JavaTargets(all_file_data)
+    go_calls: Optional[GoCalls] = None
     cpp_types: Optional[CppTypes] = None
 
     for idx, file_data in enumerate(all_file_data):
@@ -3104,6 +3108,18 @@ def build_function_call_groups(
                     if fn.get("name") == fn_name
                 ]
             return matches[0] if len(matches) == 1 else None
+
+        if caller_lang == "go":
+            if go_calls is None:
+                go_calls = GoCalls(all_file_data)
+            for call in file_data.get("function_calls", []):
+                for edge in go_calls.edges(file_data, call, diagnostics):
+                    tier = edge["resolution_tier"]
+                    edge["confidence"] = _TIER_CONFIDENCE[tier]
+                    edge["confidence_label"] = _confidence_label(tier, False)
+                    edge["exact_target"] = True
+                    resolved_calls.append(edge)
+            continue
 
         for call in file_data.get("function_calls", []):
             if caller_lang == "java" and "java_scopes" in file_data and "java_call" in call:
