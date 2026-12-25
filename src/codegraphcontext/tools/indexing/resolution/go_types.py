@@ -5,18 +5,20 @@
 is given a type step by step, over all files of the run, the way the Go type checker does it: the
 variable, its struct field, promoted through embedded structs, and the method of that type. A type
 that cannot be told (it comes from a package that is not indexed, for example) makes no target:
-a call has the right edge or none.
+a call has the right edge or none. Calls through an interface are the matter of `go_interfaces.py`.
 
 Types here are tuples like the recorded ones, with the names resolved:
 
     ("named", _Type, (argument, ...))  ("basic", name)  ("tparam", _File, index)
-    ("ptr", T) ("slice", T) ("array", T) ("chan", T) ("map", K, V)
+    ("ptr", T) ("slice", T) ("map", K, V) ("chan", T, direction)
+    ("array", T, length)   a number, or ("untold", ...) for one that is not known, equal only if it is the same constant
     ("func", (parameter, ...), (result, ...), is variadic)
     ("struct", recorded type, _File, environment)  ("iface", recorded type, _File, environment)
 
 An environment maps a type parameter, (_File, index), to its argument. None is an unknown type.
 An expression may also be a ("package", _Package), a ("type", T), a ("tuple", (T, ...)), an
-("untyped", name) constant, a ("builtin", name) or a ("function", _Function, environment).
+("untyped", name) constant, a ("builtin", name), a ("function", _Function, environment) or a method of an
+interface, ("interface", func type, iface type); the one of `error` has no iface type.
 """
 
 from __future__ import annotations
@@ -28,6 +30,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, FrozenSet, List, NamedTuple, Optional, Tuple
 
+from ...languages.go_type_facts import calculated
 from ...languages.packed import unpack
 from .go_build import GoBuild
 from .go_packages import GoPackages
@@ -59,6 +62,7 @@ class _File:
         self.is_test = path.endswith("_test.go")
         self.build = GoBuild(path, self.facts.get("build"))
         imports = [(imp.get("alias"), imp["source"]) for imp in data.get("imports") or () if imp.get("source")]
+        self.sources = [source for _, source in imports]
         self.imports = [(alias, source) for alias, source in imports if alias not in (".", "_")]
         self.dots = [source for alias, source in imports if alias == "."]
         self.scope: Optional[Dict[str, Optional["_Package"]]] = None
@@ -82,6 +86,7 @@ class _Function(NamedTuple):
     signature: tuple
     line: int
     receiver: Optional[str]
+    by_pointer: bool = False  # `func (t *T)`: a T that is not addressable does not have it
 
 
 class _Package:
@@ -93,6 +98,8 @@ class _Package:
         self.functions: Dict[str, List[_Function]] = defaultdict(list)
         self.methods: Dict[Tuple[str, str], List[_Function]] = defaultdict(list)
         self.values: Dict[str, List[Tuple[_File, int]]] = defaultdict(list)
+        self.constants: Dict[str, List[Tuple[_File, Any]]] = defaultdict(list)
+        self.names: set = set()  # of all but the methods
 
     def add(self, file: _File) -> None:
         file.package = self
@@ -103,10 +110,13 @@ class _Package:
         for name, (tparams, signature, line) in declared.get("funcs", {}).items():
             self.functions[name].append(_Function(name, file, tparams, signature, line, None))
         for receiver, methods in declared.get("methods", {}).items():
-            for name, (tparams, signature, line) in methods.items():
-                self.methods[(receiver, name)].append(_Function(name, file, tparams, signature, line, receiver))
-        for name, index in declared.get("values", {}).items():
-            self.values[name].append((file, index))
+            for name, (tparams, signature, line, by_pointer) in methods.items():
+                self.methods[(receiver, name)].append(_Function(name, file, tparams, signature, line, receiver, by_pointer))
+        for table in ("types", "funcs", "values"):
+            self.names.update(declared.get(table, ()))
+        for table in ("values", "constants"):
+            for name, value in declared.get(table, {}).items():
+                getattr(self, table)[name].append((file, value))
 
     def settle(self) -> None:
         """Gives the methods declared on `type Impl = impl` to impl, for every twin of Impl that is an alias."""
@@ -121,6 +131,23 @@ class _Package:
                         names.add(base[2])
                         queue.append(base[2])
                         self.methods[(base[2], name)].extend(declared)
+
+
+# What the constants of a package are made with. One that declares such a name itself means something else by it.
+_OF_CONSTANTS = frozenset("iota int int8 int16 int32 int64 uint uint8 uint16 uint32 uint64 uintptr byte rune".split())
+_NO_VERSION = re.compile(r"(?:/v\d+|\.v\d+)$")
+
+
+def source_of(qualifier: str, file: _File) -> str:
+    """The import path of a package that is not indexed, whose name only its path hints at: `go-memdb` for `memdb`."""
+    likely = qualifier
+    for alias, source in file.imports:
+        last = alias or _NO_VERSION.sub("", source).rpartition("/")[2]
+        if last == qualifier or not alias and source.rpartition("/")[2] == qualifier:  # k8s.io/api/core/v1
+            return source
+        if not alias and qualifier in last.replace("-", "").replace("_", ""):
+            likely = source
+    return likely
 
 
 def _once(level: List[tuple]) -> List[tuple]:
@@ -159,6 +186,7 @@ class GoTypes:
         self._import_paths: Optional[Dict[str, str]] = None
         self._caller = GoBuild("", None)  # of the file whose call is resolved; what is known is so for its tags
         self._variables: Dict[Tuple[_File, int, FrozenSet[str]], Any] = {}
+        self._numbers: Dict[Tuple[_File, Any, FrozenSet[str]], Optional[int]] = {}  # of constants
         self._depth = self._type_depth = 0
         self._open: set = set()  # variables whose type is being told, and aliases
         self._cycles = 0
@@ -355,7 +383,7 @@ class GoTypes:
         candidates = getattr(package, table).get(name) if package else None
         if not candidates:
             return None
-        file_of = (lambda c: c[0]) if table == "values" else (lambda c: c.file)
+        file_of = (lambda c: c[0]) if table in ("values", "constants") else (lambda c: c.file)
         if not (file.is_test and file.directory == package.directory):
             candidates = [c for c in candidates if not file_of(c).is_test]
         if len(candidates) > 1:
@@ -393,8 +421,12 @@ class GoTypes:
         if kind == "tparam":
             key = (file, declared[1])
             return env[key] if key in env else ("tparam", file, declared[1])
-        if kind in ("ptr", "slice", "array", "chan"):
+        if kind in ("ptr", "slice"):
             return kind, self._type(declared[1], file, env)
+        if kind == "chan":
+            return kind, self._type(declared[1], file, env), declared[2]
+        if kind == "array":
+            return kind, self._type(declared[1], file, env), self._length(declared[2], file)
         if kind == "map":
             return kind, self._type(declared[1], file, env), self._type(declared[2], file, env)
         if kind == "func":
@@ -411,6 +443,37 @@ class GoTypes:
         if kind in ("struct", "iface"):
             return kind, declared, file, env
         return None
+
+    def _length(self, constant: Any, file: _File) -> Any:
+        """The length of an array: a number, or ("untold", ...), which tells what is the same constant."""
+        length = self._integer(constant, file)
+        if length is not None or not constant or constant[0] not in ("id", "sel", "local"):
+            return ("untold",) if length is None else length
+        if constant[0] == "local":
+            return "untold", file, constant[1]
+        if constant[0] == "id":
+            return "untold", file.package, constant[1]
+        return "untold", self._import_scope(file).get(constant[1]) or source_of(constant[1], file), constant[2]
+
+    def _integer(self, constant: Any, file: _File) -> Optional[int]:
+        """The value of a recorded constant. Each one is told once: `B = A + A`, `C = B + B` and so on."""
+        if constant is None or isinstance(constant, int):
+            return constant
+        if len(constant) == 3 and constant[0] != "sel":
+            left, right = self._integer(constant[1], file), self._integer(constant[2], file)
+            return None if left is None or right is None else calculated(constant[0], left, right)
+        key = file, constant, self._caller.tags
+        if key not in self._numbers:
+            self._numbers[key] = None  # `const A = A`
+            if constant[0] == "local":
+                found = file, file.declared["local_constants"].get(constant[1])
+            elif constant[0] == "id":
+                found = self._in_scope("constants", constant[1], file)
+            else:
+                found = self._declared("constants", constant[2], self._import_scope(file).get(constant[1]), file)
+            if found and _OF_CONSTANTS.isdisjoint(found[0].package.names):
+                self._numbers[key] = self._integer(found[1], found[0])
+        return self._numbers[key]
 
     def _named(self, declared: tuple, arguments: tuple, file: _File):
         found = self._declaration_of_type(declared, file)
@@ -454,6 +517,9 @@ class GoTypes:
 
     def _constraint(self, type_):
         """The interface that constrains a type parameter."""
+        return self._underlying(self._declared_constraint(type_))
+
+    def _declared_constraint(self, type_):
         _, file, index = type_
         declared, env = self.body(file)["tparams"][index][1], {}
         if declared and declared[0] == "of":  # a type parameter of the receiver
@@ -463,7 +529,7 @@ class GoTypes:
                 return None
             env = {(named.file, own): ("tparam", file, index - position + at) for at, own in enumerate(named.tparams)}
             declared, file = self.body(named.file)["tparams"][named.tparams[position]][1], named.file
-        return self._underlying(self._type(declared, file, env))
+        return self._type(declared, file, env)
 
     def _core(self, type_):
         """The underlying type, for a type parameter the one all types of its constraint share."""
@@ -530,7 +596,7 @@ class GoTypes:
                 if current is None:
                     unknown = True
                 elif current[0] == "struct":
-                    _, (_, fields), declared_in, env = current
+                    _, (_, fields, _), declared_in, env = current
                     for field, declared, embedded in fields:
                         if field == name and visible(declared_in):
                             found.append(("value", self._type(declared, declared_in, env)))
@@ -540,7 +606,7 @@ class GoTypes:
                 elif current[0] == "iface":
                     signature, is_whole = self._interface_method(current, name, set(), visible)
                     if signature:
-                        found.append(("interface", signature))
+                        found.append(("interface", signature, current))
                     unknown = unknown or not is_whole
                 elif current == _ERROR and name == "Error":
                     found.append(("interface", ("func", (), (("basic", "string"),), False)))

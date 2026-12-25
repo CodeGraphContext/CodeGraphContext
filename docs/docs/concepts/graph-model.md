@@ -42,9 +42,32 @@ File identity is its absolute `path`. Function and class identity includes `(nam
 
 CGC derives the type of the operand of a Go call from the indexed source, without running the Go toolchain. A `CALLS` edge goes to the function or method that type selects: promoted methods of embedded structs, methods of generic types with inferred type arguments, every function, closure or method value that a variable is assigned, and functions passed for a parameter that the callee calls. There is no edge where the source does not tell one target:
 
-- a method of an interface, whose implementation is known only at run time;
+- a method of an interface that is not declared in the index, `error` or `io.Closer`, or that embeds one CGC does not know;
 - a function or method of a package that is not indexed, the standard library included, and a method promoted from deeper than an embedded type of such a package, which may declare it;
 - a function value kept in a field, a map, or a channel, or returned by another function.
+
+### Interfaces
+
+A call of a method of an interface runs the method of whatever type the value has at run time. For an interface declared in the index, CGC finds the types that implement it, with the methods they get from embedded types and with generic types, by the rule of the Go specification: every method, with an identical signature. Which of these types count depends on whether a program of the index, a `main` package, has the call. If so, those do that share a program or a test with it. A library may also meet each type of its module, and those of other modules that import the package of the interface; that an example or a test passes one of them does not tell what other users pass. These edges have `resolution_method: go_interface`:
+
+| Implementations in the index | Edge |
+| --- | --- |
+| One | `CALLS`, `confidence_label: INFERRED` |
+| Several, of which the programs with the call link only one | `CALLS` to this one, `HEURISTIC_CALLS` to the others: fakes that tests share, for example |
+| Two to 50 otherwise | A `HEURISTIC_CALLS` edge to each, `confidence_label: AMBIGUOUS`: any of them may run |
+| More than 50 | None |
+
+The implementations are those of the index: a type of a package that is not indexed can still be the one that runs. Types declared in tests count only for calls in tests of the same directory, and types or methods for another platform than that of the caller do not count. In a generic function, a type parameter stands for any type that fits. With an argument from a package that is not indexed, `Repo[uuid.UUID]`, or another signature that cannot be told, there are only `HEURISTIC_CALLS` edges. A type that embeds one CGC does not know, `struct{ *sql.DB }`, may get methods from there: if it has the called method and may have the rest from there, it gets a `HEURISTIC_CALLS` edge, and so does then every other implementation. If the called method itself comes from there, the graph does not know that the type may run; that was so for 8 of 3752 calls with one implementation in seven large projects.
+
+To see only the calls whose target the source tells, leave these edges out:
+
+```cypher
+MATCH (caller:Function)-[r:CALLS]->(callee:Function {name: 'Save'})
+WHERE coalesce(r.resolution_method, '') <> 'go_interface'
+RETURN caller.path, caller.name, r.line_number
+```
+
+### Platforms
 
 Where files for several platforms declare the same name, the caller's own `//go:build` constraint and file name choose the declaration; a caller without them is read as `linux/amd64`.
 

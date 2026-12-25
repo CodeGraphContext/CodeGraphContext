@@ -91,22 +91,6 @@ def test_a_method_belongs_to_the_type_of_its_operand(tmp_path, body, expected):
     assert _calls(tmp_path, files) == {f"Run > {name}" for name in expected}
 
 
-def test_a_method_of_an_interface_has_no_one_target(tmp_path):
-    source = """package app
-
-type Saver interface{ Save() }
-
-type File struct{}
-
-func (f File) Save() {}
-
-func Run(s Saver) { s.Save() }
-"""
-    diagnostics = []
-    assert _calls(tmp_path, {"a.go": source}, diagnostics) == set()
-    assert [d["reason"] for d in diagnostics] == ["go_interface_method"]
-
-
 GENERICS = """package app
 
 type Node[T any] struct {

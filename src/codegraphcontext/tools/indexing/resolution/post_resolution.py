@@ -53,6 +53,7 @@ def run_inheritance_reresolve(
 
     # Step 1: find all low-confidence same-file CALLS / HEURISTIC_CALLS edges (tier 8 or 9)
     # These are edges where the resolver gave up and pointed to the caller's file.
+    # Not so the ones of a Go interface: they are all its implementations, not a guess at one.
     backend = get_backend_type(driver)
     def _read_work_1(session):
         return list(session.run(
@@ -61,6 +62,7 @@ def run_inheritance_reresolve(
             WHERE (caller.path STARTS WITH $repo_path_prefix
                    OR called.path STARTS WITH $repo_path_prefix)
               AND c.resolution_tier IN [8, 9]
+              AND (c.resolution_method IS NULL OR c.resolution_method <> 'go_interface')
             RETURN
                 caller.name AS caller_name,
                 caller.path AS caller_path,
