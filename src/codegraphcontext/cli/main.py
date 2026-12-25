@@ -37,6 +37,7 @@ from .cli_helpers import (
     cypher_helper,
     cypher_helper_visual,
     visualize_helper,
+    recover_helper,
     reindex_helper,
     update_helper,
     clean_helper,
@@ -1467,7 +1468,11 @@ def registry_request(
 # ============================================================================
 
 @app.command()
-def doctor():
+def doctor(
+    recover: bool = typer.Option(
+        False, "--recover", help="Only open the database, and recover a KuzuDB or LadybugDB that an interruption has damaged"),
+    context: Optional[str] = typer.Option(None, "--context", "-c", help="Context whose database --recover opens"),
+):
     """
     Run diagnostics to check system health and configuration.
     
@@ -1478,6 +1483,13 @@ def doctor():
     - Required dependencies
     - File permissions
     """
+    if context and not recover:
+        raise typer.BadParameter("--context is only for --recover")
+    if recover:
+        _load_credentials(context)
+        recover_helper(context)
+        return
+
     console.print("[bold cyan]🏥 Running CodeGraphContext Diagnostics...[/bold cyan]\n")
     
     all_checks_passed = True

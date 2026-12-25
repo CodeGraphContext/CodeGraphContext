@@ -269,6 +269,12 @@ cgc doctor
 
 Checks configuration, database connectivity, Tree-sitter parsers, dependencies, and file permissions.
 
+```bash
+cgc doctor --recover
+```
+
+Opens the database and, if it is a KuzuDB or LadybugDB that an interruption has damaged, recovers it: see [troubleshooting](troubleshooting.md#embedded-store-locks-and-memory).
+
 ---
 
 ## Command Shortcuts

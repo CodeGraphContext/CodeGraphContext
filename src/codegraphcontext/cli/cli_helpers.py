@@ -8,10 +8,12 @@ from contextvars import ContextVar
 from pathlib import Path
 import time
 import os
+import sys
 from typing import Optional, List, Dict, Any
 import typer
 from rich import box
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 from rich.progress import (
     Progress,
@@ -24,6 +26,7 @@ from rich.progress import (
 )
 
 from ..core import get_database_manager
+from ..core.embedded_recovery import DamagedDatabaseError, recover as recover_embedded_database
 from ..core.repository_stats import repository_stats
 from ..gateway_discovery import GatewayReadError, try_gateway_read
 from ..core.jobs import JobManager
@@ -167,14 +170,43 @@ def _print_index_execution_summary(graph_builder: GraphBuilder) -> None:
         console.print(f"[bold yellow]⚠ {warning}[/bold yellow]")
 
 
+def _recover_database(db_manager: Any, error: DamagedDatabaseError, confirmed: bool) -> None:
+    # not `console`, which says nothing in the quiet commands of the Git hooks
+    Console(stderr=True).print(f"[bold red]{escape(str(error))}[/bold red]")
+    asks = sys.stdin.isatty() and sys.stdout.isatty() and not console.quiet
+    if not confirmed and not (asks and typer.confirm("Do that now?")):
+        _fail_services_init()
+    try:
+        recovery = recover_embedded_database(db_manager)
+    except Exception as e:
+        console.print(f"[bold red]The database could not be recovered:[/bold red] {escape(str(e))}")
+        _fail_services_init()
+    console.print(f"[green]✓[/green] A copy of the damaged files is in {escape(str(recovery.kept))}")
+    if recovery.repositories:
+        console.print("The database still has these projects:")
+        for path in recovery.repositories:
+            console.print(f"  {escape(path)}")
+        console.print("Run 'cgc index' in the one that was interrupted, and in each project that is not in the list.")
+    else:
+        console.print("Nothing could be read of them, the database is empty now. Run 'cgc index' in each of your projects.")
+
+
+def recover_helper(context: Optional[str] = None) -> None:
+    """Opens the database of the context, and recovers it if it is damaged."""
+    db_manager, *_ = _initialize_services(context, recover=True)
+    db_manager.close_driver()
+    console.print("[green]✓[/green] The database can be opened.")
+
+
 def _initialize_services(
     cli_context_flag: Optional[str] = None,
     cwd: Optional[Path] = None,
-    *, read_only: bool = False, require_valid_config: bool = False,
+    *, read_only: bool = False, require_valid_config: bool = False, recover: bool = False,
 ) -> tuple[Any, Any, Any, ResolvedContext]:
     """
     Initializes and returns core service managers based on the resolved context.
     Returns (db_manager, graph_builder, code_finder, resolved_context).
+    With *recover*, a damaged embedded database is recovered without a question.
     """
     ensure_first_run_bootstrap()
     console.print("[dim]Resolving context...[/dim]")
@@ -220,7 +252,9 @@ def _initialize_services(
     except Exception as e:
         # Check if this is a FalkorDB failure that should trigger a KùzuDB fallback
         from ..core.database_falkordb import FalkorDBUnavailableError
-        if isinstance(e, FalkorDBUnavailableError):
+        if isinstance(e, DamagedDatabaseError):
+            _recover_database(db_manager, e, confirmed=recover)
+        elif isinstance(e, FalkorDBUnavailableError):
             from ..core import mark_falkordb_unavailable
             mark_falkordb_unavailable()
             console.print(f"[yellow]⚠ FalkorDB Lite is not functional in this environment: {e}[/yellow]")

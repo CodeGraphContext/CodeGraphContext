@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Optional, Tuple, Dict, Any, List, ClassVar
 
 from codegraphcontext.core.graph_query import GraphQueryInterface
+from .embedded_recovery import DamagedDatabaseError, is_damage
 from .embedded_schema import (NODE_TABLES, REL_TABLES, NODE_PRIMARY_KEYS, NODE_PROPERTIES,
                               NODE_LIST_PROPERTIES, REL_LIST_PROPERTIES)
 from .ladybug_batches import changes_nodes, is_checked, rows_to_repeat
@@ -256,6 +257,7 @@ class EmbeddedGraphManager(GraphQueryInterface):
                 if self._db is None:
                     backend = importlib.import_module(spec.python_module)
                     max_retries = 5
+                    is_new = not Path(self.db_path).exists()
                     for attempt in range(max_retries):
                         try:
                             buffer_pool_size = resolve_embedded_buffer_pool_size()
@@ -288,6 +290,10 @@ class EmbeddedGraphManager(GraphQueryInterface):
                             try:
                                 self._conn = temp_conn # Temporary assignment for _initialize_schema
                                 self._initialize_schema()
+                                if is_new:
+                                    # LadybugDB cannot read the log behind the creation of the tables again,
+                                    # and would lose all that is written before the first checkpoint.
+                                    temp_conn.execute("CHECKPOINT")
                             except Exception:
                                 # Do not retain a driver whose schema could not
                                 # be upgraded. Otherwise the next get_driver()
@@ -319,6 +325,10 @@ class EmbeddedGraphManager(GraphQueryInterface):
                             error_logger(f"{spec.display_name} is not installed. {spec.install_hint}")
                             raise ValueError(f"{spec.display_name} core missing.")
                         except Exception as e:
+                            if is_damage(e):
+                                self._db = self._pool = None
+                                error_logger(f"Failed to initialize {spec.display_name}: {e}")
+                                raise DamagedDatabaseError(spec.display_name, self.db_path, e) from e
                             if "lock" in str(e).lower() and attempt < max_retries - 1:
                                 wait = 0.5 * (2 ** attempt)
                                 warning_logger(
