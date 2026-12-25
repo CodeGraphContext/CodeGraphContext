@@ -211,6 +211,42 @@ type Handler interface{ ServeHTTP(ResponseWriter, *Request) }
 type Hijacker interface{ Hijack() (net.Conn, *bufio.ReadWriter, error) }
 type ResponseWriter interface { Header() Header; Write([]byte) (int, error); WriteHeader(statusCode int) }
 type RoundTripper interface{ RoundTrip(*Request) (*Response, error) }""",
+    "net/rpc": """
+import "io"
+import "net"
+import "net/http"
+type Call struct { ServiceMethod string; Args any; Reply any; Error error; Done chan *Call }
+type Client struct{}
+func Dial(network, address string) (*Client, error)
+func DialHTTP(network, address string) (*Client, error)
+func DialHTTPPath(network, address, path string) (*Client, error)
+func NewClient(conn io.ReadWriteCloser) *Client
+func NewClientWithCodec(codec ClientCodec) *Client
+func (client *Client) Call(serviceMethod string, args any, reply any) error
+func (client *Client) Close() error
+func (client *Client) Go(serviceMethod string, args any, reply any, done chan *Call) *Call
+type ClientCodec interface {
+	WriteRequest(*Request, any) error; ReadResponseHeader(*Response) error; ReadResponseBody(any) error; Close() error
+}
+type Request struct { ServiceMethod string; Seq uint64 }
+type Response struct { ServiceMethod string; Seq uint64; Error string }
+type Server struct{}
+func NewServer() *Server
+func Register(rcvr any) error
+func RegisterName(name string, rcvr any) error
+func (server *Server) Accept(lis net.Listener)
+func (server *Server) HandleHTTP(rpcPath, debugPath string)
+func (server *Server) Register(rcvr any) error
+func (server *Server) RegisterName(name string, rcvr any) error
+func (server *Server) ServeCodec(codec ServerCodec)
+func (server *Server) ServeConn(conn io.ReadWriteCloser)
+func (server *Server) ServeHTTP(w http.ResponseWriter, req *http.Request)
+func (server *Server) ServeRequest(codec ServerCodec) error
+type ServerCodec interface {
+	ReadRequestHeader(*Request) error; ReadRequestBody(any) error; WriteResponse(*Response, any) error; Close() error
+}
+type ServerError string
+func (e ServerError) Error() string""",
     "os": """
 import "io/fs"
 type Signal interface { String() string; Signal() }

@@ -42,7 +42,7 @@ File identity is its absolute `path`. Function and class identity includes `(nam
 
 CGC derives the type of the operand of a Go call from the indexed source, without running the Go toolchain. A `CALLS` edge goes to the function or method that type selects: promoted methods of embedded structs, methods of generic types with inferred type arguments, every function, closure or method value that a variable is assigned, and functions passed for a parameter that the callee calls. There is no edge where the source does not tell one target:
 
-- a method of an interface, whose implementation is known only at run time;
+- a method of an interface that is not declared in the index, `error` or `io.Closer`, or that embeds one CGC does not know;
 - a function or method of a package that is not indexed, the standard library included, and a method promoted from deeper than an embedded type of such a package, which may declare it;
 - a function value kept in a field, a map, or a channel, or returned by another function.
 
@@ -81,13 +81,15 @@ In a file with `import "C"`, a call of `C.name` leads to the C function, or the 
 
 A macro whose code calls a Go function, and does not only declare it, gives an edge from its file, at the line of that call. Apart from this there is no edge for a call that a macro expands to, none through a function pointer that C code stores and calls later, and none to a library that is only linked.
 
-## Wails v2
+## Wails v2 and Go RPC
 
-A pass adds an ordinary `CALLS` edge where the JavaScript of a Wails application calls Go. Its `resolution_method` property says which rule produced the edge.
+Two passes add ordinary `CALLS` edges where a call crosses a language or process boundary by name. Their `resolution_method` property says which rule produced the edge. The [guide to Wails, Go RPC, and cgo](../guides/wails-rpc-cgo.md) shows them with examples and queries.
+
+### Wails v2
 
 | `resolution_method` | Call site | Target |
 |---|---|---|
-| `wails_binding` | `window['go'][package][Type][Method](...)` in generated Wails v2 bindings, or `window.go.package.Type.Method(...)` in code written by hand, also as `(window as any).go...` or through a constant, `const app = window.go.main.App`. The markup of a component counts too, `@click="app.Load()"`, with the names of `<script setup>` in Vue or of the script in Svelte | The bound Go method |
+| `wails_binding` | `window['go'][package][Type][Method](...)` in generated Wails v2 bindings, or `window.go.package.Type.Method(...)` in code written by hand, also as `(window as any).go...` or through a constant, `const app = window.go.main.App`. The markup of a component counts too, `@click="app.Load()"`, with the names of `<script setup>` in Vue or of the script in Svelte. A `window` that the file declares or imports itself, a mock for example, is not meant | The bound Go method |
 
 Wails also writes `wailsjs/go/models.ts`, with a class (or an interface) for every struct the bound methods exchange. Each one has a `MAPS_TO` edge to its Go struct, matched by the name of the Go package and of the type, with the `prefix` and `suffix` of `wails.json` taken into account. A model of a type outside the index, such as `time.Time`, has none. Bindings and models are matched with the packages in the directory of `wails.json`, then with those they import, directly or not. A method or a struct that files for several platforms declare has an edge to each of them:
 
@@ -96,6 +98,15 @@ MATCH (model:Class)-[:MAPS_TO]->(struct:Struct)
 RETURN model.name, struct.path, struct.line_number
 LIMIT 20
 ```
+
+### Go RPC
+
+| `resolution_method` | Call site | Target |
+|---|---|---|
+| `rpc_wire_match` | A `"Type.Method"` string that Go code passes to an RPC client, where every field of the request and reply types has a field of a compatible type on the server | The method of the service registered with `Register`, `RegisterService`, or `RegisterName` |
+| `rpc_name` | The same, where the types cannot be read (behind a wrapper that sends something of its own, for example), where it depends on the codec whether they fit (`int` and `uint`, `[]byte` and `string`, a type with its own marshaler), or where the client has fields the server does not | The same |
+
+The Go RPC pass covers `net/rpc` and API-compatible frameworks: `func (t *T) Method(args A, reply *R, ...) error`. Both sides have to be Go: a call from a JavaScript or TypeScript client is not linked. The name of the service and of the method may be constants, also of the function around the call. The registration may stand in a function that is given the service or several, `services ...any`, or in a loop over a slice or a map that is written out, and the service may be built by a function literal that returns `any`. Of several services with one name, the one whose fields fit best is taken, then the one registered closest to the call in the directory tree. It adds no edge when a field has incompatible types on the two sides, when a tie between services is left, or when a string merely mentions a method, for example in a log message. A service registered in a `_test.go` file serves only the tests of that directory.
 
 ## Framework, build, and datasource metadata
 
