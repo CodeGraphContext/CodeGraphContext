@@ -276,6 +276,14 @@ public class NonConfigService {
     @Bean
     public OrderRepository ignoredBean() { return new OrderRepository(); }
 }
+
+@Configuration
+public class OuterConfig {
+    static class NestedNonConfig {
+        @Bean
+        public OrderRepository nestedIgnoredBean() { return new OrderRepository(); }
+    }
+}
 """)
     ts = get_tree_sitter_manager()
     parser = JavaTreeSitterParser(
@@ -371,3 +379,285 @@ public class CheckoutService {
             "field_name": "orderRepo",
         },
     ]
+
+
+def _index_java_files(writer, parser, repo_dir, files):
+    writer.add_repository_to_graph(repo_dir)
+    inject_batch = []
+    bean_batch = []
+    for src in files:
+        parsed = parser.parse(src)
+        parsed["repo_path"] = str(repo_dir)
+        writer.add_file_to_graph(parsed, repo_dir.name, {}, str(repo_dir))
+        inject_batch.extend(parsed.get("spring_injections") or [])
+        bean_batch.extend(parsed.get("spring_bean_provisions") or [])
+    writer.write_spring_inject_links(inject_batch, repo_path=str(repo_dir))
+    writer.write_spring_bean_links(bean_batch, repo_path=str(repo_dir))
+
+
+def test_spring_bean_and_injects_scoped_across_repos_and_packages(graph, tmp_path):
+    manager, writer, _ = graph
+    repo_a = tmp_path / "repo_a"
+    repo_b = tmp_path / "repo_b"
+
+    def _write(path, content):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+        return path
+
+    a_files = [
+        _write(
+            repo_a / "billing" / "PaymentService.java",
+            "package com.acme.billing;\n@Service public class PaymentService {}\n",
+        ),
+        _write(
+            repo_a / "legacy" / "PaymentService.java",
+            "package com.acme.legacy;\n@Service public class PaymentService {}\n",
+        ),
+        _write(
+            repo_a / "config" / "BillingConfig.java",
+            """package com.acme.config;
+@Configuration
+public class BillingConfig {
+    @Bean
+    public com.acme.billing.PaymentService billingPaymentService() { return null; }
+}
+""",
+        ),
+        _write(
+            repo_a / "config" / "LegacyConfig.java",
+            """package com.acme.config;
+import com.acme.legacy.PaymentService;
+@Configuration
+public class LegacyConfig {
+    @Bean
+    public PaymentService legacyPaymentService() { return null; }
+}
+""",
+        ),
+        _write(
+            repo_a / "other" / "AmbiguousConfig.java",
+            """package com.acme.other;
+import com.acme.billing.*;
+import com.acme.legacy.*;
+@Configuration
+public class AmbiguousConfig {
+    @Bean
+    public PaymentService ambiguousPaymentService() { return null; }
+}
+""",
+        ),
+        _write(
+            repo_a / "other" / "UnimportedConfig.java",
+            """package com.acme.other;
+@Configuration
+public class UnimportedConfig {
+    @Bean
+    public PaymentService unimportedPaymentService() { return null; }
+}
+""",
+        ),
+        _write(
+            repo_a / "checkout" / "BillingCheckout.java",
+            """package com.acme.checkout;
+import com.acme.billing.PaymentService;
+@Service
+public class BillingCheckout {
+    @Autowired
+    private PaymentService billingSvc;
+}
+""",
+        ),
+        _write(
+            repo_a / "checkout" / "QualifiedCheckout.java",
+            """package com.acme.checkout;
+@Service
+public class QualifiedCheckout {
+    @Autowired
+    private com.acme.legacy.PaymentService legacySvc;
+}
+""",
+        ),
+        _write(
+            repo_a / "checkout" / "AmbiguousCheckout.java",
+            """package com.acme.checkout;
+import com.acme.billing.*;
+import com.acme.legacy.*;
+@Service
+public class AmbiguousCheckout {
+    @Autowired
+    private PaymentService ambiguousSvc;
+}
+""",
+        ),
+    ]
+
+    b_files = [
+        _write(
+            repo_b / "billing" / "PaymentService.java",
+            "package com.acme.billing;\n@Service public class PaymentService {}\n",
+        ),
+    ]
+
+    ts = get_tree_sitter_manager()
+    parser = JavaTreeSitterParser(
+        SimpleNamespace(
+            language_name="java",
+            language=ts.get_language_safe("java"),
+            parser=ts.create_parser("java"),
+        )
+    )
+    _index_java_files(writer, parser, repo_a, a_files)
+    _index_java_files(writer, parser, repo_b, b_files)
+
+    with manager.get_driver().session() as session:
+        bean_rows = session.run("""
+            MATCH (fn:Function)-[r:PROVIDES_BEAN]->(cls:Class)
+            OPTIONAL MATCH (f:File)-[:CONTAINS]->(cls)
+            RETURN fn.name AS func, f.package_name AS pkg, cls.path AS target_path
+            ORDER BY func
+            """).data()
+        inject_rows = session.run("""
+            MATCH (src:Class)-[r:INJECTS]->(dst:Class)
+            OPTIONAL MATCH (f:File)-[:CONTAINS]->(dst)
+            RETURN src.name AS injector, f.package_name AS pkg, dst.path AS target_path
+            ORDER BY injector
+            """).data()
+
+    assert bean_rows == [
+        {
+            "func": "billingPaymentService",
+            "pkg": "com.acme.billing",
+            "target_path": str(repo_a / "billing" / "PaymentService.java"),
+        },
+        {
+            "func": "legacyPaymentService",
+            "pkg": "com.acme.legacy",
+            "target_path": str(repo_a / "legacy" / "PaymentService.java"),
+        },
+    ]
+    assert inject_rows == [
+        {
+            "injector": "BillingCheckout",
+            "pkg": "com.acme.billing",
+            "target_path": str(repo_a / "billing" / "PaymentService.java"),
+        },
+        {
+            "injector": "QualifiedCheckout",
+            "pkg": "com.acme.legacy",
+            "target_path": str(repo_a / "legacy" / "PaymentService.java"),
+        },
+    ]
+
+
+def test_spring_provides_bean_and_injects_relate_parity(tmp_path):
+    pytest.importorskip("relate")
+    import importlib.util
+    import json
+    import subprocess
+    import sys
+    from codegraphcontext.core.database_relate import RelateDBManager
+
+    if importlib.util.find_spec("kuzu") is None:
+        pytest.skip("Kuzu reference backend is not installed")
+
+    repo = tmp_path / "repo"
+    (repo / "billing").mkdir(parents=True)
+    (repo / "config").mkdir(parents=True)
+    files = [
+        repo / "billing" / "PaymentService.java",
+        repo / "config" / "AppConfig.java",
+    ]
+    files[0].write_text(
+        "package com.acme.billing;\n@Service public class PaymentService {}\n",
+        encoding="utf-8",
+    )
+    files[1].write_text(
+        """package com.acme.config;
+import com.acme.billing.PaymentService;
+@Configuration
+public class AppConfig {
+    @Autowired
+    private PaymentService injected;
+    @Bean
+    public PaymentService provided() { return null; }
+}
+""",
+        encoding="utf-8",
+    )
+
+    ts = get_tree_sitter_manager()
+    parser = JavaTreeSitterParser(
+        SimpleNamespace(
+            language_name="java",
+            language=ts.get_language_safe("java"),
+            parser=ts.create_parser("java"),
+        )
+    )
+    relate_mgr = RelateDBManager(str(tmp_path / "relate_db"))
+    try:
+        relate_writer = GraphWriter(relate_mgr.get_driver(), relate_mgr)
+        _index_java_files(relate_writer, parser, repo, files)
+        with relate_mgr.get_driver().session() as session:
+            relate_snap = {
+                "beans": session.run(
+                    "MATCH (fn:Function)-[:PROVIDES_BEAN]->(c:Class) "
+                    "RETURN fn.name AS fn, c.name AS cls ORDER BY fn"
+                ).data(),
+                "injects": session.run(
+                    "MATCH (a:Class)-[:INJECTS]->(b:Class) "
+                    "RETURN a.name AS src, b.name AS dst ORDER BY src"
+                ).data(),
+            }
+    finally:
+        relate_mgr.close_driver()
+
+    script = """
+import json, sys
+from pathlib import Path
+from types import SimpleNamespace
+from codegraphcontext.core.database_kuzu import KuzuDBManager
+from codegraphcontext.tools.indexing.persistence.writer import GraphWriter
+from codegraphcontext.tools.languages.java import JavaTreeSitterParser
+from codegraphcontext.utils.tree_sitter_manager import get_tree_sitter_manager
+repo = Path(sys.argv[2])
+files = [repo / "billing" / "PaymentService.java", repo / "config" / "AppConfig.java"]
+ts = get_tree_sitter_manager()
+parser = JavaTreeSitterParser(SimpleNamespace(language_name="java", language=ts.get_language_safe("java"), parser=ts.create_parser("java")))
+mgr = KuzuDBManager(db_path=sys.argv[1])
+try:
+    w = GraphWriter(mgr.get_driver(), mgr)
+    w.add_repository_to_graph(repo)
+    inj, beans = [], []
+    for src in files:
+        p = parser.parse(src); p["repo_path"] = str(repo)
+        w.add_file_to_graph(p, repo.name, {}, str(repo))
+        inj.extend(p.get("spring_injections") or [])
+        beans.extend(p.get("spring_bean_provisions") or [])
+    w.write_spring_inject_links(inj, repo_path=str(repo))
+    w.write_spring_bean_links(beans, repo_path=str(repo))
+    with mgr.get_driver().session() as s:
+        snap = {
+            "beans": s.run("MATCH (fn:Function)-[:PROVIDES_BEAN]->(c:Class) RETURN fn.name AS fn, c.name AS cls ORDER BY fn").data(),
+            "injects": s.run("MATCH (a:Class)-[:INJECTS]->(b:Class) RETURN a.name AS src, b.name AS dst ORDER BY src").data(),
+        }
+    print("SNAP:" + json.dumps(snap, sort_keys=True))
+finally:
+    mgr.close_driver()
+"""
+    res = subprocess.run(
+        [sys.executable, "-c", script, str(tmp_path / "kuzu_db"), str(repo)],
+        env={**os.environ, "CGC_EMBEDDED_BUFFER_POOL_MB": "128"},
+        capture_output=True,
+        text=True,
+        timeout=90,
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+    kuzu_snap = json.loads(
+        next(
+            line.removeprefix("SNAP:")
+            for line in res.stdout.splitlines()
+            if line.startswith("SNAP:")
+        )
+    )
+    assert relate_snap == kuzu_snap
