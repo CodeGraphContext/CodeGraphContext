@@ -779,185 +779,235 @@ class CodeFinder:
         
         return results
     
-    def find_functions_by_argument(self, argument_name: str, path: Optional[str] = None, repo_path: Optional[str] = None, limit: Optional[int] = None) -> List[Dict]:
-        """Find functions that take a specific argument name or type."""
+    def _run_count_query(self, count_query: str, params: Dict[str, Any]) -> Optional[int]:
+        """Run a companion count query for a truncated one-hop relationship page."""
+        count_params = {k: v for k, v in params.items() if k != "limit"}
+        with self.driver.session() as session:
+            rows = session.run(count_query, **count_params).data()
+        if isinstance(rows, list) and rows and isinstance(rows[0], dict):
+            total = rows[0].get("total")
+            if type(total) is int:
+                return total
+        return None
+
+    def _find_functions_by_argument_queries(
+        self, argument_name: str, path: Optional[str] = None, repo_path: Optional[str] = None, limit: Optional[int] = None
+    ) -> Tuple[str, str, Dict[str, Any]]:
         if path:
             path = Path(path).resolve().as_posix()
         repo_path = self._repo_path_prefix(repo_path)
-        with self.driver.session() as session:
-            path_filter = "AND f.path = $path" if path else ""
-            repo_filter = "AND f.path STARTS WITH $repo_path" if repo_path else ""
-            limit_clause = "LIMIT $limit" if limit is not None else ""
-            params = {"argument_name": argument_name, "repo_path": repo_path}
-            if path:
-                params["path"] = path
-            if limit is not None:
-                params["limit"] = limit
+        path_filter = "AND f.path = $path" if path else ""
+        repo_filter = "AND f.path STARTS WITH $repo_path" if repo_path else ""
+        limit_clause = "LIMIT $limit" if limit is not None else ""
+        params: Dict[str, Any] = {"argument_name": argument_name, "repo_path": repo_path}
+        if path:
+            params["path"] = path
+        if limit is not None:
+            params["limit"] = limit
 
-            # A WHERE attached to an OPTIONAL MATCH only constrains the
-            # optional part — it can never filter f, so the original form
-            # returned EVERY function for any search term. Filter f itself
-            # after materializing the optional parameter match.
-            query = f"""
-                MATCH (f:Function)
-                WHERE 1=1 {path_filter} {repo_filter}
-                OPTIONAL MATCH (f)-[:HAS_PARAMETER]->(p:Parameter {{name: $argument_name}})
-                WITH DISTINCT f, p
-                WHERE p IS NOT NULL
-                   OR (f.arg_types IS NOT NULL AND $argument_name IN f.arg_types)
-                RETURN DISTINCT f.name AS function_name, f.path AS path,
-                       f.line_number AS line_number, f.docstring AS docstring,
-                       f.is_dependency AS is_dependency
-                ORDER BY is_dependency ASC, path, line_number, function_name, docstring
-                {limit_clause}
-            """
-            result = session.run(query, **params)
+        # A WHERE attached to an OPTIONAL MATCH only constrains the
+        # optional part — it can never filter f, so the original form
+        # returned EVERY function for any search term. Filter f itself
+        # after materializing the optional parameter match.
+        match_clause = f"""
+            MATCH (f:Function)
+            WHERE 1=1 {path_filter} {repo_filter}
+            OPTIONAL MATCH (f)-[:HAS_PARAMETER]->(p:Parameter {{name: $argument_name}})
+            WITH DISTINCT f, p
+            WHERE p IS NOT NULL
+               OR (f.arg_types IS NOT NULL AND $argument_name IN f.arg_types)
+        """
+        projection = """
+            f.name AS function_name, f.path AS path,
+            f.line_number AS line_number, f.docstring AS docstring,
+            f.is_dependency AS is_dependency
+        """
+        row_query = f"""
+            {match_clause}
+            RETURN DISTINCT {projection}
+            ORDER BY is_dependency ASC, path, line_number, function_name, docstring
+            {limit_clause}
+        """
+        count_query = f"""
+            {match_clause}
+            WITH DISTINCT {projection}
+            RETURN count(*) AS total
+        """
+        return row_query, count_query, params
+
+    def find_functions_by_argument(self, argument_name: str, path: Optional[str] = None, repo_path: Optional[str] = None, limit: Optional[int] = None) -> List[Dict]:
+        """Find functions that take a specific argument name or type."""
+        repo_path = self._repo_path_prefix(repo_path)
+        row_query, _, params = self._find_functions_by_argument_queries(
+            argument_name, path=path, repo_path=repo_path, limit=limit
+        )
+        with self.driver.session() as session:
+            result = session.run(row_query, **params)
             return result.data()
+
+    def _find_functions_by_decorator_queries(
+        self, decorator_name: str, path: Optional[str] = None, repo_path: Optional[str] = None, limit: Optional[int] = None
+    ) -> Tuple[str, str, Dict[str, Any]]:
+        if path:
+            path = Path(path).resolve().as_posix()
+        repo_path = self._repo_path_prefix(repo_path)
+        repo_filter = "AND f.path STARTS WITH $repo_path" if repo_path else ""
+        limit_clause = "LIMIT $limit" if limit is not None else ""
+        params: Dict[str, Any] = {"decorator_name": decorator_name, "repo_path": repo_path}
+        if limit is not None:
+            params["limit"] = limit
+        if path:
+            params["path"] = path
+            where_clause = f"f.path = $path AND $decorator_name IN f.decorators {repo_filter}"
+        else:
+            where_clause = f"$decorator_name IN f.decorators {repo_filter}"
+        row_query = f"""
+            MATCH (f:Function)
+            WHERE {where_clause}
+            RETURN f.name AS function_name, f.path AS path, f.line_number AS line_number,
+                   f.docstring AS docstring, f.is_dependency AS is_dependency, f.decorators AS decorators
+            ORDER BY is_dependency ASC, path, line_number, function_name, docstring
+            {limit_clause}
+        """
+        count_query = f"""
+            MATCH (f:Function)
+            WHERE {where_clause}
+            RETURN count(*) AS total
+        """
+        return row_query, count_query, params
 
     def find_functions_by_decorator(self, decorator_name: str, path: Optional[str] = None, repo_path: Optional[str] = None, limit: Optional[int] = None) -> List[Dict]:
         """Find functions that have a specific decorator applied to them."""
+        repo_path = self._repo_path_prefix(repo_path)
+        row_query, _, params = self._find_functions_by_decorator_queries(
+            decorator_name, path=path, repo_path=repo_path, limit=limit
+        )
+        with self.driver.session() as session:
+            result = session.run(row_query, **params)
+            return result.data()
+
+    def _who_calls_function_queries(
+        self, function_name: str, path: Optional[str] = None, repo_path: Optional[str] = None, limit: Optional[int] = None
+    ) -> Tuple[str, str, Dict[str, Any]]:
         if path:
             path = Path(path).resolve().as_posix()
         repo_path = self._repo_path_prefix(repo_path)
-        with self.driver.session() as session:
-            repo_filter = "AND f.path STARTS WITH $repo_path" if repo_path else ""
-            limit_clause = "LIMIT $limit" if limit is not None else ""
-            params = {"decorator_name": decorator_name, "repo_path": repo_path}
-            if limit is not None:
-                params["limit"] = limit
-            if path:
-                params["path"] = path
-                query = f"""
-                    MATCH (f:Function)
-                    WHERE f.path = $path AND $decorator_name IN f.decorators {repo_filter}
-                    RETURN f.name AS function_name, f.path AS path, f.line_number AS line_number,
-                           f.docstring AS docstring, f.is_dependency AS is_dependency, f.decorators AS decorators
-                    ORDER BY is_dependency ASC, path, line_number, function_name, docstring
-                    {limit_clause}
-                """
-                result = session.run(query, **params)
-            else:
-                query = f"""
-                    MATCH (f:Function)
-                    WHERE $decorator_name IN f.decorators {repo_filter}
-                    RETURN f.name AS function_name, f.path AS path, f.line_number AS line_number,
-                           f.docstring AS docstring, f.is_dependency AS is_dependency, f.decorators AS decorators
-                    ORDER BY is_dependency ASC, path, line_number, function_name, docstring
-                    {limit_clause}
-                """
-                result = session.run(query, **params)
-            return result.data()
-    
+        repo_filter = "AND caller.path STARTS WITH $repo_path" if repo_path else ""
+        limit_clause = "LIMIT $limit" if limit is not None else ""
+        params: Dict[str, Any] = {"function_name": function_name, "repo_path": repo_path}
+        if limit is not None:
+            params["limit"] = limit
+        if path:
+            params["path"] = path
+            target_pattern = "{name: $function_name, path: $path}"
+        else:
+            target_pattern = "{name: $function_name}"
+        match_clause = f"""
+            MATCH (caller)-[call_edge:CALLS|HEURISTIC_CALLS]->(target {target_pattern})
+            WHERE (target:Function OR target:Class) AND (caller:Function OR caller:Class OR caller:File) {repo_filter}
+            OPTIONAL MATCH (caller_file:File)-[:CONTAINS]->(caller)
+        """
+        projection = """
+            caller.name as caller_function,
+            COALESCE(caller.path, caller_file.path) as caller_file_path,
+            caller.line_number as caller_line_number,
+            call_edge.line_number as call_line_number,
+            call_edge.args as call_args,
+            caller.is_dependency as caller_is_dependency,
+            target.path as target_file_path,
+            min(call_edge.args_key) as call_args_key
+        """
+        row_query = f"""
+            {match_clause}
+            RETURN {projection}
+            ORDER BY caller_is_dependency ASC, caller_file_path, caller_line_number,
+                     caller_function, target_file_path, call_line_number, call_args_key
+            {limit_clause}
+        """
+        count_query = f"""
+            {match_clause}
+            WITH {projection}
+            RETURN count(*) AS total
+        """
+        return row_query, count_query, params
+
     def who_calls_function(self, function_name: str, path: Optional[str] = None, repo_path: Optional[str] = None, limit: Optional[int] = None) -> List[Dict]:
         """Find callers of a function or class constructor using CALLS relationships with improved matching"""
-        if path:
-            path = Path(path).resolve().as_posix()
         repo_path = self._repo_path_prefix(repo_path)
+        row_query, _, params = self._who_calls_function_queries(
+            function_name, path=path, repo_path=repo_path, limit=limit
+        )
         with self.driver.session() as session:
-            repo_filter = "AND caller.path STARTS WITH $repo_path" if repo_path else ""
-            limit_clause = "LIMIT $limit" if limit is not None else ""
-            params = {"function_name": function_name, "repo_path": repo_path}
-            if limit is not None:
-                params["limit"] = limit
-            if path:
-                params["path"] = path
-                result = session.run(f"""
-                    MATCH (caller)-[call_edge:CALLS|HEURISTIC_CALLS]->(target {{name: $function_name, path: $path}})
-                    WHERE (target:Function OR target:Class) AND (caller:Function OR caller:Class OR caller:File) {repo_filter}
-                    OPTIONAL MATCH (caller_file:File)-[:CONTAINS]->(caller)
-                    RETURN
-                        caller.name as caller_function,
-                        COALESCE(caller.path, caller_file.path) as caller_file_path,
-                        caller.line_number as caller_line_number,
-                        call_edge.line_number as call_line_number,
-                        call_edge.args as call_args,
-                        caller.is_dependency as caller_is_dependency,
-                        target.path as target_file_path,
-                        min(call_edge.args_key) as call_args_key
-                    ORDER BY caller_is_dependency ASC, caller_file_path, caller_line_number,
-                             caller_function, target_file_path, call_line_number, call_args_key
-                    {limit_clause}
-                """, **params)
-            else:
-                result = session.run(f"""
-                    MATCH (caller)-[call_edge:CALLS|HEURISTIC_CALLS]->(target {{name: $function_name}})
-                    WHERE (target:Function OR target:Class) AND (caller:Function OR caller:Class OR caller:File) {repo_filter}
-                    OPTIONAL MATCH (caller_file:File)-[:CONTAINS]->(caller)
-                    RETURN
-                        caller.name as caller_function,
-                        COALESCE(caller.path, caller_file.path) as caller_file_path,
-                        caller.line_number as caller_line_number,
-                        call_edge.line_number as call_line_number,
-                        call_edge.args as call_args,
-                        caller.is_dependency as caller_is_dependency,
-                        target.path as target_file_path,
-                        min(call_edge.args_key) as call_args_key
-                    ORDER BY caller_is_dependency ASC, caller_file_path, caller_line_number,
-                             caller_function, target_file_path, call_line_number, call_args_key
-                    {limit_clause}
-                """, **params)
+            result = session.run(row_query, **params)
             results = result.data()
             for row in results:
                 row.pop("call_args_key", None)
             return results
-    
+
+    def _what_does_function_call_queries(
+        self, function_name: str, path: Optional[str] = None, repo_path: Optional[str] = None, limit: Optional[int] = None
+    ) -> Tuple[str, str, Dict[str, Any]]:
+        repo_path = self._repo_path_prefix(repo_path)
+        limit_clause = "LIMIT $limit" if limit is not None else ""
+        params: Dict[str, Any] = {"function_name": function_name, "repo_path": repo_path}
+        if limit is not None:
+            params["limit"] = limit
+        if path:
+            # Convert path to absolute path
+            absolute_file_path = Path(path).resolve().as_posix()
+            params["absolute_file_path"] = absolute_file_path
+            match_clause = """
+                MATCH (caller:Function {name: $function_name, path: $absolute_file_path})
+                MATCH (caller)-[call_edge:CALLS|HEURISTIC_CALLS]->(called)
+                WHERE (called:Function OR called:Class)
+                  AND (called.path STARTS WITH $repo_path OR $repo_path IS NULL)
+                OPTIONAL MATCH (called_file:File)-[:CONTAINS]->(called)
+            """
+        else:
+            match_clause = """
+                MATCH (caller:Function {name: $function_name})-[call_edge:CALLS|HEURISTIC_CALLS]->(called)
+                WHERE (called:Function OR called:Class)
+                  AND (called.path STARTS WITH $repo_path OR $repo_path IS NULL)
+                OPTIONAL MATCH (called_file:File)-[:CONTAINS]->(called)
+            """
+        projection = """
+            called.name as called_function,
+            called.path as called_file_path,
+            called.line_number as called_line_number,
+            called.docstring as called_docstring,
+            called.is_dependency as called_is_dependency,
+            call_edge.line_number as call_line_number,
+            call_edge.args as call_args,
+            call_edge.full_call_name as full_call_name,
+            min(call_edge.args_key) as call_args_key
+        """
+        row_query = f"""
+            {match_clause}
+            RETURN {projection}
+            ORDER BY called_is_dependency ASC, called_function, called_file_path, called_line_number,
+                     call_line_number, full_call_name, called_docstring, call_args_key
+            {limit_clause}
+        """
+        count_query = f"""
+            {match_clause}
+            WITH {projection}
+            RETURN count(*) AS total
+        """
+        return row_query, count_query, params
+
     def what_does_function_call(self, function_name: str, path: Optional[str] = None, repo_path: Optional[str] = None, limit: Optional[int] = None) -> List[Dict]:
         """Find functions and class constructors a specific function calls using CALLS relationships"""
         repo_path = self._repo_path_prefix(repo_path)
+        row_query, _, params = self._what_does_function_call_queries(
+            function_name, path=path, repo_path=repo_path, limit=limit
+        )
         with self.driver.session() as session:
-            limit_clause = "LIMIT $limit" if limit is not None else ""
-            params = {"function_name": function_name, "repo_path": repo_path}
-            if limit is not None:
-                params["limit"] = limit
-            if path:
-                # Convert path to absolute path
-                absolute_file_path = Path(path).resolve().as_posix()
-                params["absolute_file_path"] = absolute_file_path
-                result = session.run(f"""
-                    MATCH (caller:Function {{name: $function_name, path: $absolute_file_path}})
-                    MATCH (caller)-[call_edge:CALLS|HEURISTIC_CALLS]->(called)
-                    WHERE (called:Function OR called:Class)
-                      AND (called.path STARTS WITH $repo_path OR $repo_path IS NULL)
-                    OPTIONAL MATCH (called_file:File)-[:CONTAINS]->(called)
-                    RETURN
-                        called.name as called_function,
-                        called.path as called_file_path,
-                        called.line_number as called_line_number,
-                        called.docstring as called_docstring,
-                        called.is_dependency as called_is_dependency,
-                        call_edge.line_number as call_line_number,
-                        call_edge.args as call_args,
-                        call_edge.full_call_name as full_call_name,
-                        min(call_edge.args_key) as call_args_key
-                    ORDER BY called_is_dependency ASC, called_function, called_file_path, called_line_number,
-                             call_line_number, full_call_name, called_docstring, call_args_key
-                    {limit_clause}
-                """, **params)
-            else:
-                result = session.run(f"""
-                    MATCH (caller:Function {{name: $function_name}})-[call_edge:CALLS|HEURISTIC_CALLS]->(called)
-                    WHERE (called:Function OR called:Class)
-                      AND (called.path STARTS WITH $repo_path OR $repo_path IS NULL)
-                    OPTIONAL MATCH (called_file:File)-[:CONTAINS]->(called)
-                    RETURN
-                        called.name as called_function,
-                        called.path as called_file_path,
-                        called.line_number as called_line_number,
-                        called.docstring as called_docstring,
-                        called.is_dependency as called_is_dependency,
-                        call_edge.line_number as call_line_number,
-                        call_edge.args as call_args,
-                        call_edge.full_call_name as full_call_name,
-                        min(call_edge.args_key) as call_args_key
-                    ORDER BY called_is_dependency ASC, called_function, called_file_path, called_line_number,
-                             call_line_number, full_call_name, called_docstring, call_args_key
-                    {limit_clause}
-                """, **params)
+            result = session.run(row_query, **params)
             results = result.data()
             for row in results:
                 row.pop("call_args_key", None)
             return results
-    
+
     def _local_js_imports(self, session, target: str, repo_path: Optional[str]) -> List[str]:
         """``importer path|specifier`` of each relative JS/TS import that reaches the file ``target`` names.
 
@@ -1018,77 +1068,125 @@ class CodeFinder:
             and reaches_target(row["path"].rpartition("/")[0], row["specifier"])
         ]
 
-    def who_imports_module(self, module_name: str, repo_path: Optional[str] = None, limit: Optional[int] = None) -> List[Dict]:
-        """Find what files import a specific module using IMPORTS relationships"""
+    def _who_imports_module_queries(
+        self,
+        module_name: str,
+        repo_path: Optional[str] = None,
+        limit: Optional[int] = None,
+        local_imports: Optional[List[str]] = None,
+    ) -> Tuple[str, str, Dict[str, Any]]:
         repo_path = self._repo_path_prefix(repo_path)
+        repo_filter = "AND file.path STARTS WITH $repo_path" if repo_path else ""
+        limit_clause = "LIMIT $limit" if limit is not None else ""
+        params: Dict[str, Any] = {"module_name": module_name, "repo_path": repo_path}
+        local_filter = ""
+        if local_imports:
+            local_filter = "OR (file.path + '|' + module.name) IN $local_imports"
+            params["local_imports"] = local_imports
+        if limit is not None:
+            params["limit"] = limit
+        match_clause = f"""
+            MATCH (file:File)-[imp:IMPORTS]->(module:Module)
+            WHERE (module.name = $module_name OR module.full_import_name CONTAINS $module_name {local_filter}) {repo_filter}
+            OPTIONAL MATCH (repo:Repository)-[:CONTAINS]->(file)
+        """
+        row_query = f"""
+            {match_clause}
+            WITH file, repo, COLLECT({{
+                imported_module: module.name,
+                import_alias: imp.alias,
+                full_import_name: module.full_import_name
+            }}) AS imports
+            RETURN
+                file.name AS file_name,
+                file.path AS path,
+                file.relative_path AS file_relative_path,
+                file.is_dependency AS file_is_dependency,
+                repo.name AS repository_name,
+                imports
+            ORDER BY file_is_dependency ASC, path, repository_name, file_name, file_relative_path
+            {limit_clause}
+        """
+        count_query = f"""
+            {match_clause}
+            WITH DISTINCT file, repo
+            RETURN count(*) AS total
+        """
+        return row_query, count_query, params
+
+    def who_imports_module(
+        self,
+        module_name: str,
+        repo_path: Optional[str] = None,
+        limit: Optional[int] = None,
+        local_imports: Optional[List[str]] = None,
+    ) -> List[Dict]:
+        """Find what files import a specific module using IMPORTS relationships"""
+        repo_path_prefix = self._repo_path_prefix(repo_path)
         with self.driver.session() as session:
-            repo_filter = "AND file.path STARTS WITH $repo_path" if repo_path else ""
-            limit_clause = "LIMIT $limit" if limit is not None else ""
-            params = {"module_name": module_name, "repo_path": repo_path}
-            local_filter = ""
-            if local_imports := self._local_js_imports(session, module_name, repo_path):
-                local_filter = "OR (file.path + '|' + module.name) IN $local_imports"
-                params["local_imports"] = local_imports
-            if limit is not None:
-                params["limit"] = limit
-            result = session.run(f"""
-                MATCH (file:File)-[imp:IMPORTS]->(module:Module)
-                WHERE (module.name = $module_name OR module.full_import_name CONTAINS $module_name {local_filter}) {repo_filter}
-                OPTIONAL MATCH (repo:Repository)-[:CONTAINS]->(file)
-                WITH file, repo, COLLECT({{
-                    imported_module: module.name,
-                    import_alias: imp.alias,
-                    full_import_name: module.full_import_name
-                }}) AS imports
-                RETURN
-                    file.name AS file_name,
-                    file.path AS path,
-                    file.relative_path AS file_relative_path,
-                    file.is_dependency AS file_is_dependency,
-                    repo.name AS repository_name,
-                    imports
-                ORDER BY file_is_dependency ASC, path, repository_name, file_name, file_relative_path
-                {limit_clause}
-            """, **params)
-            
+            if local_imports is None:
+                local_imports = self._local_js_imports(session, module_name, repo_path_prefix)
+            row_query, _, params = self._who_imports_module_queries(
+                module_name, repo_path=repo_path, limit=limit, local_imports=local_imports
+            )
+            result = session.run(row_query, **params)
             return result.data()
-    
+
+    def _who_modifies_variable_queries(
+        self, variable_name: str, repo_path: Optional[str] = None, limit: Optional[int] = None
+    ) -> Tuple[str, str, Dict[str, Any]]:
+        repo_path = self._repo_path_prefix(repo_path)
+        repo_filter = "AND container.path STARTS WITH $repo_path" if repo_path else ""
+        limit_clause = "LIMIT $limit" if limit is not None else ""
+        params: Dict[str, Any] = {"variable_name": variable_name, "repo_path": repo_path}
+        if limit is not None:
+            params["limit"] = limit
+        match_clause = f"""
+            MATCH (var:Variable {{name: $variable_name}})
+            MATCH (container)-[:CONTAINS]->(var)
+            WHERE (container:Function OR container:Class OR container:File) {repo_filter}
+            OPTIONAL MATCH (file:File)-[:CONTAINS]->(container)
+        """
+        projection = """
+            CASE
+                WHEN container:Function THEN container.name
+                WHEN container:Class THEN container.name
+                ELSE 'file_level'
+            END as container_name,
+            CASE
+                WHEN container:Function THEN 'function'
+                WHEN container:Class THEN 'class'
+                ELSE 'file'
+            END as container_type,
+            COALESCE(container.path, file.path) as path,
+            container.line_number as container_line_number,
+            var.line_number as variable_line_number,
+            var.value as variable_value,
+            var.context as variable_context,
+            COALESCE(container.is_dependency, file.is_dependency, false) as is_dependency
+        """
+        row_query = f"""
+            {match_clause}
+            RETURN DISTINCT {projection}
+            ORDER BY is_dependency ASC, path, variable_line_number, container_line_number,
+                     container_type, container_name, variable_context, variable_value
+            {limit_clause}
+        """
+        count_query = f"""
+            {match_clause}
+            WITH DISTINCT {projection}
+            RETURN count(*) AS total
+        """
+        return row_query, count_query, params
+
     def who_modifies_variable(self, variable_name: str, repo_path: Optional[str] = None, limit: Optional[int] = None) -> List[Dict]:
         """Find what functions contain or modify a specific variable"""
         repo_path = self._repo_path_prefix(repo_path)
+        row_query, _, params = self._who_modifies_variable_queries(
+            variable_name, repo_path=repo_path, limit=limit
+        )
         with self.driver.session() as session:
-            repo_filter = "AND container.path STARTS WITH $repo_path" if repo_path else ""
-            limit_clause = "LIMIT $limit" if limit is not None else ""
-            params = {"variable_name": variable_name, "repo_path": repo_path}
-            if limit is not None:
-                params["limit"] = limit
-            result = session.run(f"""
-                MATCH (var:Variable {{name: $variable_name}})
-                MATCH (container)-[:CONTAINS]->(var)
-                WHERE (container:Function OR container:Class OR container:File) {repo_filter}
-                OPTIONAL MATCH (file:File)-[:CONTAINS]->(container)
-                RETURN DISTINCT
-                    CASE 
-                        WHEN container:Function THEN container.name
-                        WHEN container:Class THEN container.name
-                        ELSE 'file_level'
-                    END as container_name,
-                    CASE 
-                        WHEN container:Function THEN 'function'
-                        WHEN container:Class THEN 'class'
-                        ELSE 'file'
-                    END as container_type,
-                    COALESCE(container.path, file.path) as path,
-                    container.line_number as container_line_number,
-                    var.line_number as variable_line_number,
-                    var.value as variable_value,
-                    var.context as variable_context,
-                    COALESCE(container.is_dependency, file.is_dependency, false) as is_dependency
-                ORDER BY is_dependency ASC, path, variable_line_number, container_line_number,
-                         container_type, container_name, variable_context, variable_value
-                {limit_clause}
-            """, **params)
-            
+            result = session.run(row_query, **params)
             return result.data()
     
     def find_class_hierarchy(self, class_name: str, path: Optional[str] = None, repo_path: Optional[str] = None) -> Dict[str, Any]:
@@ -1157,33 +1255,52 @@ class CodeFinder:
                 "methods": methods_result.data()
             }
     
+    def _find_function_overrides_queries(
+        self, function_name: str, repo_path: Optional[str] = None, limit: Optional[int] = None
+    ) -> Tuple[str, str, Dict[str, Any]]:
+        repo_path = self._repo_path_prefix(repo_path)
+        repo_filter = "AND class.path STARTS WITH $repo_path" if repo_path else ""
+        limit_clause = "LIMIT $limit" if limit is not None else ""
+        params: Dict[str, Any] = {"function_name": function_name, "repo_path": repo_path}
+        if limit is not None:
+            params["limit"] = limit
+        match_clause = f"""
+            MATCH (class:Class)-[:CONTAINS]->(func:Function {{name: $function_name}})
+            WHERE 1=1 {repo_filter}
+            OPTIONAL MATCH (file:File)-[:CONTAINS]->(class)
+        """
+        projection = """
+            class.name as class_name,
+            class.path as class_file_path,
+            func.name as function_name,
+            func.line_number as function_line_number,
+            func.args as function_args,
+            func.docstring as function_docstring,
+            func.is_dependency as is_dependency,
+            file.name as file_name
+        """
+        row_query = f"""
+            {match_clause}
+            RETURN DISTINCT {projection}
+            ORDER BY is_dependency ASC, class_name, class_file_path, function_line_number,
+                     file_name, function_docstring
+            {limit_clause}
+        """
+        count_query = f"""
+            {match_clause}
+            WITH DISTINCT {projection}
+            RETURN count(*) AS total
+        """
+        return row_query, count_query, params
+
     def find_function_overrides(self, function_name: str, repo_path: Optional[str] = None, limit: Optional[int] = None) -> List[Dict]:
         """Find all implementations of a function across different classes"""
         repo_path = self._repo_path_prefix(repo_path)
+        row_query, _, params = self._find_function_overrides_queries(
+            function_name, repo_path=repo_path, limit=limit
+        )
         with self.driver.session() as session:
-            repo_filter = "AND class.path STARTS WITH $repo_path" if repo_path else ""
-            limit_clause = "LIMIT $limit" if limit is not None else ""
-            params = {"function_name": function_name, "repo_path": repo_path}
-            if limit is not None:
-                params["limit"] = limit
-            result = session.run(f"""
-                MATCH (class:Class)-[:CONTAINS]->(func:Function {{name: $function_name}})
-                WHERE 1=1 {repo_filter}
-                OPTIONAL MATCH (file:File)-[:CONTAINS]->(class)
-                RETURN DISTINCT
-                    class.name as class_name,
-                    class.path as class_file_path,
-                    func.name as function_name,
-                    func.line_number as function_line_number,
-                    func.args as function_args,
-                    func.docstring as function_docstring,
-                    func.is_dependency as is_dependency,
-                    file.name as file_name
-                ORDER BY is_dependency ASC, class_name, class_file_path, function_line_number,
-                         file_name, function_docstring
-                {limit_clause}
-            """, **params)
-            
+            result = session.run(row_query, **params)
             return result.data()
     
     def find_dead_code(self, exclude_decorated_with: Optional[List[str]] = None, repo_path: Optional[str] = None, graph_name: str = None, limit: Optional[int] = None, include_low_confidence: bool = False) -> Dict[str, Any]:
@@ -1626,7 +1743,14 @@ class CodeFinder:
         
         # Use depth if provided, otherwise default to 3 for 'all' queries
         effective_depth = depth if depth is not None else 3
-        
+
+        def _total_if_truncated(truncated: bool, query_builder, *builder_args, **builder_kwargs) -> Dict[str, Any]:
+            if not truncated:
+                return {}
+            _, count_query, count_params = query_builder(*builder_args, **builder_kwargs)
+            total = self._run_count_query(count_query, count_params)
+            return {"results_total": total} if total is not None else {}
+
         try:
             if query_type == "find_callers":
                 raw_results = self.who_calls_function(target, context, repo_path=repo_path, limit=req_limit + 1 if req_limit is not None else None)
@@ -1646,7 +1770,9 @@ class CodeFinder:
                 envelope = {
                     "query_type": "find_callers", "target": target, "context": context,
                     "target_file_path": target_file_path, "results": results,
-                    "summary": summary, "truncated": truncated, "result_limit": req_limit, **limit_details,
+                    "summary": summary, "truncated": truncated, "result_limit": req_limit,
+                    **_total_if_truncated(truncated, self._who_calls_function_queries, target, context, repo_path=repo_path),
+                    **limit_details,
                 }
                 if target_file_path is None and len(target_paths) > 1:
                     envelope["note"] = (
@@ -1666,11 +1792,20 @@ class CodeFinder:
 
                 return {
                     "query_type": "find_callees", "target": target, "context": context, "results": results,
-                    "summary": summary, "truncated": truncated, "result_limit": req_limit, **limit_details,
+                    "summary": summary, "truncated": truncated, "result_limit": req_limit,
+                    **_total_if_truncated(truncated, self._what_does_function_call_queries, target, context, repo_path=repo_path),
+                    **limit_details,
                 }
                 
             elif query_type == "find_importers":
-                raw_results = self.who_imports_module(target, repo_path=repo_path, limit=req_limit + 1 if req_limit is not None else None)
+                with self.driver.session() as session:
+                    local_imports = self._local_js_imports(session, target, self._repo_path_prefix(repo_path))
+                raw_results = self.who_imports_module(
+                    target,
+                    repo_path=repo_path,
+                    limit=req_limit + 1 if req_limit is not None else None,
+                    local_imports=local_imports,
+                )
                 truncated = bool(req_limit and len(raw_results) > req_limit)
                 results = raw_results[:req_limit] if truncated else raw_results
 
@@ -1680,7 +1815,15 @@ class CodeFinder:
 
                 return {
                     "query_type": "find_importers", "target": target, "results": results,
-                    "summary": summary, "truncated": truncated, "result_limit": req_limit, **limit_details,
+                    "summary": summary, "truncated": truncated, "result_limit": req_limit,
+                    **_total_if_truncated(
+                        truncated,
+                        self._who_imports_module_queries,
+                        target,
+                        repo_path=repo_path,
+                        local_imports=local_imports,
+                    ),
+                    **limit_details,
                 }
                 
             elif query_type == "find_functions_by_argument":
@@ -1694,7 +1837,9 @@ class CodeFinder:
 
                 return {
                     "query_type": "find_functions_by_argument", "target": target, "context": context, "results": results,
-                    "summary": summary, "truncated": truncated, "result_limit": req_limit, **limit_details,
+                    "summary": summary, "truncated": truncated, "result_limit": req_limit,
+                    **_total_if_truncated(truncated, self._find_functions_by_argument_queries, target, context, repo_path=repo_path),
+                    **limit_details,
                 }
             
             elif query_type == "find_functions_by_decorator":
@@ -1708,7 +1853,9 @@ class CodeFinder:
 
                 return {
                     "query_type": "find_functions_by_decorator", "target": target, "context": context, "results": results,
-                    "summary": summary, "truncated": truncated, "result_limit": req_limit, **limit_details,
+                    "summary": summary, "truncated": truncated, "result_limit": req_limit,
+                    **_total_if_truncated(truncated, self._find_functions_by_decorator_queries, target, context, repo_path=repo_path),
+                    **limit_details,
                 }
                 
             elif query_type in ["who_modifies", "modifies", "mutations", "changes", "variable_usage"]:
@@ -1724,7 +1871,9 @@ class CodeFinder:
                     "query_type": "who_modifies", "target": target, "results": results,
                     "analysis_kind": "variable_binding_containers",
                     "limitations": "This locates stored variable bindings and their containers; it does not trace write sites, aliases or dataflow.",
-                    "summary": summary, "truncated": truncated, "result_limit": req_limit, **limit_details,
+                    "summary": summary, "truncated": truncated, "result_limit": req_limit,
+                    **_total_if_truncated(truncated, self._who_modifies_variable_queries, target, repo_path=repo_path),
+                    **limit_details,
                 }
             
             elif query_type in ["class_hierarchy", "inheritance", "extends"]:
@@ -1745,7 +1894,9 @@ class CodeFinder:
 
                 return {
                     "query_type": "overrides", "target": target, "results": results,
-                    "summary": summary, "truncated": truncated, "result_limit": req_limit, **limit_details,
+                    "summary": summary, "truncated": truncated, "result_limit": req_limit,
+                    **_total_if_truncated(truncated, self._find_function_overrides_queries, target, repo_path=repo_path),
+                    **limit_details,
                 }
             
             elif query_type in ["dead_code", "unused", "unreachable"]:

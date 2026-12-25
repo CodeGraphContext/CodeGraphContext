@@ -153,6 +153,8 @@ def analyze_code_relationships(code_finder: CodeFinder, **args) -> Dict[str, Any
         if isinstance(results, dict) and "truncated" in results:
             response["truncated"] = results["truncated"]
             response["result_limit"] = results.get("result_limit")
+            if "results_total" in results:
+                response["results_total"] = results["results_total"]
             if "result_limit_requested" in results:
                 response["result_limit_requested"] = results["result_limit_requested"]
                 response["result_limit_notice"] = results["result_limit_notice"]
