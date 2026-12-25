@@ -68,6 +68,14 @@ class _DDLRunner:
             return None
 
 
+def _drop_occurrence_indexes(ddl: _DDLRunner) -> None:
+    """Drop the FalkorDB indexes on occurrence_index that earlier versions created."""
+    result = ddl.run("CALL db.indexes() YIELD label, properties RETURN label, properties")
+    for row in result.data() if result is not None else ():
+        if row["label"] in POSITIONAL_IDENTITY_LABELS and "occurrence_index" in row["properties"]:
+            ddl.run(f"DROP INDEX FOR (n:{row['label']}) ON (n.occurrence_index)")
+
+
 def create_graph_schema(driver: Any, db_manager: Any) -> None:
     """Create constraints and indexes. *driver* must support .session() context manager."""
     if getattr(db_manager, "read_only", False) is True:
@@ -97,11 +105,15 @@ def create_graph_schema(driver: Any, db_manager: Any) -> None:
                 ddl.run("CREATE INDEX IF NOT EXISTS FOR (d:Directory) ON (d.path)")
                 ddl.run("CREATE INDEX IF NOT EXISTS FOR (m:Module) ON (m.name)")
                 # occurrence_index is part of the MERGE key for these labels
-                # (#1393), so it belongs in the supporting index.
+                # (#1393), but it must not be indexed: in a graph loaded from
+                # disk FalkorDB does not find an indexed property that is 0,
+                # as this one nearly always is. The other three select the
+                # node, and the planner filters by the fourth.
+                _drop_occurrence_indexes(ddl)
                 for _label, _var in POSITIONAL_IDENTITY_LABELS.items():
                     ddl.run(
                         f"CREATE INDEX IF NOT EXISTS FOR ({_var}:{_label}) "
-                        f"ON ({_var}.name, {_var}.path, {_var}.line_number, {_var}.occurrence_index)"
+                        f"ON ({_var}.name, {_var}.path, {_var}.line_number)"
                     )
                 ddl.run("CREATE INDEX IF NOT EXISTS FOR (a:Annotation) ON (a.name, a.path, a.line_number)")
                 ddl.run("CREATE INDEX IF NOT EXISTS FOR (em:EnumMember) ON (em.name, em.path)")
