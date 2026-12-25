@@ -78,6 +78,7 @@ CodeGraphContext indexes source code into a property graph of files, symbols, ca
 - [Connect an AI assistant](#connect-an-ai-assistant)
 - [Features and workflows](#features-and-workflows)
 - [Supported languages and formats](#supported-languages-and-formats)
+- [Wails, Go RPC, and cgo](#wails-go-rpc-and-cgo)
 - [Database options](#database-options)
 - [SCIP indexing](#scip-indexing-optional)
 - [Portable bundles](#portable-bundles)
@@ -214,6 +215,18 @@ their arguments (`@Preview(showBackground = true)`). This makes `find_dead_code`
 `Composable`, `Preview`, `Test` and `Provides`. That filter matches on functions, so class-level
 annotations do not affect it. Annotations on interfaces, objects, constructors, parameters and
 properties are not yet recorded.
+
+### Wails, Go RPC, and cgo
+
+Calls are also followed where they leave the language or the process:
+
+| Supported | What is linked |
+| --- | --- |
+| **Wails v2** | Functions generated in `wailsjs` → bound Go methods; models in `models.ts` → Go structs |
+| **Go RPC** (`net/rpc` and libraries with the same API) | `client.Call("Service.Method", args, &reply)` → the method of the registered service, with the fields of both sides compared |
+| **cgo** | `C.name(...)` → C functions and C++ functions declared `extern "C"`; C and C++ code → Go functions with `//export` |
+
+No configuration and no Go toolchain is needed. See the [guide with examples, queries, and limits](docs/docs/guides/wails-rpc-cgo.md).
 
 ---
 

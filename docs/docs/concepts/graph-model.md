@@ -56,7 +56,7 @@ A macro whose code calls a Go function, and does not only declare it, gives an e
 
 ## Wails v2 and Go RPC
 
-Two passes add ordinary `CALLS` edges where a call crosses a language or process boundary by name. Their `resolution_method` property says which rule produced the edge.
+Two passes add ordinary `CALLS` edges where a call crosses a language or process boundary by name. Their `resolution_method` property says which rule produced the edge. The [guide to Wails, Go RPC, and cgo](../guides/wails-rpc-cgo.md) shows them with examples and queries.
 
 ### Wails v2
 

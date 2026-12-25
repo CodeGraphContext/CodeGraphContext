@@ -12,7 +12,7 @@ This page separates the current implementation from future work. Package behavio
 | Bundles and migration | [Bundles](guides/bundles.md), [migration](guides/migrate-between-backends.md) | Verification, signing, encryption, diff, and merge already exist; engine files are not interchangeable. |
 | Watchers and hooks | [Indexing](guides/indexing.md), [CLI hooks](reference/cli.md#git-hooks-hook) | Watchers belong to their process; cross-process CLI control is unsupported. |
 | Website playground | [Playground](guides/playground.md) | Browser extraction differs from Python/server indexing. |
-| Frameworks and datasources | [Graph model](concepts/graph-model.md), [datasources](guides/datasource-indexing.md) | Static mappings cover supported constructs, not general runtime dataflow. |
+| Frameworks and datasources | [Graph model](concepts/graph-model.md), [Wails, Go RPC, and cgo](guides/wails-rpc-cgo.md), [datasources](guides/datasource-indexing.md) | Static mappings cover supported constructs, not general runtime dataflow. |
 | Architectural simulation | `cgc simulate --help` | In-memory graph mutations and implementation-defined metrics; not a substitute for executing the application. |
 
 ## Areas for further work
