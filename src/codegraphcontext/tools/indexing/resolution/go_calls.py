@@ -3,28 +3,35 @@
 
 A call has an edge to the function, method or bound closure it runs, a call of a parameter to the
 functions passed for it, and nothing else: conversions, builtins, methods of an interface and
-functions of packages that are not indexed make none.
+functions of packages that are not indexed make none. `cgo.py` tells what `C.name(...)` runs.
 """
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from typing import Any, Dict, List, Optional, Tuple
 
+from .cgo import Cgo
 from .go_types import GoTypes
 from .python_import_targets import _resolved_posix
 
 Target = Tuple[str, str, int]  # (path, name, line)
 
+# `C.name` as an argument, maybe converted: C.visit(C.name), (*[0]byte)(unsafe.Pointer(C.name))
+_POINTER_TO_C = re.compile(r"((?:\(?[\w.*\[\]]+\)?\()*)C\.(\w+)\)*")
+_CONVERSION_OF_C = re.compile(r"C\.(\w+)\)?\(")
+
 
 class GoCalls:
-    def __init__(self, all_file_data: List[Dict[str, Any]]):
-        self.types = GoTypes(all_file_data)
+    def __init__(self, all_file_data: List[Dict[str, Any]], cgo: Optional[Cgo] = None):
+        self.types, self.cgo = GoTypes(all_file_data), cgo
         self.files = [data for data in all_file_data if data.get("lang") == "go"]
         self._passed: Optional[Dict[Tuple[str, int, str], Dict[Target, None]]] = None
+        self._passed_to_c: Optional[Dict[Tuple[str, str, str], Dict[Target, None]]] = None
 
     def expression(self, path: str, call: Dict[str, Any]) -> Optional[tuple]:
-        """("call", callee, arguments) of *call*."""
+        """("call", callee, arguments) of *call*, None for a call in C code."""
         number = call.get("go_call")
         return None if number is None else self.types.body(self.types.files[path])["calls"][number]
 
@@ -35,6 +42,13 @@ class GoCalls:
     def targets(self, path: str, call: Dict[str, Any]) -> Tuple[List[Target], int, str]:
         """(the functions *call* in *path* runs, resolution tier, why there are none)."""
         callee = self._callee(path, call)
+        if self.cgo and self._is_of_c(path, call):
+            caller = (call.get("context") or (None,))[0]
+            passed = self.passed_to_c().get((path, caller, call["name"])) if call.get("lang") == "c" else None
+            if passed:
+                return list(passed), 3, ""
+            found = self.cgo.target(path, call["name"])
+            return ([found[0]], found[1], "") if found else ([], 0, "cgo")
         parameter = self._parameter(path, callee)
         if parameter:
             name, line = parameter
@@ -58,6 +72,40 @@ class GoCalls:
         """(path, line) of the declared function *call* names, if the types tell it."""
         function, _ = self.types.function(path, self._callee(path, call))
         return function and (function.file.path, function.line)
+
+    def _is_of_c(self, path: str, call: Dict[str, Any]) -> bool:
+        """Whether *call* is `C.name(...)`, or stands in the C code above the import."""
+        if call.get("lang") == "c":
+            return True
+        callee = self._callee(path, call)
+        # `import C "example.com/c"` is a package like any other
+        return bool(callee and callee[:2] == ("sel", ("id", "C"))) and (None, "C") in self.types.files[path].imports
+
+    def passed_to_c(self) -> Dict[Tuple[str, str, str], Dict[Target, None]]:
+        """(path, name, parameter) of a C function -> the functions Go passes for the parameter."""
+        if self._passed_to_c is None:
+            self._passed_to_c = defaultdict(dict)
+            for data in self.files if self.cgo else ():
+                path = _resolved_posix(data["path"])
+                for call in data["function_calls"] if data.get("cgo") else ():
+                    found = self.cgo.target(path, call["name"]) if self._is_of_c(path, call) else None
+                    parameters = self.cgo.parameters.get(found[0], ()) if found else ()
+                    for name, argument in zip(parameters, call.get("args") or ()):
+                        passed = self._pointer(path, argument, call)
+                        if name and passed:
+                            self._passed_to_c[(found[0][0], found[0][1], name)][passed] = None
+        return self._passed_to_c
+
+    def _pointer(self, path: str, argument: str, call: Dict[str, Any]) -> Optional[Target]:
+        """The function *argument* points to."""
+        if call.get("lang") == "c":
+            found = self.cgo.target(path, argument) if argument.isidentifier() else None
+            return found and found[0]
+        pointer = _POINTER_TO_C.fullmatch(re.sub(r"\s", "", argument))
+        if not pointer or any(self.cgo.target(path, name) for name in _CONVERSION_OF_C.findall(pointer[1])):
+            return None  # the result of a C function
+        found = self.cgo.target(path, pointer[2])
+        return found and found[0]
 
     def _parameter(self, path: str, callee: Optional[tuple]) -> Optional[Tuple[str, int]]:
         """(name, line of the function) if *callee* is a parameter."""

@@ -47,6 +47,12 @@ CGC derives the type of the operand of a Go call from the indexed source, withou
 
 Where files for several platforms declare the same name, the caller's own `//go:build` constraint and file name choose the declaration; a caller without them is read as `linux/amd64`.
 
+### cgo
+
+In a file with `import "C"`, a call of `C.name` leads to the C function, or the C++ function declared `extern "C"`, that the Go command would compile into the package: from the comment above the import, from the C and C++ files of the package directory, or from files they include. In the other direction, C code that calls a Go function marked `//export` leads to that function, and a C function that calls a parameter leads to the functions Go passes for it, as in `C.each(n, C.visit(C.goVisit))`. Of several definitions under `#if`, the one compiled with the `#cgo` flags and the build constraint of the caller is chosen. C++ member calls and `new` follow the declared type of the operand, and the body of a test macro such as `TEST_F(Fixture, name)` is read as a method of the fixture. Overloads the caller does not see are no candidates, and `C.name` means the one that `extern "C"` declares. There is no edge where the arguments do not decide between overloads, or where a function is defined in several directories that are equally near to the caller. A macro before the name of a class or before a function, `class ENGINE_API Engine`, is passed over. A function defined for several platforms is chosen for that of the caller by the names of the files, `proc-win32.cc`, and by `#if`, for Linux where nothing tells; a file with a fake for tests or the input of a generator gives way to the real one. Of a `const` and another method with the same parameters the first is taken.
+
+A macro whose code calls a Go function, and does not only declare it, gives an edge from its file, at the line of that call. Apart from this there is no edge for a call that a macro expands to, none through a function pointer that C code stores and calls later, and none to a library that is only linked.
+
 ## Framework, build, and datasource metadata
 
 Spring beans and HTTP endpoints are properties on normal `Class` and `Function` nodes: for example, `spring_stereotype`, `request_mapping_prefix`, `http_method`, and `http_path`. They are not separate `SpringBean` or `SpringEndpoint` node labels. Framework passes can add `INJECTS`, `PROVIDES_BEAN`, and `EXPOSES_ENDPOINT` relationships.

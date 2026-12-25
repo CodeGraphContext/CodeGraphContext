@@ -10,6 +10,7 @@ from ....cli.config_manager import get_config_value
 from ...type_utils import strip_type_modifiers
 from ...languages.js_reexports import binding_imports
 from ....utils.debug_log import info_logger
+from .cgo import C_FAMILY, Cgo
 from .cpp_types import CppTypes
 from .go_calls import GoCalls
 from .javascript_import_targets import JS_FAMILY, JavascriptImportTargets
@@ -2459,7 +2460,12 @@ def build_function_call_groups(
     py_targets: Optional[PythonImportTargets] = None
     js_targets: Optional[JavascriptImportTargets] = None
     go_calls: Optional[GoCalls] = None
+    cgo = Cgo(all_file_data) if any(data.get("cgo") for data in all_file_data) else None
     cpp_types: Optional[CppTypes] = None
+    if cgo:
+        go_calls = GoCalls(all_file_data, cgo)
+        for parameter, passed in go_calls.passed_to_c().items():
+            callback_arg_targets[parameter].update(passed)
 
     for idx, file_data in enumerate(all_file_data):
         caller_file_path = _resolved_posix(file_data["path"])
@@ -3021,7 +3027,7 @@ def build_function_call_groups(
 
         if caller_lang == "go":
             if go_calls is None:
-                go_calls = GoCalls(all_file_data)
+                go_calls = GoCalls(all_file_data, cgo)
             for call in file_data.get("function_calls", []):
                 for edge in go_calls.edges(file_data, call, diagnostics):
                     tier = edge["resolution_tier"]
@@ -3120,7 +3126,7 @@ def build_function_call_groups(
                 continue  # `new X` where the types do not follow
             if caller_lang == "cpp" and call.get("cpp_call") is not None:
                 if cpp_types is None:
-                    cpp_types = CppTypes(all_file_data)
+                    cpp_types = CppTypes(all_file_data, cgo and cgo.compiled_one)
                 typed_target, reason = cpp_types.target(caller_file_path, call["cpp_call"])
                 if typed_target:
                     same_file = typed_target[0] == caller_file_path
@@ -3141,6 +3147,8 @@ def build_function_call_groups(
                     if not lambdas:
                         continue  # what it holds is not known
                     by_type = [(caller_file_path, call["name"], max(lambdas))], 2
+            if not by_type and cgo and caller_lang in C_FAMILY and not call.get("inferred_obj_type"):
+                by_type = cgo.targets_from_c(caller_file_path, call["name"])
             if by_type and enclosing_fn:
                 targets, tier = by_type
                 for target_fp, target_name, target_line in targets:
@@ -3532,6 +3540,13 @@ def build_function_call_groups(
         if (idx + 1) % 1000 == 0:
             info_logger(f"[CALLS] Resolved {idx + 1}/{len(all_file_data)} files... ({len(resolved_calls)} calls)")
 
+    emitted = {_resolved_posix(path) for path in emit_paths} if emit_paths is not None else None
+    for edge in cgo.calls_in_macros(emitted) if cgo else ():
+        edge["confidence"] = _TIER_CONFIDENCE[edge["resolution_tier"]]
+        edge["confidence_label"] = _confidence_label(edge["resolution_tier"], False)
+        edge["exact_target"] = True
+        resolved_calls.append(edge)
+
     info_logger(f"[CALLS] Resolution complete: {len(resolved_calls)} total CALLS edges identified.")
 
     fn_to_fn: List[Dict[str, Any]] = []
@@ -3545,7 +3560,6 @@ def build_function_call_groups(
     file_to_interface: List[Dict[str, Any]] = []
     file_to_object: List[Dict[str, Any]] = []
 
-    emitted = {_resolved_posix(path) for path in emit_paths} if emit_paths is not None else None
     for edge in resolved_calls:
         # Normalize paths for DB consistency (Windows: backslash → forward slash)
         caller_fp = edge.get("caller_file_path")

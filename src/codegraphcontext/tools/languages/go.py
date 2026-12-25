@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 from codegraphcontext.utils.debug_log import debug_log, info_logger, error_logger, warning_logger
 from codegraphcontext.utils.tree_sitter_manager import execute_query
+from .cgo import cgo_facts, parse_c_code
 from .go_type_facts import go_type_facts
 
 
@@ -273,6 +274,11 @@ class GoTreeSitterParser:
         go_types, typed_calls = go_type_facts(root_node, self.source)
         function_calls = self._find_calls(root_node, typed_calls)
         variables = self._find_variables(root_node)
+        cgo, c_code = cgo_facts(root_node, self.source)
+        if c_code:
+            c_functions, c_calls = parse_c_code(c_code, index_source)
+            functions.extend(c_functions)
+            function_calls.extend(c_calls)
 
         return {
             "path": str(path),
@@ -286,6 +292,7 @@ class GoTreeSitterParser:
             "lang": self.language_name,
             "package_name": package_name,
             "go_types": go_types,
+            "cgo": cgo,
         }
 
     def _find_functions(self, root_node):
