@@ -87,7 +87,10 @@ TS_QUERIES = {
     "calls": """
         (call_expression function: (import)) @dynamic_import
         (call_expression function: (identifier) @name)
+        (call_expression function: (await_expression (identifier) @name))
         (call_expression function: (member_expression property: (property_identifier) @name))
+        (call_expression function: (await_expression
+            (member_expression property: (property_identifier) @name)))
         (new_expression constructor: (identifier) @name)
         (new_expression constructor: (member_expression property: (property_identifier) @name))
     """,
@@ -532,10 +535,15 @@ class TypescriptTreeSitterParser:
                 call_node = node.parent
                 while call_node and call_node.type not in ('call_expression', 'new_expression') and call_node.type != 'program':
                     call_node = call_node.parent
+                awaited = None
                 if call_node:
                     func_node = call_node.child_by_field_name('function')
                     if func_node and func_node.type == 'import':
                         continue
+                    # tree-sitter-typescript reads `await f<T>(x)` as a call whose
+                    # function is `await f`; the call is to `f`.
+                    if func_node and func_node.type == 'await_expression':
+                        awaited = func_node.named_children[0]
 
                 name = self._get_node_text(node)
 
@@ -550,9 +558,12 @@ class TypescriptTreeSitterParser:
                         if arg.type not in ('(', ')', ','):
                             args.append(self._get_node_text(arg))
 
+                full_name = self._get_node_text(call_node) if call_node else name
+                if awaited:
+                    full_name = call_node.text[awaited.start_byte - call_node.start_byte:].decode('utf-8')
                 call_data = {
                     "name": name,
-                    "full_name": self._get_node_text(call_node) if call_node else name,
+                    "full_name": full_name,
                     "line_number": node.start_point[0] + 1,
                     "args": args,
                     "inferred_obj_type": None,
