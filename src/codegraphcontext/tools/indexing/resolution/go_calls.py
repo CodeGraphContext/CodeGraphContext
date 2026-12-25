@@ -111,7 +111,7 @@ class GoCalls:
         """(name, line of the function) if *callee* is a parameter."""
         if callee is None or callee[0] != "var":
             return None
-        return self.types.body(self.types.files[path])["params"].get(callee[1])
+        return self.types.parameters(path).get(callee[1])
 
     def _function_values(self, path: str, argument: Optional[tuple]) -> List[Target]:
         function, _ = self.types.function(path, argument)

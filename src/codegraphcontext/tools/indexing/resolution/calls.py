@@ -15,6 +15,7 @@ from .cpp_types import CppTypes
 from .go_calls import GoCalls
 from .javascript_import_targets import JS_FAMILY, JavascriptImportTargets
 from .js_runtime_globals import JS_RUNTIME_GLOBALS, js_import_rebound, js_module_bound_names, js_nested_function_visible
+from .rpc_bridge import rpc_bridge_calls
 from .wails_bridge import wails_bridge_calls
 # the path helpers live in the Python import-target layer (standard library only)
 from .python_import_targets import (
@@ -3550,6 +3551,7 @@ def build_function_call_groups(
     emitted = {_resolved_posix(path) for path in emit_paths} if emit_paths is not None else None
     for edge in (
         wails_bridge_calls(all_file_data, emitted, diagnostics, go_calls.types if go_calls else None)
+        + rpc_bridge_calls(all_file_data, emitted, diagnostics, go_calls)
         + (cgo.calls_in_macros(emitted) if cgo else [])
     ):
         edge["confidence"] = _TIER_CONFIDENCE[edge["resolution_tier"]]

@@ -54,9 +54,11 @@ In a file with `import "C"`, a call of `C.name` leads to the C function, or the 
 
 A macro whose code calls a Go function, and does not only declare it, gives an edge from its file, at the line of that call. Apart from this there is no edge for a call that a macro expands to, none through a function pointer that C code stores and calls later, and none to a library that is only linked.
 
-## Wails v2
+## Wails v2 and Go RPC
 
-A pass adds an ordinary `CALLS` edge where the JavaScript of a Wails application calls Go. Its `resolution_method` property says which rule produced the edge.
+Two passes add ordinary `CALLS` edges where a call crosses a language or process boundary by name. Their `resolution_method` property says which rule produced the edge.
+
+### Wails v2
 
 | `resolution_method` | Call site | Target |
 |---|---|---|
@@ -69,6 +71,15 @@ MATCH (model:Class)-[:MAPS_TO]->(struct:Struct)
 RETURN model.name, struct.path, struct.line_number
 LIMIT 20
 ```
+
+### Go RPC
+
+| `resolution_method` | Call site | Target |
+|---|---|---|
+| `rpc_wire_match` | A `"Type.Method"` string that Go code passes to an RPC client, where every field of the request and reply types has a field of a compatible type on the server | The method of the service registered with `Register`, `RegisterService`, or `RegisterName` |
+| `rpc_name` | The same, where the types cannot be read (behind a wrapper that sends something of its own, for example), where it depends on the codec whether they fit (`int` and `uint`, `[]byte` and `string`, a type with its own marshaler), or where the client has fields the server does not | The same |
+
+The Go RPC pass covers `net/rpc` and API-compatible frameworks: `func (t *T) Method(args A, reply *R, ...) error`. Both sides have to be Go: a call from a JavaScript or TypeScript client is not linked. The name of the service and of the method may be constants, also of the function around the call. The registration may stand in a function that is given the service or several, `services ...any`, or in a loop over a slice or a map that is written out, and the service may be built by a function literal that returns `any`. Of several services with one name, the one whose fields fit best is taken, then the one registered closest to the call in the directory tree. It adds no edge when a field has incompatible types on the two sides, when a tie between services is left, or when a string merely mentions a method, for example in a log message. A service registered in a `_test.go` file serves only the tests of that directory.
 
 ## Framework, build, and datasource metadata
 

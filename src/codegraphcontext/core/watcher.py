@@ -20,6 +20,7 @@ if typing.TYPE_CHECKING:
 
 from .cgcignore import build_ignore_spec
 from ..tools.indexing.constants import DEFAULT_IGNORE_PATTERNS
+from ..tools.indexing.resolution.rpc_bridge import go_wire_facts
 from ..cli.config_manager import get_config_value
 from ..utils.debug_log import debug_log, info_logger, error_logger, warning_logger
 from ..utils.path_ignore import IndexPathFilter
@@ -376,6 +377,9 @@ class RepositoryEventHandler(FileSystemEventHandler):
             if isinstance(parsed, dict) and parsed.get('path') and 'error' not in parsed:
                 source_digest = hashlib.sha256()
                 facts = _resolution_facts(parsed, source_digest)
+                if parsed.get("lang") == "go":
+                    # RPC calls are linked by declared types, which the symbols do not spell out
+                    source_digest.update(go_wire_facts(parsed).encode("utf-8", errors="surrogatepass"))
                 current[key] = (signature, deepcopy(facts), source_digest.digest())
         self._resolution_context_changed = cache.keys() != current.keys() or any(
             cache[key][1:] != value[1:]

@@ -87,6 +87,7 @@ class _Function(NamedTuple):
 class _Package:
     def __init__(self, directory: str, name: str):
         self.directory, self.name = directory, name
+        self.standard: Optional[str] = None  # the import path of a package of the standard library
         self.files: List[_File] = []
         self.types: Dict[str, List[_Type]] = defaultdict(list)
         self.functions: Dict[str, List[_Function]] = defaultdict(list)
@@ -172,6 +173,24 @@ class GoTypes:
         if found[0] == "function":
             return (found[1], "") if found[1].file.path else (None, "external")
         return None, {"type": "conversion", "builtin": "builtin", "interface": "interface_method"}.get(found[0], "value")
+
+    def parameters(self, path: str) -> Dict[int, Tuple[str, int]]:
+        """The variables of the file that are parameters: index -> (name, line of the function)."""
+        return self.body(self.files[path])["params"]
+
+    def is_assigned(self, path: str, parameter: int) -> bool:
+        """Whether a parameter gets another value anywhere in its function."""
+        return parameter in self.body(self.files[path])["assigned"]
+
+    def standard_package(self, path: str, expression: Optional[tuple]) -> Optional[str]:
+        """The import path of the standard package that declares the function or method *expression* names."""
+        found = self._told(path, expression)
+        return found[1].file.package.standard if found and found[0] == "function" else None
+
+    def is_pointer(self, path: str, expression: Optional[tuple]) -> Optional[bool]:
+        """Whether *expression* is a pointer, None if its type is not known."""
+        type_ = self._default(self._told(path, expression))
+        return type_ and type_[0] == "ptr"
 
     def type_of(self, path: str, expression: Optional[tuple]) -> Optional[_Type]:
         """The type declared in the index that *expression* in *path*, or what it points to, has."""
@@ -317,6 +336,7 @@ class GoTypes:
             package = _Package("", data["package_name"]) if data else None
             if package:
                 package.add(_File("", data))
+                package.standard = source
             self._standard[source] = package
         return self._standard[source]
 
