@@ -79,17 +79,18 @@ In a file with `import "C"`, a call of `C.name` leads to the C function, or the 
 
 A macro whose code calls a Go function, and does not only declare it, gives an edge from its file, at the line of that call. Apart from this there is no edge for a call that a macro expands to, none through a function pointer that C code stores and calls later, and none to a library that is only linked.
 
-## Wails v2 and Go RPC
+## Wails and Go RPC
 
 Two passes add ordinary `CALLS` edges where a call crosses a language or process boundary by name. Their `resolution_method` property says which rule produced the edge. The [guide to Wails, Go RPC, and cgo](../guides/wails-rpc-cgo.md) shows them with examples and queries.
 
-### Wails v2
+### Wails v2 and v3
 
 | `resolution_method` | Call site | Target |
 |---|---|---|
 | `wails_binding` | `window['go'][package][Type][Method](...)` in generated Wails v2 bindings, or `window.go.package.Type.Method(...)` in code written by hand, also as `(window as any).go...` or through a constant, `const app = window.go.main.App`. The markup of a component counts too, `@click="app.Load()"`, with the names of `<script setup>` in Vue or of the script in Svelte | The bound Go method |
+| `wails_binding` | `$Call.ByID(number, ...)` in generated Wails v3 bindings, or `Call.ByName("import/path.Type.Method", ...)` in code written by hand, also with a name made of constants: `SERVICE + "Login"` | The method of the bound service |
 
-Wails also writes `wailsjs/go/models.ts`, with a class (or an interface) for every struct the bound methods exchange. Each one has a `MAPS_TO` edge to its Go struct, matched by the name of the Go package and of the type, with the `prefix` and `suffix` of `wails.json` taken into account. A model of a type outside the index, such as `time.Time`, has none. Bindings and models are matched with the packages in the directory of `wails.json`, then with those they import, directly or not. A method or a struct that files for several platforms declare has an edge to each of them:
+Wails also writes `wailsjs/go/models.ts`, with a class (or an interface) for every struct the bound methods exchange. Each one has a `MAPS_TO` edge to its Go struct, matched by the name of the Go package and of the type, with the `prefix` and `suffix` of `wails.json` taken into account. A model of a type outside the index, such as `time.Time`, has none. Bindings and models are matched with the packages in the directory of `wails.json`, then with those they import, directly or not. Wails v3 writes them into a directory named by the import path of the Go package, so the package is known; the number has to be the hash of the method's full name, or the one in its `//wails:id` comment. Of several modules with one path, the closest to the bindings is meant. A method or a struct that files for several platforms declare has an edge to each of them:
 
 ```cypher
 MATCH (model:Class)-[:MAPS_TO]->(struct:Struct)

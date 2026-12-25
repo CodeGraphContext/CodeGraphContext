@@ -223,6 +223,7 @@ Calls are also followed where they leave the language or the process:
 | Supported | What is linked |
 | --- | --- |
 | **Wails v2** | Functions generated in `wailsjs` → bound Go methods; models in `models.ts` → Go structs |
+| **Wails v3** | Functions generated in `frontend/bindings` and `Call.ByName(...)` → methods of the services; models → Go structs |
 | **Go RPC** (`net/rpc` and libraries with the same API) | `client.Call("Service.Method", args, &reply)` → the method of the registered service, with the fields of both sides compared |
 | **cgo** | `C.name(...)` → C functions and C++ functions declared `extern "C"`; C and C++ code → Go functions with `//export` |
 

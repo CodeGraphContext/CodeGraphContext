@@ -6,6 +6,8 @@ In a Go project a call often leaves the language or the process, and a search by
 | --- | --- | --- | --- |
 | [Wails v2](#wails-v2) functions | A function generated in `wailsjs/go` | The bound Go method | `CALLS`, `resolution_method: wails_binding` |
 | [Wails v2](#wails-v2) models | A class or an interface in `wailsjs/go/models.ts` | The Go struct | `MAPS_TO` |
+| [Wails v3](#wails-v3) functions | A function generated in `frontend/bindings`, or `Call.ByName(...)` | The method of the bound service | `CALLS`, `resolution_method: wails_binding` |
+| [Wails v3](#wails-v3) models | A class or an interface in a generated `models.ts` or `models.js` | The Go struct | `MAPS_TO` |
 | [Go RPC](#go-rpc) | `client.Call("Service.Method", args, &reply)` | The method of the registered service | `CALLS`, `resolution_method: rpc_wire_match` or `rpc_name` |
 | [cgo](#cgo), Go to C and C++ | `C.name(...)` | The C function, or the C++ function declared `extern "C"` | `CALLS` |
 | [cgo](#cgo), C and C++ to Go | A call in C or C++ code | The Go function with `//export` | `CALLS` |
@@ -45,7 +47,38 @@ MATCH (model)-[:MAPS_TO]->(struct:Struct)
 RETURN model.name, struct.name, struct.path
 ```
 
-Keep `wailsjs` in the index: without the generated files there is nothing to link. If they are not committed, run `wails generate module` first, and check that no `.gitignore` or `.cgcignore` rule excludes them. A project of several applications is told apart by their `wails.json` files. Wails v3 has other bindings, which are not linked.
+Keep `wailsjs` in the index: without the generated files there is nothing to link. If they are not committed, run `wails generate module` first, and check that no `.gitignore` or `.cgcignore` rule excludes them. A project of several applications is told apart by their `wails.json` files.
+
+## Wails v3
+
+`wails3 generate bindings` writes a directory for every Go package, named by its import path, with a file for every service. A component calls the service through the index of the package, or imports the function itself; both are followed to the Go method:
+
+```ts
+// frontend/src/login.ts
+import { AuthService } from '../bindings/example.com/app/auth';
+
+export async function submit(user: string, password: string) {
+  return await AuthService.Login(user, password); // → Login in authservice.ts → (*AuthService).Login in auth/auth.go
+}
+```
+
+The generated function calls the method by a number, `$Call.ByID(2317632997, user, password)`, or with `-names` by its full name. The number is a hash of that name, or what a `//wails:id` comment gives, and CGC checks it: bindings that no longer fit the Go code make no edge.
+
+An application may do without the generated files and call the methods by name. Such calls are linked as well, also through an object that lists them:
+
+```typescript
+import { Call } from '@wailsio/runtime';
+
+const SERVICE = 'example.com/desk/auth.AuthService.';
+const backend = {
+  login: (user: string, password: string) => Call.ByName(SERVICE + 'Login', user, password), // → (*AuthService).Login
+};
+export const submit = (user: string, password: string) => backend.login(user, password); // → login in backend
+```
+
+The name may be put together from string literals, templates, `const` variables, properties of a constant object, and members of an enum, also imported ones. A name that is known only at run time, `Call.ByName(SERVICE + method)`, gives no edge.
+
+The queries for Wails v2 work unchanged. Keep the generated directory in the index; if it is not committed, run `wails3 generate bindings` first. It may have any name, since the import path at its end tells the package. A method that a service has only from an embedded interface has no body to lead to, and gets no edge.
 
 ## Go RPC
 
@@ -112,4 +145,4 @@ A graph that an earlier version built has none of these edges. Build it again wi
 
 ## Limits
 
-CGC adds an edge only where the source tells one target. The rules, and the calls that have none, are described in the graph model: [Go calls](../concepts/graph-model.md#go-calls), [cgo](../concepts/graph-model.md#cgo), [Wails v2](../concepts/graph-model.md#wails-v2), and [Go RPC](../concepts/graph-model.md#go-rpc).
+CGC adds an edge only where the source tells one target. The rules, and the calls that have none, are described in the graph model: [Go calls](../concepts/graph-model.md#go-calls), [cgo](../concepts/graph-model.md#cgo), [Wails](../concepts/graph-model.md#wails-v2-and-v3), and [Go RPC](../concepts/graph-model.md#go-rpc).

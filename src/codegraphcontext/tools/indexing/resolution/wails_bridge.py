@@ -1,6 +1,6 @@
-"""Wails v2 bindings: generated JavaScript -> bound Go method CALLS edges, generated model -> Go struct MAPS_TO edges.
+"""Wails bindings: generated JavaScript -> bound Go method CALLS edges, generated model -> Go struct MAPS_TO edges.
 
-`wails generate module` writes `frontend/wailsjs/go/<package>/<Struct>.js`, and
+Wails v2: `wails generate module` writes `frontend/wailsjs/go/<package>/<Struct>.js`, and
 every function there forwards to the bound Go method:
 
     export function Login(arg1, arg2) {
@@ -21,14 +21,29 @@ struct the bound methods exchange, in a namespace of the name of the Go package:
     export namespace auth {
         export class User { ... }
     }
+
+Wails v3: `wails3 generate bindings` writes a directory for every Go package, named by its import
+path, `frontend/bindings/example.com/app/auth`, with a file for every service and one for the models:
+
+    export function Login(name: string): $CancellablePromise<User> {
+        return $Call.ByID(11507596, name);
+    }
+
+The id is a hash of `example.com/app/auth.Auth.Login`, or what `//wails:id` above the method says; with
+`-names` it is `$Call.ByName("example.com/app/auth.Auth.Login", name)`. So the directory, the file and the
+function name the method, and the id proves it.
+
+Code written by hand calls by name as well, and often puts the name together: `Call.ByName(SERVICE + "Login")`.
+`js_constants.py` tells the name if it is made of constants.
 """
 
 import bisect
 import json
+import os
 import re
 from collections import defaultdict
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Callable, Dict, Iterable, List, Optional
 
 from ....utils.tree_sitter_manager import get_tree_sitter_manager
 from ...languages.js_module_scope import inner_expression
@@ -36,6 +51,7 @@ from ...languages.packed import unpack
 from .go_packages import GoPackages, receiver_type
 from .go_types import GoTypes
 from .javascript_import_targets import JS_FAMILY, JavascriptImportTargets
+from .js_constants import JsConstants
 from .python_import_targets import _resolved_posix
 
 # `.auth`, `?.auth`, `!.auth` or `["auth"]`
@@ -48,6 +64,20 @@ BINDING = re.compile(_WINDOW + _PART * 3 + r"\s*!?\s*(?:\?\.\s*)?\(")
 _STRUCT = re.compile(_WINDOW + _PART * 2 + r"\s*!?")
 _ALIAS = re.compile(r"=\s*" + _STRUCT.pattern + r"\s*(?=[;\n]|$)")
 _NAMESPACE = re.compile(r"^export namespace (\w+) \{", re.MULTILINE)
+CALL_V3 = re.compile(r"\bCall\s*\.\s*ByID\s*\((?=\s*(\d+))")
+_BY_NAME = re.compile(r"(?:await\s+)?(?:[\w$]+\s*\??\.\s*)*?([\w$]+)\s*\??\.\s*ByName\b")
+_LITERAL = re.compile(r"""(['"`])([^'"`\s\\$]+)\1""")
+_GENERATED_V3 = "Cynhyrchwyd y ffeil hon yn awtomatig"  # the first line of every file v3 writes
+_HOST = re.compile(r"\w[\w-]*(?:\.\w[\w-]*)+")  # the first element of an import path from outside, `github.com`
+_OWN_ID = re.compile(r"//wails:id\s+(\d+)\s*$")
+
+
+def _binding_id(name: str) -> int:
+    """The id Wails v3 gives the method of this full name: FNV-1a, 32 bits."""
+    value = 0x811C9DC5
+    for byte in name.encode():
+        value = (value ^ byte) * 0x01000193 & 0xFFFFFFFF
+    return value
 
 
 class WailsBridge:
@@ -63,12 +93,17 @@ class WailsBridge:
         self.app_roots: Dict[Path, Optional[Path]] = {}
         self.imports: Dict[Path, set] = defaultdict(set)  # directory of a package -> what it imports
         self._built: Dict[Path, set] = {}
+        self.names: Dict[Path, set] = defaultdict(set)  # directory -> the name of the package there
+        self.receivers: Dict[Path, set] = defaultdict(set)  # directory of a package -> types with a method
+        self._import_paths: Optional[Dict[str, List[Path]]] = None
+        self._bound: Dict[Path, Optional[tuple]] = {}
         self.packages = GoPackages()
         for fd in all_file_data:
             if fd.get("lang") != "go" or str(fd.get("path", "")).endswith("_test.go"):
                 continue
             path = _resolved_posix(fd["path"])
             package = fd.get("package_name")
+            self.names[Path(path).parent].add(package)
             self.imports[Path(path).parent].update(imp.get("source") for imp in fd.get("imports") or ())
             if package == "main":
                 self.main_files[Path(path).parent.as_posix()].append(fd)
@@ -77,6 +112,7 @@ class WailsBridge:
                 if package and receiver and name and name[0].isupper():
                     self.methods[(package, receiver, name)].append((path, fn))
                     self.keys[(path, fn.get("line_number"))] = package, receiver, name
+                    self.receivers[Path(path).parent].add(receiver)
             types = unpack(fd["go_types"]["declared"])["types"] if fd.get("go_types") and fd.get("structs") else {}
             for struct in fd.get("structs") or ():
                 self.structs[(package, struct["name"])].append((path, struct))
@@ -98,12 +134,18 @@ class WailsBridge:
         structs = self._of_app(binding_file, package, self.structs.get((package, struct), []))
         if not structs:
             return self._of_app(binding_file, package, methods)
-        directory = Path(structs[0][0]).parent
+        return self._methods_in(Path(structs[0][0]).parent, package, struct, method)
+
+    def _methods_in(self, directory: Path, package: str, struct: str, method: str) -> List[tuple]:
+        """[(path, function record)] of the *method* of a type of the package in *directory*."""
+        methods = self.methods.get((package, struct, method), ())
         own = [(path, fn) for path, fn in methods if Path(path).parent == directory]
         if own:
             return own
         # a method the struct has from an embedded one
-        for path, _struct in structs:
+        for path, _struct in self.structs.get((package, struct), ()):
+            if Path(path).parent != directory:
+                continue
             self.types = self.types or GoTypes(self.files)
             promoted = self.types.method_of(path, struct, method)
             if promoted in self.keys:
@@ -119,6 +161,89 @@ class WailsBridge:
             generic = [g for g in self.generics[package] if model.startswith(g + "_") and model.endswith("_")]
             name = max(generic, key=len, default=model)
         return self._of_app(models_file, package, self.structs.get((package, name), []))
+
+    def targets_v3(self, binding_file: str, function: str, number: str, full_name: str) -> List[tuple]:
+        """[(path, function record)] of the Go method that Wails v3 calls by *number* or by *full_name*."""
+        if full_name:
+            if full_name.count(".") < 2:
+                return []
+            import_path, struct, method = full_name.rsplit(".", 2)
+            directory = self.package_of_bindings(binding_file)
+            if import_path != "main":
+                directory = self._directory(binding_file, import_path)
+            elif "main" not in self.names.get(directory, ()):  # code written by hand, which does not tell the program
+                programs = (Path(d) for d in self.main_files)
+                directory = self._closest(binding_file, [d for d in programs if self._methods_in(d, "main", struct, method)])
+            packages = sorted(self.names.get(directory, ()), key=str)
+            found = (self._methods_in(directory, package, struct, method) for package in packages)
+            return next(filter(None, found), [])
+        directory = self.package_of_bindings(binding_file)
+        stem = Path(binding_file).name.partition(".")[0]
+        for package in sorted(self.names.get(directory, ()), key=str):
+            import_path = "main" if package == "main" else self._bound[Path(binding_file).parent][1]
+            structs = {name for of, name in self.structs if of == package} | self.receivers[directory]
+            for struct in (name for name in structs if name.lower() == stem):
+                found = self._methods_in(directory, package, struct, function)
+                expected = _binding_id(f"{import_path}.{struct}.{function}")
+                if found and (int(number) == expected or int(number) == self._own_id(*found[0])):
+                    return found
+        return []
+
+    def package_of_bindings(self, binding_file: str) -> Optional[Path]:
+        """The directory of the Go package whose import path ends the path to *binding_file*, None if there is none."""
+        parent = Path(binding_file).parent
+        if parent not in self._bound:
+            parts = parent.parts[1:]
+            found = ((self._directory(binding_file, path), path) for path in ("/".join(parts[i:]) for i in range(len(parts))))
+            self._bound[parent] = next((pair for pair in found if pair[0]), None)
+        return self._bound[parent][0] if self._bound[parent] else None
+
+    def _directory(self, binding_file: str, import_path: str) -> Optional[Path]:
+        """The directory of the indexed package *import_path*, as the frontend that has *binding_file* sees it."""
+        located = self.packages.locate(Path(binding_file).parent, import_path)
+        if located in self.names:
+            return located
+        if self._import_paths is None:
+            self._import_paths = defaultdict(list)
+            for directory in self.names:
+                self._import_paths[self.packages.import_path(directory)].append(directory)
+        return self._closest(binding_file, self._import_paths.get(import_path, ()))
+
+    @staticmethod
+    def _closest(binding_file: str, directories: Iterable[Path]) -> Optional[Path]:
+        """The one that shares the longest path with *binding_file*, None if several do."""
+        above = Path(binding_file).parents
+        shared = {d: next(-i for i, parent in enumerate(above) if parent == d or parent in d.parents) for d in directories}
+        best = [d for d, rank in shared.items() if rank == max(shared.values())]
+        return best[0] if len(best) == 1 else None
+
+    def _own_id(self, path: str, fn: Dict[str, Any]) -> Optional[int]:
+        """The id a `//wails:id` in the comment above the method gives it."""
+        try:
+            above = Path(path).read_text(encoding="utf-8", errors="ignore").split("\n")[: fn["line_number"] - 1]
+        except OSError:
+            return None
+        for line in reversed(above):
+            if not line.startswith("//"):
+                return None
+            if match := _OWN_ID.match(line):
+                return int(match.group(1))
+        return None
+
+    def model_targets_v3(self, models_file: str, model: str) -> List[tuple]:
+        """[(path, struct record)] of the Go struct a model of Wails v3 mirrors."""
+        directory = self.package_of_bindings(models_file)
+        if directory:
+            # no id proves it: `bindings/github.com/a/log` is not the package `log` of the repository
+            parent = Path(models_file).parent
+            import_path = self._bound[parent][1]
+            above = parent.parents[import_path.count("/")]
+            parts = above.relative_to(os.path.commonpath((above, directory))).parts
+            start = max((i for i, part in enumerate(parts, 1) if part.startswith("bindings")), default=0)
+            if not _HOST.fullmatch(import_path.split("/")[0]) and any(map(_HOST.fullmatch, parts[start:])):
+                return []
+        structs = (found for package in self.names.get(directory, ()) for found in self.structs.get((package, model), ()))
+        return [(path, struct) for path, struct in structs if Path(path).parent == directory]
 
     def _of_app(self, binding_file: str, package: str, candidates: List[tuple]) -> List[tuple]:
         """The *candidates* of the one package of that name the app of *binding_file* binds."""
@@ -184,26 +309,36 @@ def build_wails_model_links(all_file_data: List[Dict[str, Any]]) -> List[Dict[st
     """MAPS_TO edges from the models Wails generates for the frontend to the Go structs they mirror."""
     bridge = None
     links: List[Dict[str, Any]] = []
+    if not any(fd.get("lang") == "go" for fd in all_file_data):
+        return links
     for fd in all_file_data:
-        path = _resolved_posix(fd["path"])
-        if not path.endswith("/wailsjs/go/models.ts"):
+        if fd.get("lang") not in JS_FAMILY or not (fd.get("classes") or fd.get("interfaces")):
             continue
+        path = _resolved_posix(fd["path"])
+        v2 = path.endswith("/wailsjs/go/models.ts")
         try:
-            text = Path(path).read_text(encoding="utf-8", errors="ignore")
+            with open(path, encoding="utf-8", errors="ignore") as file:
+                text = file.read() if v2 else file.readline() + file.readline()
         except OSError:
+            continue
+        if not v2 and _GENERATED_V3 not in text:
             continue
         namespaces = [(text.count("\n", 0, m.start()) + 1, m.group(1)) for m in _NAMESPACE.finditer(text)]
         if bridge is None:
             bridge = WailsBridge(all_file_data)
-        root = bridge.app_root(Path(path).parent)
+        root = bridge.app_root(Path(path).parent) if v2 else None
         prefix, suffix = model_affixes(root / "wails.json") if root else ("", "")
         for label, key in (("Class", "classes"), ("Interface", "interfaces")):
             for model in fd.get(key) or ():
                 name, line = model["name"], model["line_number"]
-                above = bisect.bisect_right(namespaces, (line, ""))
-                if not above or not (name.startswith(prefix) and name.endswith(suffix)):
-                    continue
-                go_name = name[len(prefix) : len(name) - len(suffix)]
+                if v2:
+                    above = bisect.bisect_right(namespaces, (line, ""))
+                    if not above or not (name.startswith(prefix) and name.endswith(suffix)):
+                        continue
+                    go_name = name[len(prefix) : len(name) - len(suffix)]
+                    structs = bridge.model_targets(path, namespaces[above - 1][1], go_name)
+                else:
+                    structs = bridge.model_targets_v3(path, name)
                 links.extend(
                     {
                         "label": label,
@@ -214,7 +349,7 @@ def build_wails_model_links(all_file_data: List[Dict[str, Any]]) -> List[Dict[st
                         "struct_path": struct_path,
                         "struct_line_number": struct["line_number"],
                     }
-                    for struct_path, struct in bridge.model_targets(path, namespaces[above - 1][1], go_name)
+                    for struct_path, struct in structs
                 )
     return links
 
@@ -282,6 +417,39 @@ class _Calls:
         found = (_call_at(code.root, start, end) for code in self.targets.markup(self.path))
         return next(filter(None, found), None)
 
+    def is_of_runtime(self, call, constants: JsConstants) -> bool:
+        """Whether the `Call` of `Call.ByName(...)` may be that of Wails, and no parameter or other object of the name."""
+        receiver = inner_expression(call.child_by_field_name("function").child_by_field_name("object"))
+        while receiver is not None and receiver.type == "member_expression":
+            receiver = inner_expression(receiver.child_by_field_name("object"))
+        declaration = constants.origin(self.path, receiver) if receiver is not None and receiver.type == "identifier" else None
+        if declaration is None:
+            return True
+        value = declaration.child_by_field_name("value") if declaration.type == "variable_declarator" else None
+        return value is not None and value.type != "object" and b"wails" in value.text  # `const { Call } = window.wails`
+
+
+def _calls_by_name(path: str, fd: Dict[str, Any], text: str, constants: Callable[[], JsConstants]) -> List[tuple]:
+    """[(line, name as written, the full name of a Go method, call or None if it is not found)] of the calls
+    `Call.ByName(name, ...)` of Wails v3."""
+    runtime = {"Call", *(imp.get("alias") for imp in fd.get("imports") or () if imp.get("name") == "Call")}
+    found, told = [], None
+    for call in fd.get("function_calls") or ():
+        called = _BY_NAME.match(call["full_name"]) if call.get("name") == "ByName" and call.get("args") else None
+        if not called or called.group(1) not in runtime:
+            continue
+        line, written = call["line_number"], call["args"][0]
+        told = constants().first_arguments(path, "ByName") if told is None else told
+        node, name = told.get((line, written), (None, None))
+        literal = _LITERAL.fullmatch(written)
+        found.append((line, written, literal.group(2) if literal else name, node))
+    if fd.get("lang") in ("vue", "svelte") and "ByName" in text:  # the parser records the calls of the scripts only
+        for (line, written), (node, name) in constants().first_arguments(path, "ByName", in_markup=True).items():
+            called = _BY_NAME.match(node.text.decode("utf-8", errors="ignore"))
+            if called and called.group(1) in runtime:
+                found.append((line, written, name, node))
+    return found
+
 
 def wails_bridge_calls(
     all_file_data: List[Dict[str, Any]],
@@ -289,16 +457,16 @@ def wails_bridge_calls(
     diagnostics: Optional[List[Dict[str, Any]]] = None,
     go_types: Optional[GoTypes] = None,
 ) -> List[Dict[str, Any]]:
-    """CALLS edges from the functions that call `window.go` bindings to the bound Go methods."""
-    bridge = modules = None
+    """CALLS edges from the functions that call a binding, `window.go` or `Call.ByID`, to the bound Go methods."""
+    bridge = constants = None
     edges: List[Dict[str, Any]] = []
     if not any(fd.get("lang") == "go" for fd in all_file_data):
         return edges
 
-    def imports() -> JavascriptImportTargets:
-        nonlocal modules
-        modules = modules or JavascriptImportTargets(all_file_data)
-        return modules
+    def js_constants() -> JsConstants:
+        nonlocal constants
+        constants = constants or JsConstants([fd for fd in all_file_data if fd.get("lang") in JS_FAMILY])
+        return constants
 
     for fd in all_file_data:
         if fd.get("lang") not in JS_FAMILY:
@@ -310,30 +478,45 @@ def wails_bridge_calls(
             text = Path(path).read_text(encoding="utf-8", errors="ignore")
         except OSError:
             continue
-        matches = list(BINDING.finditer(text))
-        through = _calls_of_aliases(path, imports()) if _ALIAS.search(text) else []
-        if not matches and not through:
+        matches = [*BINDING.finditer(text), *CALL_V3.finditer(text)]
+        named = _calls_by_name(path, fd, text, js_constants)
+        through = _calls_of_aliases(path, js_constants().targets) if _ALIAS.search(text) else []
+        if not matches and not named and not through:
             continue
         if bridge is None:
             bridge = WailsBridge(all_file_data, go_types)
         line_starts = [0] + [m.end() for m in re.finditer("\n", text)]
         functions = [fn for fn in fd.get("functions") or () if fn.get("line_number") and fn.get("end_line")]
-        calls = _Calls(path, fd["lang"], text, line_starts, imports())
+        calls = _Calls(path, fd["lang"], text, line_starts, js_constants().targets)
 
         def caller_at(line: int) -> Optional[Dict[str, Any]]:
             enclosing = [fn for fn in functions if fn["line_number"] <= line <= fn["end_line"]]
             return max(enclosing, key=lambda fn: fn["line_number"], default=None)
 
-        # [(line, call as written, package, struct, method)]
-        found = list(through)
+        found = [  # (line, what is called, the function around it, [(path, function record)], candidates)
+            (line, f"Call.ByName({written})", caller_at(line), bridge.targets_v3(path, "", "", name) if name else [], 0)
+            for line, written, name, call in named
+            if call is None or calls.is_of_runtime(call, js_constants())
+        ]
+        found += [
+            (line, written, caller_at(line), bridge.targets(path, *bound), len(bridge.methods.get(tuple(bound), ())))
+            for line, written, *bound in through
+        ]
         for match in matches:
-            package, struct, method = (g for g in match.groups() if g)
+            v3 = match.re is CALL_V3
+            package, struct, method = (None,) * 3 if v3 else (g for g in match.groups() if g)
             line = bisect.bisect_right(line_starts, match.start())
-            if calls.at(match.end() - 1) is None:
+            call = calls.at(match.end() - 1)
+            if call is None or v3 and not calls.is_of_runtime(call, js_constants()):
                 continue
-            found.append((line, match.group(0), package, struct, method))
-        for line, written, *bound in found:
-            caller, targets = caller_at(line), bridge.targets(path, *bound)
+            caller = caller_at(line)
+            if v3:
+                targets = bridge.targets_v3(path, caller["name"], match.group(1), "") if caller else []
+            else:
+                targets = bridge.targets(path, package, struct, method)
+            candidates = 0 if v3 else len(bridge.methods.get((package, struct, method), []))
+            found.append((line, match.group(0), caller, targets, candidates))
+        for line, written, caller, targets, candidates in found:
             if not targets and diagnostics is not None:
                 diagnostics.append(
                     {
@@ -343,7 +526,7 @@ def wails_bridge_calls(
                         "line_number": line,
                         "full_call_name": written,
                         "call_kind": "wails_binding",
-                        "candidates": len(bridge.methods.get(tuple(bound), ())),
+                        "candidates": candidates,
                     }
                 )
             # outside of any function, as in the `onMounted(() => ...)` of a component, the call belongs to the file
