@@ -686,6 +686,7 @@ class EmbeddedSessionWrapper:
                  backend_id: str = "embedded"):
         self._write_lock = write_lock or threading.Lock()
         self._query_lock = self._write_lock
+        self.lost_rows = 0  # rows of batches that this session could not write and only warned about
         self._display_name = display_name
         self._backend_id = backend_id
         # Disabled-query-type state is shared via the manager's compat_state so
@@ -1018,6 +1019,7 @@ class EmbeddedSessionWrapper:
                                 _single_failures += 1
                                 if _first_single_error is None:
                                     _first_single_error = str(_se)[:160]
+                        self.lost_rows += _single_failures
                         if _single_failures:
                             # warning, not debug: this is the only trace of a
                             # silently short ladybug write, and parity CI
@@ -1090,6 +1092,7 @@ class EmbeddedSessionWrapper:
                                 if "binder" in nested_err_str or "cannot find a valid label" in nested_err_str:
                                     # Expected: label-pair probing legitimately
                                     # misses on schemaless shapes.
+                                    self.lost_rows += 1
                                     continue
                                 # Transient failure (lock contention, buffer
                                 # pressure): retry the ROW once before dropping
@@ -1102,6 +1105,7 @@ class EmbeddedSessionWrapper:
                                     dropped += 1
                                     if first_drop_error is None:
                                         first_drop_error = str(retry_e)[:160]
+                        self.lost_rows += dropped
                         if dropped:
                             if dropped == len(batch_data) and dropped > 0:
                                 # Every row failing is systematic breakage, not

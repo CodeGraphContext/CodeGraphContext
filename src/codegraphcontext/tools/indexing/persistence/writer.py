@@ -942,7 +942,13 @@ class GraphWriter:
                     file_path=file_path_str,
                 )
 
-        execute_write_operation(self.driver, backend, _work)
+        def _complete_work(session):
+            _work(session)
+            # these two warn about rows that they could not write, and raise nothing: the file would count as written
+            if backend in ("kuzudb", "ladybugdb") and getattr(session, "lost_rows", 0):
+                raise RuntimeError(f"{session.lost_rows} rows of {file_name} were not written")
+
+        execute_write_operation(self.driver, backend, _complete_work)
 
         if secret_findings:
             from ....cli.config_manager import get_config_value

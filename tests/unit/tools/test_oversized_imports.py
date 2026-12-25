@@ -47,7 +47,7 @@ def test_relative_resources_that_resemble_schemes_are_retained(tmp_path, name):
 
 def test_an_entirely_rejected_inclusion_batch_is_not_sent_to_the_database(tmp_path, monkeypatch):
     from codegraphcontext.tools.indexing.persistence import writer as module
-    session = MagicMock()
+    session = MagicMock(lost_rows=0)
     monkeypatch.setattr(module, 'execute_write_operation', lambda driver, backend, operation: operation(session))
     monkeypatch.setattr(module, 'get_backend_type', lambda *args: 'kuzudb')
     graph_writer = module.GraphWriter(MagicMock())
