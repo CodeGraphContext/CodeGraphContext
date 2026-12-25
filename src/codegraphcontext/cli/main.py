@@ -19,6 +19,7 @@ import asyncio
 import logging
 import json
 import os
+from contextlib import nullcontext
 from pathlib import Path
 from importlib.metadata import version as pkg_version, PackageNotFoundError
 
@@ -1768,6 +1769,8 @@ def index(
     context: Optional[str] = typer.Option(None, "--context", "-c", help="Specific context to use (overrides mode/default)"),
     summarize: bool = typer.Option(False, "--summarize", "-s", help="Show a summary of the indexed codebase after indexing"),
     no_progress: bool = typer.Option(False, "--no-progress", help="Disable live progress rendering during indexing."),
+    no_cache: bool = typer.Option(False, "--no-cache", help="Parse every file, neither using nor keeping results of parsing."),
+    clear_cache: bool = typer.Option(False, "--clear-cache", help="First delete the kept results of parsing of this path."),
 ):
     """
     Indexes a directory or file by adding it to the code graph.
@@ -1775,17 +1778,25 @@ def index(
 
     Use --force to delete the existing index and rebuild from scratch.
     Use --summarize to display a summary after indexing.
+    Use --no-cache or --clear-cache with --force to parse every file again.
     """
     _load_credentials()
     if path is None:
         path = str(Path.cwd())
 
+    from ..tools.indexing.parse_cache import ParseCache, switched_off
+
+    if clear_cache:
+        target = Path(path).resolve()
+        ParseCache(target.parent if target.is_file() else target).clear()
+
     try:
-        if force:
-            console.print("[yellow]Force re-indexing (--force flag detected)[/yellow]")
-            reindex_helper(path, context, no_progress=no_progress)
-        else:
-            index_helper(path, context, no_progress=no_progress)
+        with switched_off() if no_cache else nullcontext():
+            if force:
+                console.print("[yellow]Force re-indexing (--force flag detected)[/yellow]")
+                reindex_helper(path, context, no_progress=no_progress)
+            else:
+                index_helper(path, context, no_progress=no_progress)
     except typer.Exit:
         # typer.Exit subclasses RuntimeError and str() is empty, so the handler
         # below caught it, printed nothing, and returned 0 — every helper that
@@ -3570,12 +3581,17 @@ def index_abbrev(
     force: bool = typer.Option(False, "--force", "-f", help="Force re-index (delete existing and rebuild)"),
     summarize: bool = typer.Option(False, "--summarize", "-s", help="Display a codebase summary after indexing"),
     context: Optional[str] = typer.Option(None, "--context", "-c", help="Specific context to use"),
-    no_progress: bool = typer.Option(False, "--no-progress", help="Disable live progress rendering during indexing.")
+    no_progress: bool = typer.Option(False, "--no-progress", help="Disable live progress rendering during indexing."),
+    no_cache: bool = typer.Option(False, "--no-cache", help="Parse every file, neither using nor keeping results of parsing."),
+    clear_cache: bool = typer.Option(False, "--clear-cache", help="First delete the kept results of parsing of this path."),
 ):
     """Shortcut for 'cgc index'"""
     # `summarize` must be passed explicitly: omitted, it keeps its OptionInfo
     # sentinel, which is truthy — so `cgc i` always printed the summary.
-    index(path, force=force, summarize=summarize, context=context, no_progress=no_progress)
+    index(
+        path, force=force, summarize=summarize, context=context, no_progress=no_progress, no_cache=no_cache,
+        clear_cache=clear_cache,
+    )
 
 @app.command("ls", rich_help_panel="Shortcuts")
 def list_abbrev(

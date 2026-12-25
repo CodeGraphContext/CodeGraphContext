@@ -77,6 +77,16 @@ def assert_parser_result():
 _EMBEDDED_NATIVE_MODULES = ("kuzu", "ladybug")
 
 
+@pytest.fixture(autouse=True, scope="session")
+def _no_parse_cache_in_the_real_home():
+    """Tests parse files: their results must neither land in the cache of the user nor come from it."""
+    from codegraphcontext.tools.indexing import parse_cache
+
+    with tempfile.TemporaryDirectory() as directory, pytest.MonkeyPatch.context() as patch:
+        patch.setattr(parse_cache, "ROOT", Path(directory) / "parse")
+        yield
+
+
 def _loaded_embedded_natives():
     return {m for m in _EMBEDDED_NATIVE_MODULES if m in sys.modules}
 

@@ -22,6 +22,7 @@ from .indexing.constants import DEFAULT_IGNORE_PATTERNS  # noqa: F401 - compatib
 from .indexing.persistence.writer import GraphWriter, sort_import_rows_for_metadata  # noqa: F401 - compatibility export
 from .indexing.pipeline import run_tree_sitter_index_async
 from .indexing.operation import IndexingOperation
+from .indexing.parse_cache import ParseCache, enabled
 from .indexing.pre_scan import pre_scan_for_imports
 from .indexing.resolution.calls import build_function_call_groups, resolve_function_call
 from .indexing.resolution.inheritance import build_inheritance_and_csharp_files
@@ -552,6 +553,13 @@ class GraphBuilder:
         debug_log(f"[parse_file] Starting parsing for: {path} with {parser.language_name} parser")
         try:
             index_source = (get_config_value("INDEX_SOURCE") or "false").lower() == "true"
+            cache = ParseCache(repo_path.resolve())
+            options = (path, parser.language_name, ext, is_dependency, index_source)
+            cache_key = cache.key(*options) if enabled() else None
+            kept = cache.get(path, cache_key)
+            if kept is not None:
+                kept["repo_path"] = str(repo_path)
+                return kept
             if parser.language_name == "python":
                 is_notebook = path.suffix == ".ipynb"
                 file_data = parser.parse(
@@ -577,6 +585,8 @@ class GraphBuilder:
             # and "no parser" returns above, which share the same shape.
             if "error" in file_data:
                 file_data["parse_failed"] = True
+            if cache_key and cache_key == cache.key(*options):
+                cache.put(path, cache_key, file_data)  # not if the file was edited while it was parsed
             return file_data
         except Exception as e:
             error_logger(f"Error parsing {path} with {parser.language_name} parser: {e}")

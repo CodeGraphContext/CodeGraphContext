@@ -14,6 +14,7 @@ import os
 from ...core.jobs import JobManager, JobStatus
 from ...utils.debug_log import debug_log, error_logger, info_logger, warning_logger
 from .discovery import discover_files_to_index
+from .parse_cache import ParseCache, enabled, redacts
 from .persistence.writer import GraphWriter
 from .pre_scan import pre_scan_for_imports
 from .operation import IndexingOperation
@@ -341,6 +342,13 @@ async def _run_tree_sitter_phases(
             # as_completed does not join siblings when one task raises. Queued
             # parses must stop, and native workers must finish before finalization.
             await _operation.drain(tasks)
+
+    if path.is_dir():
+        kept = ParseCache(path.resolve())
+        if redacts():
+            await _operation.run_in_thread(kept.clear)  # from before the setting was turned on
+        elif enabled():
+            await _operation.run_in_thread(kept.trim, files)
 
     # Everything from here to the summary is the post-parse window (the window the
     # deprecated serialization_seconds always measured).

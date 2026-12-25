@@ -19,6 +19,8 @@ flowchart TD
 
 Tree-sitter builds syntax trees. Language modules in `tools/languages/` use queries and tree traversal to extract functions, types, imports, variables, annotations, and call sites. The [supported language list](../contributing_languages.md#supported-languages-and-formats) follows the Python parser registry. Each language has different extraction and resolution coverage.
 
+The result of parsing a file is kept in `~/.codegraphcontext/cache/parse`, one entry per path, and used again while the content of the file, `INDEX_SOURCE`, and the installed version are the same, also by `cgc index --force`. The entries hold what the parsers extract, such as the values of variables and, with `INDEX_SOURCE=true`, source text. They are readable only by the user, and nothing is kept with `REDACT_SECRETS=true` (a full index then deletes what was kept before), with `CACHE_ENABLED=false`, or by a standalone binary. A full index drops the entries of deleted files and, above 1 GB, those of any repository that were used the longest ago. `cgc index --no-cache` neither uses nor keeps entries, `--clear-cache` first deletes those of the repository. The directory may be deleted at any time. Lua and Solidity files are always parsed, because their parsers read other files too.
+
 `SCIP_INDEXER=true` enables external compiler-backed indexers for eligible languages listed in `SCIP_LANGUAGES`. CGC invokes those tools and combines SCIP references with structural extraction. The language toolchain and project configuration must be available. Missing C/C++ compilation databases trigger the documented Tree-sitter fallback. Run `cgc setup-scip` to inspect indexer availability and installation hints.
 
 ## Persistence and linking
@@ -29,7 +31,7 @@ One query writes the declarations and imports of many files, some 5,000 rows at 
 
 Resolved names and locations are static evidence. Dynamic dispatch, missing dependencies, generated source, or ambiguous names can leave missing or inferred edges. SCIP can improve eligible reference resolution, but does not make every relationship exact. See the [graph model](graph-model.md) for actual stored property names.
 
-Full indexing reports counts and phase timings. `cgc index --force` deletes the existing repository index and rebuilds it; use it when an explicit full rebuild is intended. Persistent cross-run parse caching is not implemented by `CACHE_ENABLED`; watcher parse reuse is process-local.
+Full indexing reports counts and phase timings. `cgc index --force` deletes the existing repository index and rebuilds it; use it when an explicit full rebuild is intended. `CACHE_ENABLED=false` makes it parse every file again.
 
 ## Keeping a graph current
 
