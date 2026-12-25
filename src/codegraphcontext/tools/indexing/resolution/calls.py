@@ -1752,6 +1752,37 @@ def resolve_function_call(
 _JS_CALLEE = re.compile(r"\s*(?:new\s+)?((?:[^\W\d]|\$)[\w$]*)\s*(?:<|\(|\?\.\(|`|$)")
 
 
+class _JsCallers:
+    """The caller of an edge from JS/TS code that the graph has a node for.
+
+    The parser names the function around a call by the property that holds it, `{ render: () => h() }`, and by the
+    class for a decorator or a field, but only functions that are declared, assigned to a variable or methods get a
+    node. The edge of such a call found no caller and was lost when it was written. It is the call of the function
+    around it, or of the file, as for the callback of `it("…", () => …)`."""
+
+    def __init__(self, all_file_data: List[Dict[str, Any]]):
+        self._files = {_resolved_posix(data["path"]): data for data in all_file_data}
+        self._functions: Dict[str, Dict[Tuple[str, int], int]] = {}  # path -> (name, line) -> last line
+        self._around: Dict[Tuple[str, int], Optional[Tuple[str, int]]] = {}  # (path, line) -> (name, line)
+
+    def __call__(self, edge: Dict[str, Any]) -> Dict[str, Any]:
+        path, name, line = edge["caller_file_path"], edge.get("caller_name"), edge.get("caller_line_number")
+        if path not in self._functions:
+            functions = self._files.get(path, {}).get("functions", ())
+            self._functions[path] = {(f["name"], f["line_number"]): f.get("end_line") or f["line_number"] for f in functions}
+        functions = self._functions[path]
+        if (name, line) in functions or line is None:
+            return edge
+        if (path, line) not in self._around:
+            # a function that starts or ends on this line may as well be a neighbour, in minified code above all
+            around = [(first, -last, outer) for (outer, first), last in functions.items() if first < line < last]
+            self._around[(path, line)] = (max(around)[2], max(around)[0]) if around else None
+        if found := self._around[(path, line)]:
+            return {**edge, "caller_name": found[0], "caller_line_number": found[1]}
+        edge = {key: value for key, value in edge.items() if key not in ("caller_name", "caller_line_number")}
+        return {**edge, "type": "file"}
+
+
 def _js_import_call_target(
     targets: "JavascriptImportTargets",
     file_data: Dict[str, Any],
@@ -3572,6 +3603,7 @@ def build_function_call_groups(
     file_to_interface: List[Dict[str, Any]] = []
     file_to_object: List[Dict[str, Any]] = []
 
+    js_caller = _JsCallers(all_file_data)
     for edge in resolved_calls:
         # Normalize paths for DB consistency (Windows: backslash → forward slash)
         caller_fp = edge.get("caller_file_path")
@@ -3579,6 +3611,10 @@ def build_function_call_groups(
             edge["caller_file_path"] = _resolved_posix(caller_fp)
         if emitted is not None and edge.get("caller_file_path") not in emitted:
             continue
+        if edge.get("type") == "function" and detect_lang_from_path(edge["caller_file_path"]) in ("javascript", "typescript"):
+            edge = js_caller(edge)
+            if edge["type"] == "file" and edge.get("target_label") == "File":
+                continue  # `{ component: () => import("./page") }` outside of any function: File to File is no call
         called_fp = edge.get("called_file_path")
         if called_fp:
             edge["called_file_path"] = _resolved_posix(called_fp)
