@@ -36,7 +36,7 @@ cgc update /path/to/project
 cgc watch /path/to/project --sync-on-start
 ```
 
-The watcher uses `watchdog`, debounces events, and reprocesses affected files and relationships. It monitors creation, modification, deletion, and moves. `--sync-on-start` reconciles an already-indexed repository before monitoring; it is off by default. An unindexed repository receives an initial scan.
+The watcher uses `watchdog`, debounces events, and reprocesses affected files and relationships. It monitors creation, modification, deletion, and moves. When `go.mod`, `tsconfig*.json`, `jsconfig*.json` (or a config they extend), `package.json`, or `wails.json` changes what an import path or the name of a generated model means, the watcher resolves the relationships of every file again. `--sync-on-start` reconciles an already-indexed repository before monitoring; it is off by default. An unindexed repository receives an initial scan.
 
 `cgc watch` owns its process and runs in the foreground. Press **Ctrl+C in that terminal** to stop. MCP watchers are managed through `watch_directory`, `list_watched_paths`, and `unwatch_directory` on the owning server. On Docker bind mounts or network filesystems, use `cgc watch --poll` when native filesystem events are unavailable.
 
