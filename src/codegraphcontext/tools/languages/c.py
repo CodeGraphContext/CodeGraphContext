@@ -112,6 +112,11 @@ C_QUERIES = {
         (call_expression
             function: (identifier) @name
         )
+        (call_expression
+            function: (parenthesized_expression
+                (pointer_expression argument: (identifier) @name)
+            )
+        )
     """,
     "variables": """
         (declaration
@@ -287,6 +292,16 @@ class CTreeSitterParser:
                         inner_declarator = declarator.child_by_field_name("declarator")
                         if inner_declarator and inner_declarator.type == "identifier":
                             arg_info["name"] = self._get_node_text(inner_declarator)
+                    elif declarator.type == "function_declarator":
+                        # a pointer to a function: `void (*visit)(int)`
+                        while declarator is not None and declarator.type != "identifier":
+                            inner_declarator = declarator.child_by_field_name("declarator")
+                            if declarator.type == "parenthesized_declarator" and declarator.named_children:
+                                inner_declarator = declarator.named_children[0]
+                            declarator = inner_declarator
+                        if declarator is not None:
+                            arg_info["is_pointer"] = True
+                            arg_info["name"] = self._get_node_text(declarator)
                 
                 # Find the type
                 type_node = param.child_by_field_name("type")
@@ -659,7 +674,9 @@ class CTreeSitterParser:
             capture_name = match[1]
             node = match[0]
             if capture_name == "name":
-                call_node = node.parent if node.parent.type == "call_expression" else node.parent.parent
+                call_node = node.parent
+                while call_node.type != "call_expression":  # `(*callback)(value)`
+                    call_node = call_node.parent
                 call_name = self._get_node_text(node)
                 
                 # Extract arguments
