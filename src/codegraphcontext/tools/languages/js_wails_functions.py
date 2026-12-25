@@ -3,20 +3,21 @@
 
 An application may keep its own list of the bound methods instead of the generated files:
 
-    const backend = { login: (name) => window.go.auth.Auth.Login(name) };
+    const backend = { login: (name) => Call.ByName(SERVICE + "Login", name) };
 
 The parsers record declared functions, functions in variables, and methods. Of a function that is the value
 of a property they record only the calls, which then belong to whatever is around the object. Here the
 property is the binding, so without it the way from `backend.login()` to Go would end at the object.
 
 An object inside of a function that has a node, or one that is given to a call, `useMutation({ mutationFn:
-() => window.go.main.App.Load() })`, is no such list: nobody calls `mutationFn`, and the call belongs to what is around.
+() => Call.ByName(...) })`, is no such list: nobody calls `mutationFn`, and the call belongs to what is around.
 """
 
 import re
 
+# `Call` of the runtime of v3 may be imported under another name
 _WAILS_CALL = re.compile(
-    rb"\bwindow\b(?:\s+as\s+[^()]*)?\s*\)?\s*!?\s*(?:\??\.\s*go\b|(?:\?\.\s*)?\[\s*['\"]go['\"]\s*\])"
+    rb"(?<![\w$])([\w$]+)\s*\??\.\s*ByName\b|\bwindow\b(?:\s+as\s+[^()]*)?\s*\)?\s*!?\s*(?:\??\.\s*go\b|(?:\?\.\s*)?\[\s*['\"]go['\"]\s*\])"
 )
 _FUNCTIONS = ("arrow_function", "function_expression", "function")
 _CASTS = ("as_expression", "satisfies_expression", "parenthesized_expression", "non_null_expression", "type_assertion")
@@ -24,7 +25,7 @@ _FIELDS = ("public_field_definition", "field_definition")
 
 
 def _is_called(node) -> bool:
-    """Whether *node* is a part of what a call calls: `window.go.main.App.Quit` in `window.go.main.App.Quit()`."""
+    """Whether *node* is a part of what a call calls: `Call.ByName` in `Call.ByName(x)`."""
     # `await f<T>(x)` is read as a call of `await f`
     around = ("member_expression", "subscript_expression", "await_expression", *_CASTS)
     while node.parent and node.parent.type in around:
@@ -87,6 +88,8 @@ def wails_property_functions(root_node):
     """[(name of the property, function node, the object it is in, "" for a class field or an object without a name)]."""
     found, text, start = {}, root_node.text, root_node.start_byte
     for match in _WAILS_CALL.finditer(text):
+        if match[1] and not match[1].endswith(b"Call") and b"wails" not in text:
+            continue
         node = root_node.descendant_for_byte_range(start + match.start(), start + match.end())
         if node is None or not _is_called(node):
             continue
