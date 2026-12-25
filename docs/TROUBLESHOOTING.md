@@ -15,6 +15,11 @@ File node, so the census converges. If you still see it, the message now
 lists the missing files — that list is exactly what to include in a bug
 report.
 
+Once after an upgrade the message is right: a version that reads more file
+types, such as `.cc` and `.cxx`, finds the files the graph lacks and adds them.
+Links that the earlier version drew stay beside the new ones; `cgc index .
+--force` builds the graph anew.
+
 ### Indexing finishes but reports nothing (SCIP)
 Also 0.6.8: SCIP-driven runs (e.g. `scip-dotnet`) previously skipped the
 summary table entirely. Upgrade; the execution summary now prints for both

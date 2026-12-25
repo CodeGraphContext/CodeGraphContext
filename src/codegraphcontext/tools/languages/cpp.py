@@ -1,9 +1,11 @@
 # src/codegraphcontext/tools/languages/cpp.py
 
+import re
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 from codegraphcontext.utils.debug_log import debug_log, info_logger, error_logger, warning_logger
 from codegraphcontext.utils.tree_sitter_manager import execute_query
+from .cpp_type_facts import cpp_type_facts
 
 CPP_QUERIES = {
     # A pointer or reference return type wraps the function declarator from the
@@ -77,13 +79,15 @@ CPP_QUERIES = {
         ) @import
     """,
     "calls": """
+        (new_expression type: [(type_identifier) (qualified_identifier) (template_type)] @constructed)
         (call_expression
             function: [
                 (identifier) @function_name
                 (template_function name: (identifier) @function_name)
                 (field_expression
                     field: [(field_identifier) @method_name
-                            (template_method name: (field_identifier) @method_name)]
+                            (template_method name: (field_identifier) @method_name)
+                            (qualified_identifier) @scoped_name]
                 )
                 (qualified_identifier) @scoped_name
             ]
@@ -182,6 +186,31 @@ CPP_QUERIES = {
     
 }
 
+# `class ENGINE_API Engine {`: the grammar takes the macro for the name of the class, which it is in `class PCB_TRACK final {`
+_CLASS_MACRO = re.compile(
+    rb"(\b(?:class|struct)\s+)([A-Z][A-Z0-9]*_[A-Z0-9_]*|[A-Z][A-Z0-9]*(?:API|EXPORT|EXPORTS|PUBLIC))"
+    rb"(?=\s+(?!final\b)[A-Za-z_]\w*(?:\s+final)?\s*(?::(?!:)|\{))"
+)
+
+
+# `ENGINE_API void Engine::start()`, where it takes the macro for the type of the result. In `BOARD_ITEM const& item()` and
+# `GPU_DEVICE WINAPI open()` it is that type: a name follows that may be another one.
+_FUNCTION_MACRO = re.compile(
+    rb"^([ \t]*)([A-Z][A-Z0-9]*_[A-Z0-9_]*)"
+    rb"(?=[ \t]+(?:(?:const|volatile|static|inline|virtual|extern|constexpr|friend|explicit)[ \t]+)*"
+    rb"(?!(?:const|volatile|__\w+|\w*(?:API|APIENTRY|CALL|CALLBACK|CDECL|INLINE))\b)"
+    rb"[\w:<>,]+[ \t*&]+(?:[\w:<>,]+[ \t*&]+)*[\w:~]+[ \t]*\()",
+    re.MULTILINE,
+)
+
+
+def without_macros(source: bytes) -> bytes:
+    """*source* with spaces for the macros before the name of a class and before a function; every offset stays."""
+    for form in (_CLASS_MACRO, _FUNCTION_MACRO):
+        source = form.sub(lambda found: found[1] + b" " * len(found[2]), source)
+    return source
+
+
 class CppTreeSitterParser:
     """A C++-specific parser using tree-sitter."""
 
@@ -200,12 +229,13 @@ class CppTreeSitterParser:
         with open(path, "r", encoding="utf-8", errors="ignore") as f:
             source_code = f.read()
 
-        tree = self.parser.parse(bytes(source_code, "utf8"))
+        tree = self.parser.parse(without_macros(bytes(source_code, "utf8")))
         root_node = tree.root_node
 
         functions = self._find_functions(root_node)
         functions.extend(self._find_lambda_assignments(root_node))
-        function_calls = self._find_calls(root_node)
+        cpp_types, typed_calls = cpp_type_facts(root_node, bytes(source_code, "utf8"))
+        function_calls = self._find_calls(root_node, typed_calls)
         classes = self._find_classes(root_node)
         imports = self._find_imports(root_node)
         structs = self._find_structs(root_node)
@@ -228,6 +258,7 @@ class CppTreeSitterParser:
             "function_calls": function_calls, 
             "is_dependency": is_dependency,
             "lang": self.language_name,
+            "cpp_types": cpp_types,
         }
 
     def _find_functions(self, root_node):
@@ -251,7 +282,7 @@ class CppTreeSitterParser:
                 if capture_name == 'qualified_name' and '::' in raw_text:
                     parts = raw_text.rsplit('::', 1)
                     class_context = parts[0]
-                    name = parts[1]
+                    name = parts[1].strip()  # `void Engine::\nstart()`
                 else:
                     name = raw_text
 
@@ -271,6 +302,7 @@ class CppTreeSitterParser:
                     "name": name,
                     "line_number": node.start_point[0] + 1,
                     "end_line": func_node.end_point[0] + 1,
+                    "lang": self.language_name,
                     "args": params,
                 }
 
@@ -335,6 +367,7 @@ class CppTreeSitterParser:
                     "name": name,
                     "line_number": node.start_point[0] + 1,
                     "end_line": class_node.end_point[0] + 1,
+                    "lang": self.language_name,
                     "bases": bases,
                 }
                 if self.index_source:
@@ -388,6 +421,7 @@ class CppTreeSitterParser:
                     "name": path,
                     "full_import_name": path,
                     "line_number": node.start_point[0] + 1,
+                    "lang": self.language_name,
                     "alias": None,
                 })
         return imports
@@ -411,6 +445,7 @@ class CppTreeSitterParser:
                         "name": name,
                         "line_number": node.start_point[0] + 1,
                         "end_line": enum_node.end_point[0] + 1,
+                        "lang": self.language_name,
                     }
                     if self.index_source:
                         enum_data["source"] = self._get_node_text(enum_node)
@@ -442,6 +477,7 @@ class CppTreeSitterParser:
                         "name": name,
                         "line_number": node.start_point[0] + 1,
                         "end_line": struct_node.end_point[0] + 1,
+                        "lang": self.language_name,
                     }
                     if self.index_source:
                         struct_data["source"] = self._get_node_text(struct_node)
@@ -469,6 +505,7 @@ class CppTreeSitterParser:
                         "name": name,
                         "line_number": node.start_point[0] + 1,
                         "end_line": union_node.end_point[0] + 1,
+                        "lang": self.language_name,
                     }
                     if self.index_source:
                         union_data["source"] = self._get_node_text(union_node)
@@ -493,6 +530,7 @@ class CppTreeSitterParser:
                     "name": name,
                     "line_number": node.start_point[0] + 1,
                     "end_line": end_line,
+                    "lang": self.language_name,
                 }
                 if capture_name == 'func_name':
                     parameters_node = macro_node.child_by_field_name('parameters')
@@ -666,11 +704,11 @@ class CppTreeSitterParser:
             curr = curr.parent
         return None, None, None
     
-    def _find_calls(self, root_node):
+    def _find_calls(self, root_node, typed_calls):
         calls = []
         query_str = CPP_QUERIES['calls']
         for node, capture_name in execute_query(self.language, query_str, root_node):
-            if capture_name in ("function_name", "method_name", "scoped_name"):
+            if capture_name in ("function_name", "method_name", "scoped_name", "constructed"):
                 raw_text = self._get_node_text(node)
 
                 # Determine the called function name and any object/class qualifier
@@ -698,6 +736,9 @@ class CppTreeSitterParser:
                                 inferred_obj_type = obj_text
                 else:
                     func_name = raw_text
+                if capture_name == "constructed":
+                    func_name = raw_text.split("<", 1)[0].rsplit("::", 1)[-1]
+                    inferred_obj_type = func_name
 
                 # Get context info (which function/class contains this call)
                 context_name, context_type, context_line = self._get_parent_context(node)
@@ -705,7 +746,7 @@ class CppTreeSitterParser:
 
                 args: list[str] = []
                 call_expr = node
-                while call_expr and call_expr.type != "call_expression":
+                while call_expr and call_expr.type not in ("call_expression", "new_expression"):
                     call_expr = call_expr.parent
                 if call_expr:
                     arguments_node = call_expr.child_by_field_name("arguments")
@@ -725,7 +766,10 @@ class CppTreeSitterParser:
                     "class_context": class_context,
                     "lang": self.language_name,
                     "is_dependency": False,
+                    "cpp_call": typed_calls.get((call_expr.start_byte, call_expr.end_byte)) if call_expr else None,
                 }
+                if capture_name == "constructed":
+                    call_data["call_kind"] = "constructor"
                 calls.append(call_data)
         return calls
     
@@ -796,7 +840,7 @@ def pre_scan_cpp(files: list[Path], parser_wrapper) -> dict:
     for path in files:
         try:
             with open(path, "r", encoding="utf-8", errors="ignore") as f:
-                source_bytes = f.read().encode("utf-8")
+                source_bytes = without_macros(f.read().encode("utf-8"))
                 tree = parser_wrapper.parser.parse(source_bytes)
 
             for node, capture_name in execute_query(parser_wrapper.language, query_str, tree.root_node):

@@ -561,7 +561,7 @@ Each parser follows a consistent pattern:
 | `.go` | Go | `GoTreeSitterParser` |
 | `.rs` | Rust | `RustTreeSitterParser` |
 | `.c` | C | `CTreeSitterParser` |
-| `.cpp`, `.h`, `.hpp`, `.hh` | C++ | `CppTreeSitterParser` |
+| `.cpp`, `.cc`, `.cxx`, `.c++`, `.h`, `.hpp`, `.hh`, `.hxx`, `.h++`, `.inl`, `.ipp`, `.tcc` | C++ | `CppTreeSitterParser` |
 | `.java` | Java | `JavaTreeSitterParser` |
 | `.rb` | Ruby | `RubyTreeSitterParser` |
 | `.cs` | C# | `CSharpTreeSitterParser` |

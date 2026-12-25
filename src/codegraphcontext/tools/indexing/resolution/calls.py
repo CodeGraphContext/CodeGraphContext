@@ -10,6 +10,7 @@ from ....cli.config_manager import get_config_value
 from ...type_utils import strip_type_modifiers
 from ...languages.js_reexports import binding_imports
 from ....utils.debug_log import info_logger
+from .cpp_types import CppTypes
 from .javascript_import_targets import JS_FAMILY, JavascriptImportTargets
 from .js_runtime_globals import JS_RUNTIME_GLOBALS, js_import_rebound, js_module_bound_names, js_nested_function_visible
 # the path helpers live in the Python import-target layer (standard library only)
@@ -80,7 +81,8 @@ _SUFFIX_TO_LANG = {
     ".ts": "typescript", ".tsx": "typescript", ".mts": "typescript", ".cts": "typescript",
     ".go": "go",
     ".rs": "rust",
-    ".cpp": "cpp", ".hpp": "cpp", ".hh": "cpp",
+    ".cpp": "cpp", ".cc": "cpp", ".cxx": "cpp", ".hpp": "cpp", ".hh": "cpp",
+    ".hxx": "cpp", ".h++": "cpp", ".c++": "cpp", ".inl": "cpp", ".ipp": "cpp", ".tcc": "cpp",
     ".c": "c", ".h": "c",
     ".cs": "c_sharp",
     ".kt": "kotlin",
@@ -2328,7 +2330,7 @@ def build_function_call_groups(
                 "typescript": {".ts", ".tsx"},
                 "go":         {".go"},
                 "rust":       {".rs"},
-                "cpp":        {".cpp", ".h", ".hpp", ".hh"},
+                "cpp":        {".cpp", ".cc", ".cxx", ".h", ".hpp", ".hh", ".hxx", ".h++", ".c++", ".inl", ".ipp", ".tcc"},
                 "c":          {".c", ".h"},
                 "c_sharp":    {".cs"},
                 # Kotlin/JVM projects routinely call Java classes directly; keep
@@ -2453,6 +2455,7 @@ def build_function_call_groups(
     # on the first Python file, over every file of the run.
     py_targets: Optional[PythonImportTargets] = None
     js_targets: Optional[JavascriptImportTargets] = None
+    cpp_types: Optional[CppTypes] = None
 
     for idx, file_data in enumerate(all_file_data):
         caller_file_path = _resolved_posix(file_data["path"])
@@ -3096,6 +3099,53 @@ def build_function_call_groups(
                         "resolution_tier": 2,
                     })
                     continue
+            by_type = None
+            if caller_lang == "cpp" and call.get("cpp_call") is None and call.get("call_kind") == "constructor":
+                continue  # `new X` where the types do not follow
+            if caller_lang == "cpp" and call.get("cpp_call") is not None:
+                if cpp_types is None:
+                    cpp_types = CppTypes(all_file_data)
+                typed_target, reason = cpp_types.target(caller_file_path, call["cpp_call"])
+                if typed_target:
+                    same_file = typed_target[0] == caller_file_path
+                    by_type = [typed_target], 3 if call.get("inferred_obj_type") else 2 if same_file else 5
+                elif (
+                    reason in ("external", "ambiguous")
+                    or call.get("call_kind") == "constructor"
+                    or (reason == "undefined" and call.get("inferred_obj_type"))
+                ):
+                    continue  # its code is not in the index, or it is one of several overloads
+                elif cpp_types.is_variable(caller_file_path, call["cpp_call"]):
+                    around = enclosing_fn or {"line_number": 1, "end_line": call["line_number"]}
+                    lambdas = [
+                        fn["line_number"]
+                        for fn in file_data.get("functions") or ()
+                        if fn["name"] == call["name"] and around["line_number"] <= fn["line_number"] <= call["line_number"]
+                    ]
+                    if not lambdas:
+                        continue  # what it holds is not known
+                    by_type = [(caller_file_path, call["name"], max(lambdas))], 2
+            if by_type and enclosing_fn:
+                targets, tier = by_type
+                for target_fp, target_name, target_line in targets:
+                    resolved_calls.append({
+                        "type": "function",
+                        "caller_name": enclosing_fn["name"],
+                        "caller_file_path": caller_file_path,
+                        "caller_line_number": enclosing_fn["line_number"],
+                        "called_name": target_name,
+                        "called_file_path": target_fp,
+                        "called_line_number": target_line,
+                        "called_context": None,
+                        "line_number": call.get("line_number"),
+                        "args": call.get("args", []),
+                        "full_call_name": call.get("full_name", call["name"]),
+                        "confidence": _TIER_CONFIDENCE[tier],
+                        "confidence_label": _confidence_label(tier, False),
+                        "resolution_tier": tier,
+                        "exact_target": True,
+                    })
+                continue
             context = call.get("context")
             context_name = context[0] if context and len(context) == 3 else None
             current_call_scope = call_scope(call)
@@ -3407,7 +3457,7 @@ def build_function_call_groups(
             # Non-C++ languages (Java, Python, etc.) are intentionally excluded —
             # they work correctly with the existing generic query and have no
             # performance issue there.
-            _CPP_EXTS = ('.cpp', '.cc', '.cxx', '.c++', '.C', '.h', '.hpp', '.hxx', '.h++')
+            _CPP_EXTS = ('.cpp', '.cc', '.cxx', '.c++', '.C', '.h', '.hpp', '.hh', '.hxx', '.h++', '.inl', '.ipp', '.tcc')
             if resolved["type"] == "function":
                 caller_fp_raw = resolved["caller_file_path"]
                 if caller_fp_raw.endswith(_CPP_EXTS):
