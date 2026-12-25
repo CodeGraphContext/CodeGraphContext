@@ -1,8 +1,10 @@
 # src/codegraphcontext/tools/languages/go.py
+import re
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 from codegraphcontext.utils.debug_log import debug_log, info_logger, error_logger, warning_logger
 from codegraphcontext.utils.tree_sitter_manager import execute_query
+from .go_type_facts import go_type_facts
 
 
 GO_QUERIES = {
@@ -94,6 +96,31 @@ GO_QUERIES = {
     """,
 }
 
+# `new(x)` with a value, since Go 1.26: the grammar expects a type there, and an error in one call may
+# take the rest of the file with it. Any other name of a function makes `x` an ordinary argument.
+_NEW_OF_VALUE = re.compile(rb"\bnew(?=\((?!\s*(?:\[|map\[|<-|(?:chan|func|struct|interface)\b)))")
+
+
+# `func (r *Repo) Load[T any](id string) T`, since Go 1.27: the grammar knows no type parameters of a method.
+_GENERIC_METHOD = re.compile(rb"^(func\s*\([^()]*\)\s*\w+\s*)(\[(?:[^\[\]]|\[[^\[\]]*\])*\])(?=\s*\()", re.MULTILINE)
+
+
+def parse_go(parser, source: bytes):
+    """The root node of *source*; its offsets are right, a node's own text may say `neW` for `new`, and the type
+    parameters of a method are blank."""
+    root = parser.parse(source).root_node
+    for form, replacement in (
+        (_NEW_OF_VALUE, b"neW"),
+        (_GENERIC_METHOD, lambda method: method[1] + re.sub(rb"[^\n]", b" ", method[2])),
+    ):
+        if root.has_error and form.search(source):
+            changed = form.sub(replacement, source)
+            other = parser.parse(changed).root_node
+            if sum(child.has_error for child in other.children) < sum(child.has_error for child in root.children):
+                root, source = other, changed
+    return root
+
+
 class GoTreeSitterParser:
     """A Go-specific parser using tree-sitter, encapsulating language-specific logic."""
 
@@ -103,9 +130,12 @@ class GoTreeSitterParser:
         self.language = generic_parser_wrapper.language
         self.parser = generic_parser_wrapper.parser
         self.index_source = False
+        self.source: Optional[bytes] = None
 
     def _get_node_text(self, node) -> str:
-        return node.text.decode('utf-8')
+        # parse_go may have parsed another text of the same length
+        text = node.text if self.source is None else self.source[node.start_byte:node.end_byte]
+        return text.decode('utf-8')
 
     def _literal_binding(self, literal):
         values = literal.parent
@@ -228,19 +258,20 @@ class GoTreeSitterParser:
         with open(path, "r", encoding="utf-8", errors="ignore") as f:
             source_code = f.read()
 
-        # Extract Go package declaration for package_name field on File nodes
-        import re as _re
-        pkg_match = _re.search(r'^\s*package\s+(\w+)', source_code, _re.MULTILINE)
-        package_name = pkg_match.group(1) if pkg_match else None
+        self.source = source_code.encode("utf8")
+        root_node = parse_go(self.parser, self.source)
 
-        tree = self.parser.parse(bytes(source_code, "utf8"))
-        root_node = tree.root_node
+        # The package clause, for the package_name field on File nodes; a comment may show another one
+        clause = next((child for child in root_node.children if child.type == "package_clause"), None)
+        names = [child for child in clause.named_children if child.type == "package_identifier"] if clause else []
+        package_name = self._get_node_text(names[0]) if names else None
 
         functions = self._find_functions(root_node)
         structs = self._find_structs(root_node)
         interfaces = self._find_interfaces(root_node)
         imports = self._find_imports(root_node)
-        function_calls = self._find_calls(root_node)
+        go_types, typed_calls = go_type_facts(root_node, self.source)
+        function_calls = self._find_calls(root_node, typed_calls)
         variables = self._find_variables(root_node)
 
         return {
@@ -254,6 +285,7 @@ class GoTreeSitterParser:
             "is_dependency": is_dependency,
             "lang": self.language_name,
             "package_name": package_name,
+            "go_types": go_types,
         }
 
     def _find_functions(self, root_node):
@@ -392,6 +424,9 @@ class GoTreeSitterParser:
                     # Handle multiple names for same type: func(x, y int)
                     # We iterate children and find all identifiers that are not the type node.
                     type_node = child.child_by_field_name('type')
+                    names = child.children_by_field_name('name')
+                    if names and names[-1].text == b'chan':  # types without names: `string, chan *T`
+                        continue
                     for grandchild in child.children:
                         if grandchild.type == 'identifier':
                             if grandchild.id != (type_node.id if type_node else None):
@@ -580,7 +615,7 @@ class GoTreeSitterParser:
 
         return imports
 
-    def _find_calls(self, root_node):
+    def _find_calls(self, root_node, typed_calls):
         calls = []
         # A single-argument generic invocation and a type conversion share a
         # grammar shape. Retain ambiguous candidates explicitly; graph resolution
@@ -592,8 +627,11 @@ class GoTreeSitterParser:
         for call, capture in execute_query(self.language, query, root_node):
             candidate = capture == 'generic_candidate'
             target = call.child_by_field_name('type' if candidate else 'function')
-            while target is not None and target.type in ('index_expression', 'generic_type'):
-                target = target.child_by_field_name('operand' if target.type == 'index_expression' else 'type')
+            while target is not None and target.type in ('index_expression', 'generic_type', 'parenthesized_expression'):
+                if target.type == 'parenthesized_expression':  # (f)()
+                    target = next((child for child in target.named_children if child.type != 'comment'), None)
+                else:
+                    target = target.child_by_field_name('operand' if target.type == 'index_expression' else 'type')
             if target is None:
                 continue
             if target.type in ('identifier', 'type_identifier'):
@@ -615,7 +653,9 @@ class GoTreeSitterParser:
             context = self._get_parent_context(call)
             arguments = call.child_by_field_name('arguments')
             operand = call.child_by_field_name('operand')
-            args = [self._get_node_text(n) for n in arguments.named_children] if arguments is not None else (
+            args = [
+                self._get_node_text(n) for n in arguments.named_children if n.type != 'comment'
+            ] if arguments is not None else (
                 [self._get_node_text(operand)] if operand is not None else []
             )
             record = {
@@ -624,6 +664,7 @@ class GoTreeSitterParser:
                 'args': args, 'inferred_obj_type': receiver,
                 'context': context, 'class_context': None,
                 'lang': self.language_name, 'is_dependency': False,
+                'go_call': typed_calls.get((call.start_byte, call.end_byte)),
             }
             if candidate:
                 record['call_kind'] = 'generic_or_conversion'
@@ -665,9 +706,9 @@ def pre_scan_go(files: list[Path], parser_wrapper) -> dict:
     for path in files:
         try:
             with open(path, "r", encoding="utf-8", errors="ignore") as f:
-                tree = parser_wrapper.parser.parse(bytes(f.read(), "utf8"))
+                root_node = parse_go(parser_wrapper.parser, bytes(f.read(), "utf8"))
 
-            for capture, _ in execute_query(parser_wrapper.language, query_str, tree.root_node):
+            for capture, _ in execute_query(parser_wrapper.language, query_str, root_node):
                 name = capture.text.decode('utf-8')
                 if name not in imports_map:
                     imports_map[name] = []

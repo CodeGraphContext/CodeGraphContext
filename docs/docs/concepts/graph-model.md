@@ -37,6 +37,16 @@ File identity is its absolute `path`. Function and class identity includes `(nam
 
 `IMPORTS` is primarily **File → Module**, not a general File → File dependency graph. Import edges are keyed by `line_number` and `imported_name` and can store `alias`, `full_import_name`, and `lang`. A recursive `(:File)-[:IMPORTS*]->(:File)` query therefore does not describe the normal import model.
 
+## Go calls
+
+CGC derives the type of the operand of a Go call from the indexed source, without running the Go toolchain. A `CALLS` edge goes to the function or method that type selects: promoted methods of embedded structs, methods of generic types with inferred type arguments, every function, closure or method value that a variable is assigned, and functions passed for a parameter that the callee calls. There is no edge where the source does not tell one target:
+
+- a method of an interface, whose implementation is known only at run time;
+- a function or method of a package that is not indexed, the standard library included, and a method promoted from deeper than an embedded type of such a package, which may declare it;
+- a function value kept in a field, a map, or a channel, or returned by another function.
+
+Where files for several platforms declare the same name, the caller's own `//go:build` constraint and file name choose the declaration; a caller without them is read as `linux/amd64`.
+
 ## Framework, build, and datasource metadata
 
 Spring beans and HTTP endpoints are properties on normal `Class` and `Function` nodes: for example, `spring_stereotype`, `request_mapping_prefix`, `http_method`, and `http_path`. They are not separate `SpringBean` or `SpringEndpoint` node labels. Framework passes can add `INJECTS`, `PROVIDES_BEAN`, and `EXPOSES_ENDPOINT` relationships.
