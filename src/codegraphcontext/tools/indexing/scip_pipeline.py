@@ -261,7 +261,7 @@ def _run_scip_phases(
                             # call resolver needs to tell runtime globals apart (#1940)
                             for key in (
                                 "commonjs_exports",
-                                "module_scope_names", "nested_function_scopes", "rebound_import_scopes", "package_name", "go_types", "cpp_types",
+                                "module_scope_names", "nested_function_scopes", "rebound_import_scopes", "package_name", "go_types", "cpp_types", "cgo",
                             ):
                                 if key in ts_data:
                                     file_data[key] = ts_data[key]
