@@ -11,6 +11,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from ....utils.debug_log import info_logger, warning_logger
 from ....utils.git_utils import get_repo_commit_hash
+from ....utils.repo_path import repository_directory_prefix
 from ..phase_timings import active_phase
 from ..sanitize import sanitize_props as sanitize_props
 from ..sanitize import sanitize_props_with_secrets
@@ -535,7 +536,7 @@ class GraphWriter:
                 """
                 MERGE (f:File {path: $path})
                 SET f.name = $name, f.relative_path = $relative_path, f.is_dependency = $is_dependency,
-                    f.language = $language
+                    f.language = $language, f.package_name = $package_name
             """,
                 path=file_path_str,
                 name=file_name,
@@ -544,6 +545,7 @@ class GraphWriter:
                 # Bundle export reads f.language to build metadata["languages"].
                 # Nothing set it before, so every bundle advertised no languages.
                 language=lang,
+                package_name=file_data.get("package_name"),
             )
 
             file_path_obj = Path(file_path_str)
@@ -2056,21 +2058,137 @@ class GraphWriter:
 
         return execute_write_operation(self.driver, backend, _work)
 
-    def write_spring_inject_links(self, inject_batch: List[Dict[str, Any]]) -> None:
-        """Create INJECTS edges: injector Class -> injected Class (via @Autowired / @Inject)."""
+    def _resolve_scoped_java_class(
+        self,
+        session: Any,
+        *,
+        source_path: str,
+        target_name: str,
+        target_type: Optional[str] = None,
+        source_package: Optional[str] = None,
+        imports: Optional[List[str]] = None,
+        repo_prefix: Optional[str] = None,
+    ) -> Optional[str]:
+        """Resolve a Java Class uid within repository/package/import scope, or None if ambiguous."""
+        effective_prefix = repo_prefix
+        if effective_prefix is None:
+            repo_rows = session.run(
+                """
+                MATCH (r:Repository)-[:CONTAINS]->(:File {path: $source_path})
+                RETURN r.path AS repo_path
+                LIMIT 1
+                """,
+                source_path=source_path,
+            ).data()
+            if repo_rows and repo_rows[0].get("repo_path"):
+                effective_prefix = repository_directory_prefix(repo_rows[0]["repo_path"])
+
+        if effective_prefix is not None:
+            candidates = session.run(
+                """
+                MATCH (cls:Class {name: $target_name})
+                WHERE cls.path STARTS WITH $repo_prefix
+                OPTIONAL MATCH (f:File)-[:CONTAINS]->(cls)
+                RETURN DISTINCT cls.uid AS uid, cls.path AS path, f.package_name AS package_name
+                """,
+                target_name=target_name,
+                repo_prefix=effective_prefix,
+            ).data()
+        else:
+            candidates = session.run(
+                """
+                MATCH (cls:Class {name: $target_name})
+                OPTIONAL MATCH (f:File)-[:CONTAINS]->(cls)
+                RETURN DISTINCT cls.uid AS uid, cls.path AS path, f.package_name AS package_name
+                """,
+                target_name=target_name,
+            ).data()
+
+        if not candidates:
+            return None
+
+        if source_package is None:
+            file_rows = session.run(
+                "MATCH (f:File {path: $source_path}) RETURN f.package_name AS pkg LIMIT 1",
+                source_path=source_path,
+            ).data()
+            if file_rows:
+                source_package = file_rows[0].get("pkg")
+
+        if imports is None:
+            imp_rows = session.run(
+                "MATCH (:File {path: $source_path})-[:IMPORTS]->(m:Module) RETURN m.name AS name",
+                source_path=source_path,
+            ).data()
+            imports = [r["name"] for r in imp_rows if r.get("name")]
+
+        raw_type = (target_type or target_name).strip()
+        if "." in raw_type:
+            expected_pkg = raw_type.rsplit(".", 1)[0]
+            matched = [c for c in candidates if c.get("package_name") == expected_pkg]
+            return matched[0]["uid"] if len(matched) == 1 else None
+
+        explicit_imports = [
+            imp for imp in imports if imp == target_name or imp.endswith(f".{target_name}")
+        ]
+        if explicit_imports:
+            imported_pkgs = {imp.rsplit(".", 1)[0] for imp in explicit_imports if "." in imp}
+            matched = [c for c in candidates if c.get("package_name") in imported_pkgs]
+            return matched[0]["uid"] if len(matched) == 1 else None
+
+        same_file = [c for c in candidates if c.get("path") == source_path]
+        if same_file:
+            return same_file[0]["uid"] if len(same_file) == 1 else None
+
+        same_pkg = [c for c in candidates if c.get("package_name") == source_package]
+        if same_pkg:
+            return same_pkg[0]["uid"] if len(same_pkg) == 1 else None
+
+        wildcard_pkgs = {imp[:-2] for imp in imports if imp.endswith(".*")}
+        if wildcard_pkgs:
+            matched = [c for c in candidates if c.get("package_name") in wildcard_pkgs]
+            return matched[0]["uid"] if len(matched) == 1 else None
+
+        return None
+
+    def write_spring_inject_links(
+        self, inject_batch: List[Dict[str, Any]], repo_path: Optional[str] = None
+    ) -> None:
+        """Create INJECTS edges: injector Class -> uniquely resolved injected Class."""
         if not inject_batch:
             return
         info_logger(f"[SPRING] Writing {len(inject_batch)} INJECTS edges...")
         batch_size = 500
         backend = get_backend_type(self.driver, self._db_manager)
+        repo_prefix = repository_directory_prefix(repo_path) if repo_path else None
+
         def _work(session):
-            for i in range(0, len(inject_batch), batch_size):
-                batch = inject_batch[i : i + batch_size]
+            resolved: List[Dict[str, Any]] = []
+            for row in inject_batch:
+                target_uid = self._resolve_scoped_java_class(
+                    session,
+                    source_path=row["injector_path"],
+                    target_name=row["injected_class"],
+                    target_type=row.get("injected_type"),
+                    source_package=row.get("source_package"),
+                    imports=row.get("imports"),
+                    repo_prefix=repo_prefix,
+                )
+                if target_uid:
+                    resolved.append({
+                        "injector_class": row["injector_class"],
+                        "injector_path": row["injector_path"],
+                        "target_uid": target_uid,
+                        "field_name": row["field_name"],
+                        "inject_line": row["inject_line"],
+                    })
+            for i in range(0, len(resolved), batch_size):
+                batch = resolved[i : i + batch_size]
                 session.run(
                     """
                     UNWIND $batch AS row
                     MATCH (injector:Class {name: row.injector_class, path: row.injector_path})
-                    MATCH (injected:Class {name: row.injected_class})
+                    MATCH (injected:Class {uid: row.target_uid})
                     MERGE (injector)-[r:INJECTS]->(injected)
                     SET r.field_name = row.field_name,
                         r.inject_line = row.inject_line,
@@ -2080,6 +2198,53 @@ class GraphWriter:
                 )
         execute_write_operation(self.driver, backend, _work)
         info_logger("[SPRING] INJECTS edges written.")
+
+    def write_spring_bean_links(
+        self, bean_batch: List[Dict[str, Any]], repo_path: Optional[str] = None
+    ) -> None:
+        """Create PROVIDES_BEAN edges: @Bean Function -> uniquely resolved target Class."""
+        if not bean_batch:
+            return
+        info_logger(f"[SPRING] Writing {len(bean_batch)} PROVIDES_BEAN edges...")
+        batch_size = 500
+        backend = get_backend_type(self.driver, self._db_manager)
+        repo_prefix = repository_directory_prefix(repo_path) if repo_path else None
+
+        def _work(session):
+            resolved: List[Dict[str, Any]] = []
+            for row in bean_batch:
+                target_uid = self._resolve_scoped_java_class(
+                    session,
+                    source_path=row["provider_path"],
+                    target_name=row["bean_class"],
+                    target_type=row.get("bean_type"),
+                    source_package=row.get("source_package"),
+                    imports=row.get("imports"),
+                    repo_prefix=repo_prefix,
+                )
+                if target_uid:
+                    resolved.append({
+                        "provider_func": row["provider_func"],
+                        "provider_path": row["provider_path"],
+                        "provider_line": row["provider_line"],
+                        "target_uid": target_uid,
+                        "bean_name": row["bean_name"],
+                    })
+            for i in range(0, len(resolved), batch_size):
+                batch = resolved[i : i + batch_size]
+                session.run(
+                    """
+                    UNWIND $batch AS row
+                    MATCH (fn:Function {name: row.provider_func, path: row.provider_path, line_number: row.provider_line})
+                    MATCH (bean_cls:Class {uid: row.target_uid})
+                    MERGE (fn)-[r:PROVIDES_BEAN]->(bean_cls)
+                    SET r.bean_name = row.bean_name,
+                        r.confidence_label = 'EXTRACTED'
+                    """,
+                    batch=batch,
+                )
+        execute_write_operation(self.driver, backend, _work)
+        info_logger("[SPRING] PROVIDES_BEAN edges written.")
 
     def write_spring_endpoint_properties(self, endpoint_batch: List[Dict[str, Any]]) -> None:
         """Set http_method / http_path / transactional properties on Function nodes."""

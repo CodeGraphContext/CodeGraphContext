@@ -14,6 +14,9 @@ def test_relationship_types_include_core_edges():
     assert "CALLS" in sc.RELATIONSHIP_TYPES
     assert "HEURISTIC_CALLS" in sc.RELATIONSHIP_TYPES
     assert "IMPORTS" in sc.RELATIONSHIP_TYPES
+    assert "INJECTS" in sc.RELATIONSHIP_TYPES
+    assert "PROVIDES_BEAN" in sc.RELATIONSHIP_TYPES
+    assert "EXPOSES_ENDPOINT" not in sc.RELATIONSHIP_TYPES
 
 
 def test_function_merge_keys_include_occurrence_index():

@@ -457,6 +457,7 @@ class EmbeddedGraphManager(GraphQueryInterface):
             ("PARTIAL_OF", "FROM Class TO Class, line_number INT64, confidence_label STRING", False),
             ("PART_OF", "FROM File TO File", False),
             ("BINDS", "FROM Interface TO Class, FROM Class TO Class, FROM Interface TO Interface, line_number INT64, provider STRING, confidence_label STRING", True),
+            ("PROVIDES_BEAN", "FROM Function TO Class, bean_name STRING, confidence_label STRING", False),
             ("PREVIEWS", "FROM Function TO Function, line_number INT64", False),
             # Build-system relationships (#1603)
             ("MODULE_DEPENDS_ON", "FROM GradleModule TO GradleModule, FROM MavenModule TO MavenModule, configuration STRING, scope STRING", True),

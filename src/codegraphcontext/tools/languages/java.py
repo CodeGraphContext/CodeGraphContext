@@ -30,6 +30,18 @@ _SPRING_HTTP_MAPPINGS: Dict[str, Optional[str]] = {
 # Annotations that indicate dependency injection (#887)
 _SPRING_INJECT_ANNOTATIONS = frozenset({"Autowired", "Inject", "Resource"})
 
+_JAVA_NON_CLASS_RETURN_TYPES = frozenset({
+    "void", "boolean", "byte", "short", "int", "long", "float", "double", "char",
+})
+
+
+def _extract_bean_name(args_text: str, default_name: str) -> str:
+    """Extract explicit bean name from @Bean('name') / @Bean(name='name'), else default_name."""
+    if not args_text:
+        return default_name
+    match = re.search(r'(?:(?:name|value)\s*=\s*)?["\']([^"\']+)["\']', args_text)
+    return match.group(1) if match else default_name
+
 # ── ORM / Datasource annotation constants (#843) ─────────────────────────────
 
 # JPA / Hibernate class-level annotations that map a class to a DB table
@@ -235,8 +247,13 @@ class JavaTreeSitterParser:
                 elif capture_name == "calls":
                     parsed_calls = self._parse_calls(results, source_code, var_type_map)
 
-            # Spring injection extraction (#887) — needs tree + all types
-            spring_injections = self._extract_spring_injections(tree, path, parsed_classes + parsed_interfaces)
+            # Spring injection & @Bean extraction (#887) — needs tree + all types
+            spring_injections = self._extract_spring_injections(
+                tree, path, package_name=package_name, imports=parsed_imports
+            )
+            spring_bean_provisions = self._extract_spring_bean_provisions(
+                tree, path, package_name=package_name, imports=parsed_imports
+            )
 
             # ORM / datasource mapping extraction (#843)
             orm_mappings = self._extract_orm_mappings(tree, path, parsed_classes + parsed_interfaces, parsed_functions)
@@ -251,6 +268,7 @@ class JavaTreeSitterParser:
                 "imports": parsed_imports,
                 "function_calls": parsed_calls,
                 "spring_injections": spring_injections,
+                "spring_bean_provisions": spring_bean_provisions,
                 "orm_mappings": orm_mappings,
                 "is_dependency": is_dependency,
                 "lang": self.language_name,
@@ -855,62 +873,123 @@ class JavaTreeSitterParser:
 
         return mappings
 
+    def _enclosing_type_declaration(self, node: Any) -> Any:
+        """Return the immediate enclosing class/interface/enum/record AST node."""
+        owner = node.parent
+        while owner and owner.type not in {
+            "class_declaration",
+            "interface_declaration",
+            "enum_declaration",
+            "record_declaration",
+        }:
+            owner = owner.parent
+        return owner
+
     def _extract_spring_injections(
         self,
         tree: Any,
         path: Path,
-        parsed_classes: List[Dict[str, Any]],
+        parsed_classes: Optional[List[Dict[str, Any]]] = None,
+        *,
+        package_name: Optional[str] = None,
+        imports: Optional[List[Dict[str, Any]]] = None,
     ) -> List[Dict[str, Any]]:
         """Walk field_declaration nodes and emit injection records for @Autowired/@Inject fields.
 
-        Returns a list of dicts with keys:
-            injector_class, injector_path, injected_class, field_name, inject_line
+        Uses the immediate enclosing AST type declaration so nested classes
+        do not inherit outer-class context.
         """
-        if not parsed_classes:
-            return []
-
-        # Build quick lookup: line range -> class name
-        class_ranges = []
-        for cls in parsed_classes:
-            class_ranges.append((cls["line_number"], cls.get("end_line", 999999), cls["name"]))
-
-        def _class_at_line(line: int) -> Optional[str]:
-            for start, end, name in class_ranges:
-                if start <= line <= end:
-                    return name
-            return None
-
+        import_names = [imp["name"] for imp in (imports or []) if imp.get("name")]
         injections: List[Dict[str, Any]] = []
 
         def _walk(node: Any) -> None:
             if node.type == "field_declaration":
                 annotations = self._get_node_annotations(node)
-                ann_names = {n for n, _ in annotations}
+                ann_names = {n.split(".")[-1] for n, _ in annotations}
                 if ann_names & _SPRING_INJECT_ANNOTATIONS:
-                    # Get declared type (the field type, e.g. UserService)
-                    type_node = node.child_by_field_name("type")
-                    if type_node:
-                        field_type = self._strip_generic(self._get_node_text(type_node))
-                        # Get field variable name
-                        for child in node.children:
-                            if child.type == "variable_declarator":
-                                name_node = child.child_by_field_name("name")
-                                if name_node:
-                                    field_line = node.start_point[0] + 1
-                                    injector_cls = _class_at_line(field_line)
-                                    if injector_cls:
+                    owner = self._enclosing_type_declaration(node)
+                    owner_name_node = owner.child_by_field_name("name") if owner else None
+                    if owner_name_node:
+                        injector_cls = self._get_node_text(owner_name_node)
+                        type_node = node.child_by_field_name("type")
+                        if type_node:
+                            raw_type = self._strip_generic(self._get_node_text(type_node))
+                            raw_type = raw_type.rstrip("[]").strip()
+                            simple_type = raw_type.split(".")[-1]
+                            for child in node.children:
+                                if child.type == "variable_declarator":
+                                    name_node = child.child_by_field_name("name")
+                                    if name_node and simple_type:
                                         injections.append({
                                             "injector_class": injector_cls,
                                             "injector_path": str(path),
-                                            "injected_class": field_type,
+                                            "injected_class": simple_type,
+                                            "injected_type": raw_type,
+                                            "source_package": package_name,
+                                            "imports": import_names,
                                             "field_name": self._get_node_text(name_node),
-                                            "inject_line": field_line,
+                                            "inject_line": node.start_point[0] + 1,
                                         })
             for child in node.children:
                 _walk(child)
 
         _walk(tree.root_node)
         return injections
+
+    def _extract_spring_bean_provisions(
+        self,
+        tree: Any,
+        path: Path,
+        parsed_classes: Optional[List[Dict[str, Any]]] = None,
+        *,
+        package_name: Optional[str] = None,
+        imports: Optional[List[Dict[str, Any]]] = None,
+    ) -> List[Dict[str, Any]]:
+        """Emit PROVIDES_BEAN records for @Bean methods directly inside @Configuration classes."""
+        import_names = [imp["name"] for imp in (imports or []) if imp.get("name")]
+        provisions: List[Dict[str, Any]] = []
+
+        def _is_configuration_class(owner: Any) -> bool:
+            if not owner or owner.type != "class_declaration":
+                return False
+            return any(
+                ann_name == "Configuration" or ann_name.endswith(".Configuration")
+                for ann_name, _ in self._get_node_annotations(owner)
+            )
+
+        def _walk(node: Any) -> None:
+            if node.type == "method_declaration":
+                owner = self._enclosing_type_declaration(node)
+                if _is_configuration_class(owner):
+                    bean_args = None
+                    for ann_name, ann_args in self._get_node_annotations(node):
+                        if ann_name == "Bean" or ann_name.endswith(".Bean"):
+                            bean_args = ann_args
+                            break
+                    if bean_args is not None:
+                        name_node = node.child_by_field_name("name")
+                        type_node = node.child_by_field_name("type")
+                        if name_node and type_node:
+                            raw_type = self._strip_generic(self._get_node_text(type_node))
+                            raw_type = raw_type.rstrip("[]").strip()
+                            simple_type = raw_type.split(".")[-1]
+                            if simple_type and simple_type not in _JAVA_NON_CLASS_RETURN_TYPES:
+                                func_name = self._get_node_text(name_node)
+                                provisions.append({
+                                    "provider_func": func_name,
+                                    "provider_path": str(path),
+                                    "provider_line": node.start_point[0] + 1,
+                                    "bean_class": simple_type,
+                                    "bean_type": raw_type,
+                                    "source_package": package_name,
+                                    "imports": import_names,
+                                    "bean_name": _extract_bean_name(bean_args, func_name),
+                                })
+            for child in node.children:
+                _walk(child)
+
+        _walk(tree.root_node)
+        return provisions
 
     def _parse_imports(self, captures: list, source_code: str) -> list[dict]:
         imports = []
