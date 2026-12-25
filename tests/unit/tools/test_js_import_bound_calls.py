@@ -184,7 +184,7 @@ def test_a_package_that_is_not_the_one_named(tmp_path, files):
     "source",
     [
         "import save from './store'\nsave()\n",  # there is no default export
-        "import * as store from './store'\nstore.save()\n",  # member of a namespace
+        "import * as store from './store'\nstore.state.save()\n",  # member of something in a namespace
         "import { save } from 'external-package'\nsave()\n",
         "import { missing } from './store'\nmissing()\n",
         "save()\n",

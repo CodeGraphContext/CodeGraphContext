@@ -169,7 +169,7 @@ def resolve_function_call(
     function or class is the target; anything else (the in-repository module
     defines no such name, or several) makes no edge rather than a namesake.
 
-    *js_import_target*: the function a bare JavaScript / TypeScript call reaches
+    *js_import_target*: the function a JavaScript / TypeScript call reaches
     through a named import (``_js_import_call_target``), if any.
 
     """
@@ -178,12 +178,11 @@ def resolve_function_call(
     full_name = call.get("full_name", called_name)
     if called_name in __builtins__ and not (
         caller_lang in JS_FAMILY
-        and _js_bare_callee(full_name, called_name)
-        and (js_import_target is not None or called_name in local_names)
+        and (js_import_target is not None or called_name in local_names and _js_bare_callee(full_name, called_name))
     ):
         # A bare JavaScript call `list(...)` names a binding in scope, not Python's builtin. It has to be
         # known, though: `next()` calls a parameter more often than some function of the repository.
-        # A member call `map.set(...)` stays filtered: only its name could be matched.
+        # A member call `map.set(...)` stays filtered, unless an import tells its target: only its name could be matched.
         return None
 
     resolved_called_name = called_name
@@ -1750,6 +1749,9 @@ def resolve_function_call(
 
 
 _JS_CALLEE = re.compile(r"\s*(?:new\s+)?((?:[^\W\d]|\$)[\w$]*)\s*(?:<|\(|\?\.\(|`|$)")
+_JS_MEMBER_CALLEE = re.compile(
+    r"\s*(?:await\s+)?((?:[^\W\d]|\$)[\w$]*(?:\s*\??\.\s*(?:[^\W\d]|\$)[\w$]*)+)\s*(?:<|\(|\?\.\(|$)"
+)
 
 
 class _JsCallers:
@@ -1789,27 +1791,40 @@ def _js_import_call_target(
     call: Dict[str, Any],
     function_index: Dict[Tuple[str, str], List[Dict[str, Any]]],
 ) -> Optional[Union[Found, External]]:
-    """The top-level function a bare JS/TS call ``name(…)`` reaches through an ES
-    import of *name* from an indexed module, which may export it from another one.
+    """The top-level function a JS/TS call ``name(…)`` reaches through an ES import
+    of *name* from an indexed module, which may export it from another one, or a call
+    ``ns.name(…)`` through a namespace: ``import * as ns``, or an export that stands for one.
     ``External`` if the import names a package from outside of the repository.
-    None keeps the general resolution: a member call, a namespace / CommonJS
+    None keeps the general resolution: a member of anything else, a CommonJS
     binding, a module that is not found, or an export that is no function."""
     name = call.get("name")
-    if not name or call.get("inferred_obj_type") or not _js_bare_callee(call.get("full_name"), name):
+    if not name or call.get("inferred_obj_type"):
         return None
-    hidden = js_import_rebound(file_data, name, call.get("line_number"))
+    names = [name] if _js_bare_callee(call.get("full_name"), name) else _js_member_names(call["full_name"])
+    if not names or names[-1] != name:
+        return None
+    hidden = js_import_rebound(file_data, names[0], call.get("line_number"))
     binds = [hidden[3]] if hidden and hidden[3] else [] if hidden else [
         (imp["source"], imp.get("name")) for imp in binding_imports(file_data)
-        if (imp.get("alias") or imp.get("name")) == name and imp.get("source")
+        if (imp.get("alias") or imp.get("name")) == names[0] and imp.get("source")
     ]
     if len(binds) != 1:
         return None
     source, original = binds[0]
-    if not original or original == "*" or original == source:
+    if not original or original == source or original == "*" and len(names) == 1:
         return None
     module = targets.module(file_data["path"], source)
     if not module:
-        return External(original) if targets.packages.is_external(file_data["path"], source) else None
+        # a member of a single name from outside may be anything, one of a namespace is what the package exports
+        outside = len(names) == 1 or original == "*" and len(names) == 2
+        return External(name) if outside and targets.packages.is_external(file_data["path"], source) else None
+    for member in names[1:]:
+        module = module if original == "*" else targets.namespace(module, original)
+        if not module:
+            return None
+        original = member
+    if len(names) > 1 and _js_calls_the_result(call):
+        return None
 
     def definitions(path: str, function: str) -> List[Dict[str, Any]]:
         return [
@@ -1834,6 +1849,30 @@ def _js_bare_callee(full_name: Optional[str], name: str) -> bool:
         return True
     match = _JS_CALLEE.match(full_name)
     return bool(match) and match.group(1) == name
+
+
+def _js_member_names(full_name: str) -> List[str]:
+    """[ns, name] of the call expression ``ns.name(…)``; empty if anything but names is before the call."""
+    match = _JS_MEMBER_CALLEE.match(full_name)
+    return re.split(r"\s*\??\.\s*", match.group(1)) if match else []
+
+
+def _js_calls_the_result(call: Dict[str, Any]) -> bool:
+    """True for ``ns.name(…).name(…)``, a method of what the function returns."""
+    text = call["full_name"].rstrip()
+    if not text.endswith(")"):
+        return False
+    text = text[:-1].rstrip(" \n\r\t,")
+    for argument in reversed(call.get("args") or []):  # what is left without them is the callee
+        text = text.removesuffix(argument).rstrip(" \n\r\t,")
+    rest = text.removesuffix("(").rstrip()[_JS_MEMBER_CALLEE.match(text).end(1) :].strip()
+    types = rest.removeprefix("?.").replace("=>", "")
+    depth = 0
+    for i, char in enumerate(types):
+        depth += (char == "<") - (char == ">")
+        if not depth:  # one list of type arguments may follow the name, and nothing else
+            return i + 1 < len(types)
+    return bool(types)
 
 
 def _calls_the_name_itself(full_name: Optional[str], name: str) -> bool:

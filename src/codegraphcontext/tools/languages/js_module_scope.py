@@ -108,6 +108,15 @@ def _declaration_names(node, out):
     out.append(_text(node.child_by_field_name("name")))
 
 
+def declared_names(declaration):
+    """Names a declaration introduces, the one after ``export`` included."""
+    if declaration.type in ("expression_statement", "ambient_declaration"):  # `export namespace N {}`, `export declare …`
+        declaration = declaration.named_children[0]
+    out = [_text(declaration.child_by_field_name("name"))] if declaration.type == "function_signature" else []
+    _declaration_names(declaration, out)
+    return {name for name in out if name}
+
+
 def module_scope_names(root_node):
     """Sorted names bound by the top-level statements of a parsed file."""
     out = []

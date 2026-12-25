@@ -15,7 +15,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from ....utils.jsonc import strip_jsonc
-from ...languages.js_module_scope import Declarations
+from ...languages.js_module_scope import Declarations, declared_names
 from ...languages.js_reexports import binding_imports
 from ...languages.sfc_common import _find_script_blocks, _script_content_and_offset, _script_lang
 from .js_markup import code_in_markup, shows_script
@@ -330,6 +330,8 @@ class JavascriptImportTargets:
             _resolved_posix(f["path"]): f for f in files if f.get("lang") in JS_FAMILY
         }
         self.surfaces = {}
+        self.declared = {}  # path -> names the module exports with a declaration of its own
+        self.namespaces = {}
         self.aliases = TsPathAliases()
         self.packages = WorkspacePackages(self.files)
         self.modules = {}
@@ -419,6 +421,7 @@ class JavascriptImportTargets:
             return n.text.decode("utf8", errors="ignore") if n else ""
 
         definitions, exports, stars = {}, {}, []
+        declared = self.declared[path] = set()
         for node in (node for root in self.trees(path) for node in root.named_children):
             declaration = (
                 node.child_by_field_name("declaration")
@@ -462,6 +465,8 @@ class JavascriptImportTargets:
             source_node = node.child_by_field_name("source")
             specifier = text(source_node).strip("\"'") if source_node else None
             is_default = any(c.type == "default" for c in node.children)
+            if declaration and not is_default:
+                declared.update(declared_names(declaration))
             if declaration and declaration.type in (
                 "class_declaration",
                 "abstract_class_declaration",
@@ -486,6 +491,9 @@ class JavascriptImportTargets:
                         exports[exported] = (specifier, original)
             elif specifier and any(c.type == "*" for c in node.children):
                 stars.append(specifier)
+            space = next((c for c in node.named_children if c.type == "namespace_export"), None)
+            if space and specifier and space.named_children:  # `export * as ns from`
+                exports[text(space.named_children[0])] = (specifier, "*")
         self.surfaces[path] = definitions, exports, stars
         return self.surfaces[path]
 
@@ -529,6 +537,8 @@ class JavascriptImportTargets:
             source, original = exports[name]
             if source is None:
                 return self.local(path, original, seen)
+            if original == "*":
+                return Unresolved(name)
             module = self.module(path, source)
             return self.export(module, original, seen) if module else External(original)
         hits = []
@@ -565,6 +575,8 @@ class JavascriptImportTargets:
             source, original = exports[name]
             if source is None:
                 return self._local_function(path, original, is_defined, seen)
+            if original == "*":
+                return None
             module = self.module(path, source)
             return self.function(module, original, is_defined, seen) if module else External(original)
         if name == "default":
@@ -575,6 +587,38 @@ class JavascriptImportTargets:
         found = {self.function(module, name, is_defined, seen) for module in modules if module}
         found = [target for target in found if isinstance(target, tuple)]
         return found[0] if len(found) == 1 else None
+
+    def namespace(self, path, name):
+        """The module whose namespace module *path* exports as *name*, None if that is anything else."""
+        if (path, name) not in self.namespaces:
+            found, seen, todo = set(), set(), [(path, name)]
+            while todo:
+                key = todo.pop()
+                if key in seen:  # modules may export each other
+                    continue
+                seen.add(key)
+                at, exported = key
+                _, exports, stars = self.surface(at)
+                if exported in exports:
+                    source, original = exports[exported]
+                    if source is None:
+                        source, original = self._imported(at, original)
+                    module = self.module(at, source)
+                    if module and original == "*":
+                        found.add(module)
+                    elif module:
+                        todo.append((module, original))
+                elif exported != "default" and exported not in self.declared[at]:
+                    todo.extend((module, exported) for module in (self.module(at, star) for star in stars) if module)
+            self.namespaces[(path, name)] = found.pop() if len(found) == 1 else None
+        return self.namespaces[(path, name)]
+
+    def _imported(self, path, name):
+        """(module specifier, name there) of what an ES import binds to *name* in module *path*, else (None, None)."""
+        imports = [i for i in binding_imports(self.files[path]) if (i.get("alias") or i.get("name")) == name]
+        if len(imports) != 1 or imports[0].get("name") == imports[0].get("source"):
+            return None, None
+        return imports[0].get("source"), imports[0]["name"]
 
     def _local_function(self, path, name, is_defined, seen):
         """The function *name* stands for inside of module *path*, which may import it."""

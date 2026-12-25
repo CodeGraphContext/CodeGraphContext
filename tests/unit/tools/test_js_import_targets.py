@@ -77,12 +77,13 @@ def test_an_import_that_is_not_understood_gives_a_guess(tmp_path, source):
         "return stream(c, async (stream) => {\n    await stream.write('x'); });",
         "stream().then((stream) => {\n    use(stream); });",
         "each((stream) => {\n    use(stream);\n  }); stream(c);",
+        "return api.stream(async (api) => {\n    await api.x(); });",
     ],
 )
 def test_a_parameter_with_the_name_of_what_is_called(tmp_path, code):
     files = {
         "src/stream.ts": "export function stream(c, f) {}\n",
-        "src/app.ts": f"import {{ stream }} from './stream'\nexport function run(c) {{\n  {code}\n}}\n",
+        "src/app.ts": f"import {{ stream }} from './stream'\nimport * as api from './stream'\nexport function run(c) {{\n  {code}\n}}\n",
     }
     assert _calls(tmp_path, files) == {"run > src/stream.ts:1 stream"}
 
