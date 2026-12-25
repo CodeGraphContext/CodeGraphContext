@@ -158,3 +158,25 @@ def test_nested_same_file_and_commonjs_bases(tmp_path):
     # a `require` binding is not resolved, and keeps its declared name
     assert rows["CjsChild"]["parent_name"] == "CjsBase"
     assert rows["CjsChild"]["resolved_parent_file_path"] == "__external__"
+
+
+def test_base_imported_through_a_tsconfig_alias(tmp_path):
+    files = {
+        "tsconfig.json": '{"compilerOptions": {"paths": {"@/*": ["./src/*"]}}}',
+        "src/base.ts": "export class Base {}",
+        "legacy/src/base.ts": "export class Base {}",
+        "src/child.ts": "import {Base} from '@/base'; class Child extends Base {}",
+    }
+    data = []
+    for rel, source in files.items():
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(source, encoding="utf8")
+        if rel.endswith(".ts"):
+            fd = TreeSitterParser("typescript").parse(path)
+            fd["repo_path"] = str(tmp_path)
+            data.append(fd)
+    rows, _ = build_inheritance_and_csharp_files(data, {})
+    assert [r["resolved_parent_file_path"] for r in rows if r["child_name"] == "Child"] == [
+        (tmp_path / "src/base.ts").resolve().as_posix()
+    ]

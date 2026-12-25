@@ -2,7 +2,8 @@
 
 A bare call such as ``new Promise(...)``, ``setTimeout(...)`` or
 ``parseInt(...)`` reaches the runtime's global when the caller's file neither
-imports the name nor declares it at module level. Resolving such a call by
+imports the name nor declares it at module level or, as a function, in a scope
+around the call. Resolving such a call by
 name links it to whatever repository function happens to share the name: a
 polyfill nested in another file's IIFE, or a method of an unrelated class
 (#1940). The resolver makes no edge for these calls instead.
@@ -39,7 +40,7 @@ WEB_API_GLOBALS = frozenset(
         "requestIdleCallback", "cancelIdleCallback",
         # other global functions
         "atob", "btoa", "fetch", "structuredClone", "reportError",
-        "alert", "confirm", "prompt",
+        "alert", "confirm", "prompt", "open", "print",
         # constructors
         "AbortController", "Blob", "BroadcastChannel", "CustomEvent", "DOMException",
         "Event", "EventTarget", "File", "FileReader", "FormData", "Headers",
@@ -70,3 +71,16 @@ def js_module_bound_names(file_data):
             if item.get("name") and not item.get("context") and not item.get("class_context"):
                 bound.add(item["name"])
     return bound
+
+
+def js_nested_function_visible(file_data, name, line):
+    """True when *line* lies in the scope of a function *name* declared below module level."""
+    scopes = file_data.get("nested_function_scopes") or ()
+    return any(name == own and first <= (line or 0) <= last for own, first, last in scopes)
+
+
+def js_import_rebound(file_data, name, line):
+    """The scope at *line* of a parameter, a variable or a declaration that hides an imported *name*, None if none does:
+    (name, first line, last line, (module, name there) of a dynamic import or None)."""
+    scopes = [s for s in file_data.get("rebound_import_scopes") or () if s[0] == name and s[1] <= (line or 0) <= s[2]]
+    return max(scopes, key=lambda scope: (scope[1], -scope[2]), default=None)

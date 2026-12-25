@@ -259,10 +259,12 @@ def _run_scip_phases(
                             file_data["variables"] = ts_data.get("variables", [])
                             # JS/TS: names the file binds at module level, which the
                             # call resolver needs to tell runtime globals apart (#1940)
-                            if "module_scope_names" in ts_data:
-                                file_data["module_scope_names"] = ts_data["module_scope_names"]
-                            if "commonjs_exports" in ts_data:
-                                file_data["commonjs_exports"] = ts_data["commonjs_exports"]
+                            for key in (
+                                "commonjs_exports",
+                                "module_scope_names", "nested_function_scopes", "rebound_import_scopes",
+                            ):
+                                if key in ts_data:
+                                    file_data[key] = ts_data[key]
                             if ts_data.get("function_calls"):
                                 file_data["function_calls"] = ts_data["function_calls"]
                     except Exception as e:
