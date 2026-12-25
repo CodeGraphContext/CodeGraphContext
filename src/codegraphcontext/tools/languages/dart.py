@@ -233,8 +233,10 @@ class DartTreeSitterParser:
         from codegraphcontext.tools.indexing.constants import MAX_AST_DEPTH
         complexity_nodes = {
             "if_statement", "for_statement", "while_statement", "do_statement",
-            "switch_statement", "switch_case", "if_element", "for_element",
-            "conditional_expression", "binary_expression", "catch_clause"
+            "switch_statement", "switch_statement_case", "switch_expression",
+            "switch_expression_case", "if_element", "for_element",
+            "conditional_expression", "logical_and_expression",
+            "logical_or_expression", "if_null_expression", "catch_clause"
         }
         count = 1
         skipped = False
@@ -245,12 +247,7 @@ class DartTreeSitterParser:
                 skipped = True
                 return
             if n.type in complexity_nodes:
-                if n.type == "binary_expression":
-                    op = n.child_by_field_name("operator")
-                    if op and self._get_node_text(op) in ("&&", "||"):
-                        count += 1
-                else:
-                    count += 1
+                count += 1
             for child in n.children:
                 traverse(child, depth + 1)
         
