@@ -212,16 +212,16 @@ def _run_node_then_rel(session, node_query: str, node_rows, rel_query: str, rel_
     """Node phase, then relationship phase. `node_rows` may be a callable reading them from the session. On any error
     the chunk is rerun through the old combined query, i.e. the wrapper's per-row path with its old skip / retry / drop
     semantics; every MERGE here is idempotent."""
-    if not split:
-        # Ladybug 0.19 can silently lose Parameter links on the split path.
-        # Keep its established per-row query until exact parity is reliable.
-        session.run(combined_query, batch=combined_rows, **params)
-        return
     if isinstance(session, Recorder):
         # the callable asks which of the rows have their node: all, the same file wrote them just before
         rows = _last_row_per_key(rel_rows, lambda r: (r["arg_name"], r["line_number"])) if callable(node_rows) else node_rows
         session.run(node_query, batch=rows, **params)
         session.run(rel_query, batch=rel_rows, **params)
+        return
+    if not split:
+        # Ladybug 0.19 can silently lose Parameter links on the split path.
+        # Keep its established per-row query for a single file. What a Recorder takes is checked, see ladybug_batches.py.
+        session.run(combined_query, batch=combined_rows, **params)
         return
     try:
         session.run(node_query, batch=node_rows(session) if callable(node_rows) else node_rows, **params)

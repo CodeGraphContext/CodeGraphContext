@@ -100,8 +100,9 @@ class TestLadybugRowReplay:
     """LadybugDB state-dependently drops SOME rows of a batched rel-only
     UNWIND MERGE (no error raised), and on CI the drop survives identical
     re-execution. The compat layer therefore replays every row of such
-    batches as a single-row batch after the batched pass — idempotent MERGE
-    makes the union safe — on ladybug only."""
+    batches that the database does not show to be written (see
+    ladybug_batches.py) as a single-row batch after the batched pass —
+    idempotent MERGE makes the union safe — on ladybug only."""
 
     REL_MERGE = (
         "UNWIND $batch AS row "
@@ -116,16 +117,25 @@ class TestLadybugRowReplay:
         from codegraphcontext.core.database_embedded_kuzu import EmbeddedSessionWrapper
 
         conn = MagicMock()
+        conn.execute.side_effect = self._nodes_without_links
         session = EmbeddedSessionWrapper(conn, backend_id=backend_id)
         session.run(query, batch=batch)
         return conn.execute
 
+    @staticmethod
+    def _nodes_without_links(query, *_):
+        from unittest.mock import MagicMock
+
+        result = MagicMock()
+        names = ("A", "B", "C") if "`Class`" in query else ("P", "X")
+        result.get_all.return_value = [] if "UNWIND" in query else [[name] for name in names]
+        return result
+
     def test_ladybug_replays_each_row_after_the_batch(self):
         execute = self._run_counting("ladybugdb", self.REL_MERGE, self.THREE_ROWS)
-        # one batched pass + one single-row pass per row
-        assert execute.call_count == 1 + len(self.THREE_ROWS)
-        single_batches = [c.args[1]["batch"] for c in execute.call_args_list[1:]]
-        assert single_batches == [[r] for r in self.THREE_ROWS]
+        # one batched pass + one single-row pass per row, as no link is found
+        batches = [c.args[1]["batch"] for c in execute.call_args_list if "MERGE" in c.args[0]]
+        assert batches == [self.THREE_ROWS, *([r] for r in self.THREE_ROWS)]
 
     def test_kuzu_executes_rel_merge_batch_once(self):
         execute = self._run_counting("kuzudb", self.REL_MERGE, self.THREE_ROWS)
@@ -150,7 +160,9 @@ class TestLadybugRowReplay:
         conn = MagicMock()
         calls = {"n": 0}
 
-        def _explode_on_singles(*a, **k):
+        def _explode_on_singles(query, *_):
+            if "MERGE" not in query:
+                return self._nodes_without_links(query)
             calls["n"] += 1
             if calls["n"] > 1:  # batched pass succeeds, every single fails
                 raise RuntimeError("transient engine error")
