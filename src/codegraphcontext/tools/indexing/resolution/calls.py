@@ -2381,9 +2381,11 @@ def build_function_call_groups(
                 _lang_imports_cache[caller_lang] = filtered
         return _lang_imports_cache[caller_lang]
 
+    # A dict for its keys: every call site that passes the same callback names the same
+    # target, and each target makes an edge per call of the parameter.
     callback_arg_targets: Dict[
-        Tuple[str, str, str], List[Tuple[str, str, Optional[int]]]
-    ] = defaultdict(list)
+        Tuple[str, str, str], Dict[Tuple[str, str, Optional[int]], None]
+    ] = defaultdict(dict)
 
     # Precompute name -> [(file_path, func)] once (O(F)). Previously functions_named
     # scanned the entire function_index per call, making the callback-argument
@@ -2412,6 +2414,63 @@ def build_function_call_groups(
             lang = _path_lang[path] = detect_lang_from_path(path)
         return languages_are_compatible(caller_lang, lang)
 
+    # The targets of a parameter are read only where its own function calls it, so a
+    # parameter no call in the file names needs none. Without this, short names shared
+    # by thousands of functions (`f(a, b)`) pair up into gigabytes on a large repository.
+    called_names = {
+        (_resolved_posix(fd["path"]), call.get("name"))
+        for fd in all_file_data
+        for call in fd.get("function_calls", [])
+    }
+
+    js_targets: Optional[JavascriptImportTargets] = None
+    commonjs_targets: Optional[CommonjsTargets] = None
+
+    def required_js_edge(fd, call):
+        nonlocal commonjs_targets
+        if commonjs_targets is None:
+            commonjs_targets = CommonjsTargets(all_file_data)
+        return commonjs_targets.edge(fd, call)
+
+    def js_imported_callee(fd, call):
+        nonlocal js_targets
+        if js_targets is None:
+            js_targets = JavascriptImportTargets(all_file_data)
+        return _js_import_call_target(js_targets, fd, call, function_index)
+
+    def js_argument(fd, path, name, call):
+        """Resolve the value passed to a callback parameter in the caller's scope."""
+        line = call.get("line_number")
+        imported = js_imported_callee(fd, {"name": name, "line_number": line})
+        if isinstance(imported, Found):
+            return imported.path, imported.name, imported.line
+        if imported or js_import_rebound(fd, name, line):
+            return None
+        # A constructor parameter can receive a class, even one without an
+        # explicit constructor. A same-named export in another module is
+        # unrelated unless there is an import that reaches it.
+        if file_symbol_labels[path].get(name) == "Class":
+            candidates = class_index.get((path, name), [])
+        else:
+            candidates = function_index.get((path, name), [])
+        local = [
+            fn for fn in candidates
+            if not fn.get("class_context") and "object" not in fn
+            and (not fn.get("context") or js_nested_function_visible(fd, name, line))
+        ]
+        if len(local) != 1:
+            return None
+        context = call.get("context")
+        if isinstance(context, (tuple, list)) and context and context[0]:
+            scope = context[0]
+            scope_line = context[2] if len(context) > 2 else None
+            if any(
+                (scope_line is None or fn.get("line_number") == scope_line) and name in (fn.get("args") or [])
+                for fn in function_index.get((path, scope), [])
+            ) or any(v.get("context") == scope and v.get("name") == name for v in (fd.get("variables") or [])):
+                return None
+        return path, name, local[0].get("line_number")
+
     for fd in all_file_data:
         caller_fp = _resolved_posix(fd["path"])
         caller_site_lang = detect_lang_from_path(caller_fp)
@@ -2420,15 +2479,49 @@ def build_function_call_groups(
             if not callee_name:
                 continue
             call_args = call.get("args") or []
-            for callee_fp, callee_fn in functions_named(callee_name):
+            if not call_args:
+                continue
+            callees = functions_named(callee_name)
+            if caller_site_lang in JS_FAMILY:
+                if not any(re.fullmatch(r"[A-Za-z_]\w*", str(arg).strip()) for arg in call_args):
+                    continue
+                if "require_target" in call:
+                    edge = required_js_edge(fd, call)
+                    if edge is None:
+                        continue
+                    imported = Found(
+                        edge["called_file_path"], edge["called_name"], edge["target_label"], edge["called_line_number"]
+                    )
+                else:
+                    imported = js_imported_callee(fd, call)
+                if isinstance(imported, Found):
+                    callees = [
+                        (imported.path, fn) for fn in function_index.get((imported.path, imported.name), [])
+                        if fn.get("line_number") == imported.line
+                    ] if imported.label == "Function" else []
+                elif imported or js_import_rebound(fd, callee_name, call.get("line_number")):
+                    continue
+                elif _js_bare_callee(call.get("full_name"), callee_name):
+                    callees = [callee for callee in callees if callee[0] == caller_fp]
+            elif caller_site_lang in ("c", "cpp") and _calls_the_name_itself(call.get("full_name"), callee_name):
+                # A function the file defines, maybe as `static`, is not the one of another file.
+                callees = [callee for callee in callees if callee[0] == caller_fp] or callees
+            for callee_fp, callee_fn in callees:
                 if not same_language(caller_site_lang, callee_fp):
                     continue
                 params = callee_fn.get("args") or callee_fn.get("parameters") or []
                 for param_index, param in enumerate(params):
                     if param_index >= len(call_args):
                         break
+                    if (callee_fp, param) not in called_names:
+                        continue
                     arg_text = str(call_args[param_index]).strip()
                     if not re.fullmatch(r"[A-Za-z_]\w*", arg_text):
+                        continue
+                    if caller_site_lang in JS_FAMILY:
+                        target = js_argument(fd, caller_fp, arg_text, call)
+                        if target:
+                            callback_arg_targets[(callee_fp, callee_fn["name"], param)][target] = None
                         continue
                     callback_matches = [
                         match for match in functions_named(arg_text)
@@ -2441,17 +2534,15 @@ def build_function_call_groups(
                         if same_file:
                             callback_matches = same_file
                     for target_fp, target_fn in callback_matches:
-                        callback_arg_targets[(callee_fp, callee_name, param)].append(
+                        callback_arg_targets[(callee_fp, callee_name, param)][
                             (target_fp, arg_text, target_fn.get("line_number"))
-                        )
+                        ] = None
 
     # Python from-import bindings resolve through the imported module's file; built
     # on the first Python file, over every file of the run.
     py_targets: Optional[PythonImportTargets] = None
     py_receivers: Optional[PythonReceiverTypes] = None
     java_targets = JavaTargets(all_file_data)
-    commonjs_targets: Optional[CommonjsTargets] = None
-    js_targets: Optional[JavascriptImportTargets] = None
 
     for idx, file_data in enumerate(all_file_data):
         caller_file_path = _resolved_posix(file_data["path"])
@@ -3018,9 +3109,7 @@ def build_function_call_groups(
                     resolved_calls.extend(java_edges)
                     continue
             if "require_target" in call:
-                if commonjs_targets is None:
-                    commonjs_targets = CommonjsTargets(all_file_data)
-                required_edge = commonjs_targets.edge(file_data, call)
+                required_edge = required_js_edge(file_data, call)
                 if required_edge is not None:
                     resolved_calls.append(required_edge)
                     continue
@@ -3086,7 +3175,7 @@ def build_function_call_groups(
                         continue
                     callback_targets = callback_arg_targets.get(
                         (caller_file_path, enclosing_fn["name"], called_name),
-                        [],
+                        {},
                     )
                     if callback_targets:
                         for target_fp, target_name, target_line in callback_targets:
