@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Dict, Optional
 import threading
+from functools import lru_cache
 
 if TYPE_CHECKING:
     from tree_sitter import Language, Parser
@@ -459,21 +460,10 @@ def _ordered_captures(matches, capture_names=None):
 
 def _execute_query_locked(Query, language: Language, query_string: str, node):
     """Body of `execute_query`; callers must hold `_QUERY_LOCK`."""
-
-    # 1. Create the Query object
-    try:
-        # New API (0.22+)
-        query = Query(language, query_string)
-    except (TypeError, ValueError, AttributeError):
-        # Old API (< 0.22)
-        try:
-            query = language.query(query_string)
-        except Exception as e:
-            raise Exception(f"Failed to create query: {e}")
-
+    query = _compiled_query(Query, language, query_string)
     capture_names = _capture_names(query)
 
-    # 2. Execute the query: always through matches(), never captures() — see
+    # Execute the query: always through matches(), never captures() — see
     # execute_query for why. 0.25: QueryCursor(query).matches(node);
     # 0.24 and older: query.matches(node).
     try:
@@ -491,6 +481,21 @@ def _execute_query_locked(Query, language: Language, query_string: str, node):
             f"Query string: {query_string[:100]}..."
         )
     return _ordered_captures(matches, capture_names)
+
+
+@lru_cache(maxsize=512)
+def _compiled_query(Query, language: Language, query_string: str):
+    """The Query object, compiled once: that takes about 10 ms, and a file takes several queries, so it was most
+    of the time of parsing. A query does not change, and `_QUERY_LOCK` lets only one thread use it."""
+    try:
+        # New API (0.22+)
+        return Query(language, query_string)
+    except (TypeError, ValueError, AttributeError):
+        # Old API (< 0.22)
+        try:
+            return language.query(query_string)
+        except Exception as e:
+            raise Exception(f"Failed to create query: {e}")
 
 
 def _capture_names(query):
