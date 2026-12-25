@@ -887,6 +887,8 @@ class _DeleteRepoSession(_RecordingSession):
             return _FakeResult([{"label": lbl} for lbl in self._labels])
         if "RETURN DISTINCT label(n)" in query:
             return _FakeResult([[lbl] for lbl in self._labels])
+        if "r.indexed_by AS writer" in query:  # which repositories share the nodes
+            return _FakeResult()
         if self._call_idx < len(self._responses):
             result = self._responses[self._call_idx]
         else:
@@ -1170,30 +1172,6 @@ class TestGraphBuilderMethodsExist:
     def test_get_repo_class_lookup_exists(self):
         from codegraphcontext.tools.graph_builder import GraphBuilder
         assert callable(getattr(GraphBuilder, "get_repo_class_lookup", None))
-
-
-# ---------------------------------------------------------------------------
-# 7. cli_helpers — variable-length CONTAINS (Change 3)
-# ---------------------------------------------------------------------------
-
-class TestCliHelpersContainsFix:
-    """Change 3: [:CONTAINS] -> [:CONTAINS*] in indexed path query."""
-
-    def test_index_helper_uses_variable_length_contains(self):
-        import inspect
-        from codegraphcontext.cli import cli_helpers
-        source = inspect.getsource(cli_helpers)
-        # Should use variable-length CONTAINS* (not fixed [:CONTAINS])
-        assert "[:CONTAINS*]" in source or "CONTAINS*" in source, \
-            "cli_helpers should use variable-length [:CONTAINS*] for directory hierarchy"
-
-    def test_index_helper_does_not_use_fixed_contains_only(self):
-        """Make sure the old single-hop [:CONTAINS] without * is not used for the indexed check."""
-        import inspect
-        from codegraphcontext.cli import cli_helpers
-        source = inspect.getsource(cli_helpers)
-        # The source should contain CONTAINS* somewhere (our fix)
-        assert "CONTAINS*" in source
 
 
 # ---------------------------------------------------------------------------

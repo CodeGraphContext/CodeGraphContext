@@ -25,7 +25,7 @@ cgc index ./src/main.py
 ```
 
 ### Overwriting the Index
-The CLI can skip an already-indexed repository when its indexed file count satisfies discovery. Re-running `index` is not a guarantee that changed file contents were refreshed. Use `cgc update .` (a rebuild), a running watcher, or explicitly delete and rebuild the repository index with `--force`:
+`cgc index` and `cgc update` compare the content of the files with what the graph was written from. If nothing changed, they leave the graph as it is. If a file was changed, added or deleted, or if the settings, the project files (such as `go.mod`, `tsconfig.json` with those it extends, or `pom.xml`, also above the directory that is indexed) or the installed version of CGC differ, they delete the index of the repository and rebuild it. They also do so after an index that was interrupted or could not read every file, after updates by `cgc watch`, after a change of a repository above or inside this one that has the same files, and once for an index written by an earlier version. If two of them index one repository at the same time, only the last one to begin goes on; the other one stops with a message. To rebuild it in any case:
 
 ```bash
 cgc index --force
@@ -89,6 +89,8 @@ For watchers owned by the MCP server, call `list_watched_paths` or `unwatch_dire
 On startup, each watcher can **reconcile** the graph with disk: files present on disk but missing from the graph are indexed, and graph entries for deleted files are removed before live monitoring begins.
 
 This is **off by default** — pass `--sync-on-start` to enable it. Without it, changes made while the watcher was not running are not picked up for an already-indexed repository.
+
+If another version of CGC, or one with other settings, wrote the graph, or its index was interrupted, the watcher first indexes the repository again: otherwise the files you edit would be linked by other rules than the rest. `list_indexed_repositories` marks such a repository as `outdated` or as `unfinished: interrupted`. `unfinished: running` means that another process writes it now: the watcher leaves that to it. A process on another machine always counts as running, as CGC cannot ask whether it still exists; `cgc index --force` settles it.
 
 ---
 

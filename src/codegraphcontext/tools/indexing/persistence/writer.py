@@ -8,7 +8,7 @@ import time
 from contextlib import nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from ....utils.debug_log import info_logger, warning_logger
 from ....utils.git_utils import get_repo_commit_hash
@@ -381,13 +381,32 @@ class GraphWriter:
     """Persists repository/file/symbol nodes and relationships via the Neo4j-like driver API."""
 
     def __init__(self, driver: Any, db_manager: Any = None):
-        self.driver = driver
+        self._driver = driver
         self._db_manager = db_manager
         if db_manager is None:
             warning_logger(
                 "[GraphWriter] db_manager not provided; "
                 "backend detection will default to 'neo4j'"
             )
+
+    @property
+    def driver(self) -> Any:
+        """The driver; for the threads of a full index one that lets only the last index to begin write."""
+        from ..index_state import OWNERSHIP, OwnedDriver
+
+        ownership = OWNERSHIP.get()
+        return OwnedDriver(self._driver, ownership) if ownership and ownership.driver is self._driver else self._driver
+
+    @driver.setter
+    def driver(self, driver: Any) -> None:
+        self._driver = driver
+
+    def begin_run(self, path: Path, run: str, stop: Callable[[Exception], None]) -> None:
+        """From here on, what this task and its threads write is that of the full index *run* of *path*. *stop* is told
+        the error if another index takes over."""
+        from ..index_state import OWNERSHIP, Ownership
+
+        OWNERSHIP.set(Ownership(self._driver, path, run, stop))
 
     def _get_all_node_labels(self) -> list[str]:
         """Discover all node labels in the database, backend-aware.
@@ -465,9 +484,139 @@ class GraphWriter:
             "SpringDataRepository", "Mixin", "Extension", "Object",
         })
 
+    def forget_index_state(self, path, run: str = "", indexed_by: str = "", files: Iterable[str] = ()) -> None:
+        """Empty `index_state` before the graph changes at *path*, a repository or a file.
+
+        Repositories above it and inside it may be linked to the same nodes, then theirs is emptied too. *run* names the
+        full index of *files* that begins: only the last one to begin can leave its state, see `IndexState.record`.
+        *indexed_by* names the code and the settings if they write all nodes of the repository.
+        """
+        from ..index_state import OWNERSHIP
+
+        stored_path, files = _normalize_path(path), list(files)
+        if ownership := OWNERSHIP.get():
+            ownership.files, ownership.indexed_by = files, indexed_by
+        if run and Path(path).is_dir():
+            self._take(stored_path, run, files)
+        else:
+            self._forget(stored_path, files, is_repository=bool(run))
+
+    def _take(self, stored_path: str, run: str, files: Iterable[str] = (), spare: Optional[Sequence[str]] = None) -> None:
+        """Gives the repository *stored_path* to *run*, after the full indexes under way that write nodes of it have
+        stopped. *spare* tells that it is going to be deleted with all inside of it but for these."""
+        from ..index_state import claim, running_around, stop_run
+
+        others = set(self._sharing_repositories(stored_path, files, is_repository=True, all_inside=spare is not None))
+        others.update(running_around(self._driver, stored_path))
+        others -= {stored_path, *(spare or ())}
+        for path in sorted(others):
+            stop_run(self._driver, path)
+        self._empty(others)
+        claim(self._driver, stored_path, run)
+
+    def finish_run(self, run: str) -> None:
+        """The index *run* wrote what it could, but not a state that later ones can compare with."""
+
+        def _work(session):
+            session.run("MATCH (r:Repository) WHERE r.index_state = $run SET r.index_state = ''", run=run)
+
+        execute_write_operation(self.driver, get_backend_type(self.driver, self._db_manager), _work)
+
+    def interrupt_run(self, run: str) -> None:
+        """The index *run* failed. Without this, other processes take it for one that runs while this one lives."""
+        from ..index_state import FAILED
+
+        def _work(session):
+            session.run("MATCH (r:Repository) WHERE r.index_state = $run SET r.index_state = $failed", run=run, failed=FAILED)
+
+        execute_write_operation(self.driver, get_backend_type(self.driver, self._db_manager), _work)
+
+    def _sharing_repositories(
+        self, stored_path: str, files: Iterable[str] = (), is_repository: bool = False, all_inside: bool = False
+    ) -> Dict[str, Optional[str]]:
+        """The repositories with nodes of *stored_path*, a file or a repository: itself, those above it and those inside
+        of it, each with its `indexed_by`. One inside of another shares nothing with it if the index of the outer one
+        does not cover it, a package in `node_modules` for example: that index leaves a `Directory` with its path.
+        *files* are those that are going to be indexed. With *all_inside* those inside of it that share nothing as well."""
+        changed = stored_path.rstrip("/") + "/"
+
+        def _work(session):
+            rows = list(session.run(
+                "MATCH (r:Repository) WHERE $changed STARTS WITH (r.path + '/') OR r.path STARTS WITH $changed "
+                "RETURN r.path AS path, r.indexed_by AS writer",
+                changed=changed,
+            ))
+            inner = {row["path"].rstrip("/") for row in rows} | ({stored_path.rstrip("/")} if is_repository else set())
+            directories = list(session.run(
+                "MATCH (d:Directory) WHERE d.path IN $paths RETURN DISTINCT d.path AS path", paths=sorted(inner)
+            )) if len(inner) > 1 else []
+            return rows, inner - {row["path"] for row in directories}
+
+        rows, apart = execute_read_operation(self.driver, get_backend_type(self.driver, self._db_manager), _work)
+        covered = [str(file) for file in files] if apart else []
+        apart = {path for path in apart if path + "/" == changed or not any(f.startswith(path + "/") for f in covered)}
+
+        def is_shared(path: str) -> bool:
+            if all_inside and path.startswith(changed):
+                return True
+            outer, lower = sorted((path.rstrip("/") + "/", changed), key=len)
+            return not any(outer != p + "/" and p.startswith(outer) and lower.startswith(p + "/") for p in apart)
+
+        return {row["path"]: row["writer"] for row in rows if is_shared(row["path"])}
+
+    def _forget(self, stored_path: str, files: Iterable[str] = (), is_repository: bool = True) -> None:
+        self._empty(self._sharing_repositories(stored_path, files, is_repository))
+
+    def _empty(self, paths: Iterable[str]) -> None:
+        paths = sorted(paths)
+
+        def _work(session):
+            session.run("MATCH (r:Repository) WHERE r.path IN $paths SET r.index_state = ''", paths=paths)
+
+        if paths:
+            execute_write_operation(self.driver, get_backend_type(self.driver, self._db_manager), _work)
+
+    def has_files_of(self, repo_path: Path, files: Iterable[str] = ()) -> bool:
+        """Whether the graph has files of the repository, those of others inside of it aside that an index of *files*
+        does not cover."""
+        return bool(self.get_repo_file_paths(repo_path, files))
+
+    def is_written_by(self, repo_path: Path, writer: str, files: Iterable[str] = ()) -> bool:
+        """Whether the graph has no files of the repository, or only those that *writer* wrote as a part of others."""
+        if not self.has_files_of(repo_path, files):
+            return True
+        writers = self._sharing_repositories(_normalize_path(repo_path), files, is_repository=True).values()
+        return bool(writers) and all(other == writer for other in writers)
+
+    def repositories_inside(self, repo_path: Path) -> List[str]:
+        """The paths of the other repositories in the directory of this one."""
+
+        def _work(session):
+            query = "MATCH (r:Repository) WHERE r.path STARTS WITH $prefix RETURN r.path AS path ORDER BY path"
+            return [row["path"] for row in session.run(query, prefix=_normalize_prefix(repo_path))]
+
+        return execute_read_operation(self.driver, get_backend_type(self.driver, self._db_manager), _work)
+
+    def refresh_commit_hash(self, repo_path: Path) -> None:
+        commit_hash = get_repo_commit_hash(repo_path.resolve())
+        if not commit_hash:
+            return
+
+        def _work(session):
+            session.run(
+                "MATCH (r:Repository {path: $path}) SET r.commit_hash = $commit_hash",
+                path=_normalize_path(repo_path), commit_hash=commit_hash,
+            )
+
+        execute_write_operation(self.driver, get_backend_type(self.driver, self._db_manager), _work)
+
     def add_repository_to_graph(
         self, repo_path: Path, is_dependency: bool = False, *, preserve_existing: bool = False
     ) -> None:
+        from ..index_state import OWNERSHIP, claim
+
+        ownership = None if preserve_existing else OWNERSHIP.get()
+        is_whole = bool(ownership) and ownership.root == _normalize_path(repo_path)
         repo_name = repo_path.name
         # Use _normalize_path so the stored path always uses forward slashes,
         # making STARTS WITH queries work on Windows too.
@@ -499,8 +648,22 @@ class GraphWriter:
                     path=repo_path_str,
                     commit_hash=commit_hash,
                 )
+            if not preserve_existing:
+                if not is_whole:
+                    session.run("MATCH (r:Repository {path: $path}) SET r.index_state = ''", path=repo_path_str)
+                elif ownership.indexed_by:
+                    session.run(
+                        "MATCH (r:Repository {path: $path}) SET r.indexed_by = $writer",
+                        path=repo_path_str, writer=ownership.indexed_by,
+                    )
 
         execute_write_operation(self.driver, backend, _work)
+        if is_whole:
+            ownership.is_whole = True
+            claim(self._driver, repo_path_str, ownership.run)  # another index may have made the node since this one began
+            ownership.found_files = self.has_files_of(repo_path, ownership.files)
+            ownership.watch()
+
     def add_files_to_graph(
         self, files: List[Dict[str, Any]], repo_name: str, imports_map: dict, repo_path_str: str
     ) -> None:
@@ -1960,6 +2123,7 @@ class GraphWriter:
         execute_write_operation(self.driver, backend, _work)
     def delete_file_from_graph(self, path: str) -> None:
         file_path_str = _normalize_path(path)
+        self.forget_index_state(path)
         backend = get_backend_type(self.driver, self._db_manager)
         def _work(session):
             parents_res = session.run(
@@ -2550,15 +2714,24 @@ class GraphWriter:
         written = execute_write_operation(self.driver, backend, _work)
         info_logger(f"[SPRING_DATA] Written {written} READS/WRITES derived-query edges")
 
-    def delete_repository_from_graph(self, repo_path: str) -> bool:
-        """Resolve an explicit user path before deleting its graph."""
-        return self._delete_repository(repo_path, resolve_path=True)
+    def delete_repository_from_graph(self, repo_path: str, spare: Sequence[str] = ()) -> bool:
+        """Resolve an explicit user path before deleting its graph, but for the repositories *spare* inside of it."""
+        return self._delete_repository(repo_path, resolve_path=True, spare=spare)
 
     def delete_indexed_repository_from_graph(self, stored_path: str) -> bool:
         """Delete the exact key returned by repository listing."""
         return self._delete_repository(stored_path, resolve_path=False)
 
-    def _delete_repository(self, repo_path: str, *, resolve_path: bool) -> bool:
+    def _delete_repository(self, repo_path: str, *, resolve_path: bool, spare: Sequence[str] = ()) -> bool:
+        from ..index_state import end_run, new_run  # which reads through this module
+
+        run = new_run()
+        try:
+            return self._delete(repo_path, run, resolve_path=resolve_path, spare=spare)
+        finally:
+            end_run(run)
+
+    def _delete(self, repo_path: str, run: str, *, resolve_path: bool, spare: Sequence[str] = ()) -> bool:
         if resolve_path:
             repo_path_str = _normalize_path(repo_path)
             path_prefix = _normalize_prefix(repo_path)
@@ -2602,6 +2775,15 @@ class GraphWriter:
         if not found:
             warning_logger(f"Attempted to delete non-existent repository: {repo_path}")
             return False
+        self._take(repo_path_str, run, spare=spare)  # an interrupted deletion leaves a part of the graph
+        spared = {f"spare{i}": path.rstrip("/") for i, path in enumerate(spare)}
+        spared.update({f"{name}_": path + "/" for name, path in spared.items()})
+
+        def but_spared(node: str, label: str = "") -> str:
+            names = [name for name in spared if not name.endswith("_")]
+            # a `Directory` with the path of the spared repository is of an earlier index that covered it
+            root = "false" if label == "Directory" else f"{node}.path = $%s"
+            return "".join(f" AND NOT ({root.replace('%s', name)} OR {node}.path STARTS WITH ${name}_)" for name in names)
 
         for rel_type in ("CALLS", "INHERITS", "IMPORTS", "INCLUDES"):
             while True:
@@ -2609,11 +2791,12 @@ class GraphWriter:
                 def _work(session):
                     result = session.run(
                         f"MATCH (a)-[r:{rel_type}]->(b) "
-                        "WHERE a.path STARTS WITH $prefix OR a.path = $path "
-                        "OR b.path STARTS WITH $prefix OR b.path = $path "
+                        "WHERE (a.path STARTS WITH $prefix OR a.path = $path "
+                        f"OR b.path STARTS WITH $prefix OR b.path = $path){but_spared('a')} "
                         "WITH r LIMIT 5000 DELETE r RETURN count(r) AS deleted",
                         prefix=path_prefix,
                         path=repo_path_str,
+                        **spared,
                     ).single()
                     return result["deleted"] if result else 0
                 deleted = execute_write_operation(self.driver, backend, _work)
@@ -2626,10 +2809,11 @@ class GraphWriter:
             def _work(session):
                 result = session.run(
                     "MATCH (a)-[r:CONTAINS]->(b) "
-                    "WHERE a.path STARTS WITH $prefix OR a.path = $path "
+                    f"WHERE (a.path STARTS WITH $prefix OR a.path = $path){but_spared('a')} "
                     "WITH r LIMIT 10000 DELETE r RETURN count(r) AS deleted",
                     prefix=path_prefix,
                     path=repo_path_str,
+                    **spared,
                 ).single()
                 return result["deleted"] if result else 0
             deleted = execute_write_operation(self.driver, backend, _work)
@@ -2644,10 +2828,11 @@ class GraphWriter:
                 backend = get_backend_type(self.driver, self._db_manager)
                 def _work(session):
                     result = session.run(
-                        f"MATCH (n:{label}) WHERE n.path STARTS WITH $prefix OR n.path = $path "
+                        f"MATCH (n:{label}) WHERE (n.path STARTS WITH $prefix OR n.path = $path){but_spared('n', label)} "
                         "WITH n LIMIT 10000 DETACH DELETE n RETURN count(n) AS deleted",
                         prefix=path_prefix,
                         path=repo_path_str,
+                        **spared,
                     ).single()
                     return result["deleted"] if result else 0
                 deleted = execute_write_operation(self.driver, backend, _work)
@@ -2716,10 +2901,12 @@ DETACH DELETE r, n
 
         return execute_read_operation(self.driver, backend, _work)
 
-    def get_repo_file_paths(self, repo_path: Path) -> set:
-        """Return every indexed File path below a repository root."""
+    def get_repo_file_paths(self, repo_path: Path, files: Iterable[str] = ()) -> set:
+        """Return every indexed File path below a repository root, but not those of a repository inside of it that is
+        indexed only by itself, see `_sharing_repositories`."""
         prefix = _normalize_prefix(repo_path)
         backend = get_backend_type(self.driver, self._db_manager)
+        inner = self.repositories_inside(repo_path)
 
         def _work(session):
             result = session.run(
@@ -2728,7 +2915,12 @@ DETACH DELETE r, n
             )
             return {record["p"] for record in result if record["p"]}
 
-        return execute_read_operation(self.driver, backend, _work)
+        found = execute_read_operation(self.driver, backend, _work)
+        if inner and found:
+            shared = self._sharing_repositories(_normalize_path(repo_path), files, is_repository=True)
+            apart = tuple(path.rstrip("/") + "/" for path in inner if path not in shared)
+            found = {path for path in found if not path.startswith(apart)}
+        return found
 
     def get_inheritance_neighbor_paths(self, file_path_str: str) -> set:
         backend = get_backend_type(self.driver, self._db_manager)

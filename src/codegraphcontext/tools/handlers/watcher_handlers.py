@@ -3,7 +3,7 @@ from typing import Any, Dict
 
 from ...utils.debug_log import error_logger
 from ...utils.path_sandbox import is_path_allowed
-from ...utils.repo_path import any_repo_matches_path
+from ...utils.repo_path import any_repo_matches_path, repo_record_matches_path
 
 def list_watched_paths(code_watcher, **args) -> Dict[str, Any]:
     """Tool to list all currently watched directory paths."""
@@ -68,8 +68,14 @@ def watch_directory(code_watcher, list_repositories_func, add_code_func, **args)
         indexed_repos_result = list_repositories_func()
         indexed_repos = indexed_repos_result.get("repositories", [])
         is_already_indexed = any_repo_matches_path(indexed_repos, path_obj)
+        record = next((repo for repo in indexed_repos if repo_record_matches_path(repo, path_obj)), {})
+        is_outdated = bool(record.get("outdated")) or record.get("unfinished") == "interrupted"
 
-        if is_already_indexed:
+        gone = []
+        if is_outdated:
+            # what the watcher writes would stand beside what another version wrote
+            gone = code_watcher.graph_builder.delete_for_rebuild(path_obj)
+        elif is_already_indexed:
             # Reconcile changes made while the watcher was stopped before live updates.
             code_watcher.watch_directory(
                 path_str,
@@ -90,9 +96,12 @@ def watch_directory(code_watcher, list_repositories_func, add_code_func, **args)
 
         return {
             "success": True,
-            "message": f"Path '{path_str}' was not indexed. Started background indexing and now watching for live changes.",
+            "message": f"Path '{path_str}' was {'indexed by another version, or not to the end' if is_outdated else 'not indexed'}. "
+                       "Started background indexing and now watching for live changes.",
             "job_id": scan_job_result.get("job_id"),
-            "details": "Use check_job_status to monitor the initial scan."
+            "details": "Use check_job_status to monitor the initial scan.",
+            # its files are also those of these repositories, which went with it
+            **({"deleted_with_it": gone} if gone else {}),
         }
         
     except Exception as e:

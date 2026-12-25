@@ -1,6 +1,7 @@
 # src/codegraphcontext/tools/code_finder.py
 from __future__ import annotations
 import logging
+import os
 import re
 from collections import Counter
 from contextvars import ContextVar
@@ -1943,15 +1944,29 @@ class CodeFinder:
             return result.data()
 
     def list_indexed_repositories(self, graph_name: str = None) -> List[Dict]:
+        """List all indexed repositories, with `outdated` for a graph that another version of the code or other
+        settings wrote, and `unfinished` for one whose index runs (`"running"`, as far as that is known) or was
+        interrupted (`"interrupted"`)."""
+        from .indexing.index_state import UNFINISHED, was_interrupted, writer_of_index
+
         self._graph_context.set(graph_name)
-        """List all indexed repositories."""
         with self.driver.session() as session:
             result = session.run("""
                 MATCH (r:Repository)
-                RETURN r.name as name, r.path as path, r.is_dependency as is_dependency
+                RETURN r.name as name, r.path as path, r.is_dependency as is_dependency, r.indexed_by as indexed_by,
+                       r.index_state as index_state
                 ORDER BY r.name
             """)
             rows = result.data()
+            for row in rows:
+                state = row.pop("index_state", None)
+                if isinstance(state, str) and state.startswith(UNFINISHED):
+                    row["unfinished"] = "interrupted" if was_interrupted(state) else "running"
+                # the source of a loaded bundle is elsewhere: nothing here can index it again. And while an index runs,
+                # nobody else should.
+                is_other = row.pop("indexed_by", None) != writer_of_index() and os.path.isdir(row.get("path") or "")
+                if is_other and "unfinished" not in row:
+                    row["outdated"] = True
             bad = [r for r in rows if r.get("path") in (None, "")]
             if bad:
                 logger.warning(

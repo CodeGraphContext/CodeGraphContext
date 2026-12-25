@@ -697,6 +697,8 @@ async def _run_tree_sitter_phases(
         )
         if embed_warning:
             summary.setdefault("warnings", []).append(embed_warning)
+        if write_failures:
+            summary["unwritten_files"] = len(write_failures)
         publish_index_summary(summary, index_summary, job_manager, job_id)
 
     if job_id:

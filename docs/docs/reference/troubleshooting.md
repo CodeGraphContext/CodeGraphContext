@@ -19,7 +19,7 @@ A running MCP server, gateway, or watcher can own the database. Stop the writer 
 
 ## Indexing and watchers
 
-- **“Already indexed … Skipping”:** the CLI's skip guard uses discovered/indexed file counts. Use `cgc update .` or `cgc index . --force` to rebuild changed source, or keep a watcher running.
+- **“Already indexed … Skipping”:** no file has changed since the repository was indexed. Use `cgc index . --force` to rebuild the index anyway. A repository inside another one shares its files with it, so if you index both in turn, each run rebuilds the index.
 - **Missing files or slow indexing:** inspect discovery exclusions, `.gitignore`, `.cgcignore`, `MAX_FILE_SIZE_MB`, hidden/test settings, and the reported phase timings.
 - **No watcher updates:** run it in the foreground, allow for debounce, and check the watched path and ignore rules. Use `--sync-on-start` for changes made while stopped and `--poll` for Docker/network mounts without native events. A separate `cgc unwatch` process cannot stop it; press Ctrl+C in its terminal.
 - **SCIP setup failures:** verify the external language indexer and build configuration. C/C++ require `compile_commands.json`; `cgc setup-scip` reports availability and installation hints.

@@ -23,12 +23,17 @@ class IndexingOperation:
         self.job_id = job_id
         self._stopped = threading.Event()
         self._cancelled = threading.Event()
+        self._failure: Optional[Exception] = None
 
     def request_cancel(self) -> None:
         self._cancelled.set()
         self._stopped.set()
         if self.job_id:
             self.job_manager.cancel_job(self.job_id)
+
+    def stop(self, error: Exception) -> None:
+        """No phase may begin any more, also if a caller that goes on after errors catches this one."""
+        self._failure = error
 
     def is_cancel_requested(self) -> bool:
         return self._cancelled.is_set() or (
@@ -37,6 +42,8 @@ class IndexingOperation:
 
     def check_cancelled(self, error: Optional[Exception] = None) -> None:
         """Check before admitting a phase, including from a blocking worker."""
+        if self._failure:
+            raise self._failure
         cancelled = self.is_cancel_requested()
         if self._stopped.is_set() or cancelled:
             if error is not None and cancelled and self.job_id:

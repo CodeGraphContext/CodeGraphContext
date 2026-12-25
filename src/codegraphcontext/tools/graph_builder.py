@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import traceback
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple, TYPE_CHECKING
+from typing import Any, Dict, List, Optional, Tuple, TYPE_CHECKING
 
 from ..cli.config_manager import get_config_value
 if TYPE_CHECKING:
@@ -21,6 +21,7 @@ from ..utils.debug_log import debug_log, error_logger, info_logger, warning_logg
 from .indexing.constants import DEFAULT_IGNORE_PATTERNS  # noqa: F401 - compatibility export
 from .indexing.persistence.writer import GraphWriter, sort_import_rows_for_metadata  # noqa: F401 - compatibility export
 from .indexing.pipeline import run_tree_sitter_index_async
+from .indexing.index_state import OWNERSHIP, Changes, IndexState, end_run, new_run, writer_of_index
 from .indexing.operation import IndexingOperation
 from .indexing.parse_cache import ParseCache, enabled
 from .indexing.pre_scan import pre_scan_for_imports
@@ -492,6 +493,12 @@ class GraphBuilder:
         imports_map : dict
             Global imports map for cross-file resolution.
         """
+        try:
+            return self._update_file_in_graph(path, repo_path, imports_map)
+        finally:  # a full index may have begun after the first query of this
+            self._writer.forget_index_state(path)
+
+    def _update_file_in_graph(self, path: Path, repo_path: Path, imports_map: dict):
         file_path_str = path.resolve().as_posix()
         repo_name = repo_path.name
 
@@ -598,6 +605,68 @@ class GraphBuilder:
             # still reports "Successfully finished indexing".
             return {"path": str(path), "error": str(e), "parse_failed": True}
 
+    def _index_state(self, path: Path, cgcignore_path: Optional[str] = None) -> IndexState:
+        from .indexing.discovery import discover_files_to_index
+
+        files, _ = discover_files_to_index(
+            path, cgcignore_path=cgcignore_path, supported_extensions=set(self.parsers.keys())
+        )
+        return IndexState(path, files)
+
+    def forget_index_state(self, path: Path) -> None:
+        """Call it before a change of the graph that is not a full index."""
+        self._writer.forget_index_state(path)
+
+    def refresh_commit_hash(self, path: Path) -> None:
+        """A commit of files that were indexed before it changes nothing but this."""
+        self._writer.refresh_commit_hash(path)
+
+    def changes_since_index(self, path: Path, cgcignore_path: Optional[str] = None) -> Optional[Changes]:
+        """What changed in the repository since it was indexed, None if that is not known: it was indexed by an earlier
+        version, not to the end, or updated file by file since."""
+        return self._index_state(path, cgcignore_path).changes(self.driver)
+
+    def _begin_index(self, path: Path, cgcignore_path: Optional[str], run: str) -> Optional[IndexState]:
+        """Mark the graph at *path* as written by *run*. Returns the state to record at the end, None if the graph will
+        have more than that."""
+        state = self._index_state(path, cgcignore_path) if path.is_dir() else None
+        files = state.files.keys() if state else ()
+        repository, writer = path if path.is_dir() else path.parent, writer_of_index()
+        is_own = self._writer.is_written_by(repository, writer, files)
+        if state and self._writer.has_files_of(path, files):
+            state = None  # what is gone from the files stays in the graph
+        self._writer.forget_index_state(path, run, writer if is_own else "", files)
+        return state
+
+    def _end_of_index(self, state: Optional[IndexState], run: str, summary: Optional[Dict[str, Any]]) -> None:
+        # a file may have failed for a reason that passes, a grammar that could not be loaded for example
+        lacks = any((summary or {}).get(key) for key in ("unwritten_files", "failed_files"))
+        ownership = OWNERSHIP.get()
+        if ownership:
+            ownership.end()  # the repository gets another state now
+            lacks = lacks or ownership.found_files
+        if state is not None and not lacks and not state.was_edited():
+            state.record(self._writer.driver, run)
+        self._writer.finish_run(run)
+        if ownership and not ownership.is_whole:  # an index of all may have come to its end before this file was written
+            self._writer.forget_index_state(Path(ownership.root))
+
+    def delete_for_rebuild(self, path: Path, cgcignore_path: Optional[str] = None) -> List[str]:
+        """Delete the graph of a repository that is to be indexed again. Repositories inside of it that its own index
+        does not cover, a package in `node_modules` for example, stay. Returns the others, which are gone with it."""
+        from .indexing.discovery import discover_files_to_index
+
+        inner = self._writer.repositories_inside(path)
+        covered = []
+        if inner:
+            files, _ = discover_files_to_index(
+                path, cgcignore_path=cgcignore_path, supported_extensions=set(self.parsers.keys())
+            )
+            names = [Path(file).resolve().as_posix() for file in files]
+            covered = [repo for repo in inner if any(name.startswith(repo.rstrip("/") + "/") for name in names)]
+        self._writer.delete_repository_from_graph(str(path), spare=[repo for repo in inner if repo not in covered])
+        return covered
+
     def estimate_processing_time(self, path: Path, cgcignore_path: Optional[str] = None) -> Optional[Tuple[int, float]]:
         """Estimate the time required to index a repository.
 
@@ -638,7 +707,7 @@ class GraphBuilder:
 
         # Reset here too: without it a SCIP run left (and printed) the
         # PREVIOUS Tree-sitter run's summary from the same process (#1673).
-        self.last_index_summary = {}
+        summary = self.last_index_summary = {}  # another index of this builder may begin before the end
         await run_scip_index_async(
             path,
             is_dependency,
@@ -650,9 +719,10 @@ class GraphBuilder:
             self.get_parser,
             scip_indexer,
             cgcignore_path,
-            index_summary=self.last_index_summary,
+            index_summary=summary,
             _operation=_operation,
         )
+        return summary
 
     def _name_from_symbol(self, symbol: str) -> str:
         """Extract a human-readable name from a SCIP symbol string.
@@ -679,8 +749,11 @@ class GraphBuilder:
                     path, is_dependency, job_id, cgcignore_path, _operation=operation,
                 )
             )
+        run = new_run()
         try:
             _operation.check_cancelled()
+            self._writer.begin_run(path, run, _operation.stop)
+            state = await _operation.run_in_thread(self._begin_index, path, cgcignore_path, run)
             scip_enabled = (get_config_value("SCIP_INDEXER") or "false").lower() == "true"
             if scip_enabled:
                 from .scip_indexer import ScipIndexer, detect_project_lang, is_scip_available
@@ -708,10 +781,11 @@ class GraphBuilder:
                 if detected_lang and await _operation.run_in_thread(is_scip_available, detected_lang):
                     info_logger(f"SCIP_INDEXER=true — using SCIP for language: {detected_lang}")
                     try:
-                        await self._build_graph_from_scip(
+                        summary = await self._build_graph_from_scip(
                             path, is_dependency, job_id, detected_lang, cgcignore_path,
                             _operation=_operation,
                         )
+                        await _operation.run_in_thread(self._end_of_index, state, run, summary)
                         return
                     except Exception as e:
                         _operation.check_cancelled(e)
@@ -731,7 +805,7 @@ class GraphBuilder:
                     )
 
             self.last_call_resolution_diagnostics = []
-            self.last_index_summary = {}
+            summary = self.last_index_summary = {}
             await run_tree_sitter_index_async(
                 path,
                 is_dependency,
@@ -744,9 +818,10 @@ class GraphBuilder:
                 self.parse_file,
                 self.add_minimal_file_node,
                 call_resolution_diagnostics=self.last_call_resolution_diagnostics,
-                index_summary=self.last_index_summary,
+                index_summary=summary,
                 _operation=_operation,
             )
+            await _operation.run_in_thread(self._end_of_index, state, run, summary)
         except Exception as e:
             error_message = str(e)
             error_logger(f"Failed to build graph for path {path}: {error_message}\n{traceback.format_exc()}")
@@ -762,6 +837,20 @@ class GraphBuilder:
 
                 self.job_manager.fail_job(job_id, e, status=status)
             _operation.check_cancelled()
+        finally:
+            end_run(run)
+            ownership = OWNERSHIP.get()
+            OWNERSHIP.set(None)
+            try:
+                self._writer.interrupt_run(run)  # nothing if it came to its end
+                if ownership:
+                    ownership.answer()
+                # The server of FalkorDB Lite ends with the process that started it, and it may be this one that the
+                # other process, whose index took over, writes to.
+                if ownership and ownership.has_successor and hasattr(self.db_manager, "before_shutdown"):
+                    self.db_manager.before_shutdown.append(ownership.wait_for_successor)
+            except Exception as e:
+                warning_logger(f"Could not mark the index of {path} as interrupted: {e}")
 
     def add_minimal_file_node(self, file_path: Path, repo_path: Path, is_dependency: bool = False) -> None:
         """Create a minimal File node without parsing (for unsupported file types).

@@ -18,7 +18,7 @@ cd /path/to/your/repository
 cgc index
 ```
 
-An already-indexed repository can be skipped when its discovered file count is satisfied. Use `cgc update .` to rebuild it after changes, or keep a watcher running. `cgc index . --force` explicitly deletes and rebuilds the repository index.
+`cgc index .` skips a repository whose files have not changed since it was indexed. After changes run it again, or `cgc update .`, or keep a watcher running. `cgc index . --force` explicitly deletes and rebuilds the repository index.
 
 CGC scans your files, respects your `.gitignore` and `.cgcignore` configurations, runs Tree-sitter parsers to extract code elements, and links relationships.
 

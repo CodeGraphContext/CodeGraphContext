@@ -200,7 +200,7 @@ def _run_scip_phases(
         # Tree-sitter path: after the index is parsed and the imports map built).
         post_parse_start = time.perf_counter()
         with timings.phase("write_nodes"):
-            processed = 0
+            processed = unwritten = 0
             for abs_path_str, file_data in files_data.items():
                 check_cancelled()
                 file_path = Path(abs_path_str)
@@ -286,6 +286,7 @@ def _run_scip_phases(
                     # the discovery census and `cgc index` reports "only N of M
                     # files indexed. Continuing." on every run, forever (#1673).
                     warning_logger(f"SCIP file write failed for {abs_path_str}: {e}; recording minimal node")
+                    unwritten += 1
                     try:
                         check_cancelled()
                         writer.add_minimal_file_node(Path(abs_path_str), index_root, is_dependency)
@@ -386,6 +387,7 @@ def _run_scip_phases(
                 except Exception as e:
                     check_cancelled(e)
                     debug_log(f"Tree-sitter supplement (non-SCIP file) failed for {abs_str}: {e}")
+                    unwritten += 1
                     try:
                         check_cancelled()
                         writer.add_minimal_file_node(repo_file, index_root, is_dependency)
@@ -463,6 +465,8 @@ def _run_scip_phases(
                 "failed_files": 0,
                 "minimal_file_nodes": minimal_nodes,
             }
+            if unwritten:
+                summary["unwritten_files"] = unwritten
             publish_index_summary(summary, index_summary, job_manager, job_id)
 
         if job_id:

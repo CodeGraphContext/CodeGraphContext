@@ -154,7 +154,7 @@ def test_repo_file_paths_are_scoped_to_repository_root(tmp_path: Path):
     repo = tmp_path / "repo"
     indexed_path = str((repo / "src" / "app.py").resolve())
     session = MagicMock()
-    session.run.return_value = [{"p": indexed_path}, {"p": None}]
+    session.run.side_effect = lambda query, **_: [] if "Repository" in query else [{"p": indexed_path}, {"p": None}]
     driver = MagicMock()
     driver.session.return_value.__enter__.return_value = session
 
@@ -189,6 +189,22 @@ def test_mcp_watcher_syncs_already_indexed_repository(tmp_path: Path):
         perform_initial_scan=False,
         sync_on_start=True,
     )
+
+
+def test_mcp_watcher_rebuilds_the_index_of_another_version(tmp_path: Path):
+    code_watcher, add_code = MagicMock(watched_paths=set()), MagicMock(return_value={"job_id": "1"})
+    code_watcher.graph_builder.delete_for_rebuild.return_value = ["/inner"]
+    with patch.object(watcher_handlers, "is_path_allowed", return_value=True):
+        result = watcher_handlers.watch_directory(
+            code_watcher,
+            list_repositories_func=lambda: {"repositories": [{"path": str(tmp_path), "outdated": True}]},
+            add_code_func=add_code,
+            path=str(tmp_path),
+        )
+    code_watcher.graph_builder.delete_for_rebuild.assert_called_once_with(tmp_path.resolve())
+    code_watcher.watch_directory.assert_called_once_with(str(tmp_path.resolve()), perform_initial_scan=False)
+    assert add_code.called and "another version" in result["message"] and result["job_id"] == "1"
+    assert result["deleted_with_it"] == ["/inner"]
 
 
 def test_a_changed_file_clears_the_links_of_the_files_written_again(tmp_path):

@@ -34,7 +34,7 @@ from ..utils import graph_shapes
 from ..tools.package_resolver import get_local_package_path
 from ..utils.debug_log import info_logger, warning_logger
 from ..core.database import Neo4jConnectionError
-from ..utils.repo_path import any_repo_matches_path
+from ..utils.repo_path import any_repo_matches_path, repo_record_matches_path
 from .repository_selection import select_repository
 from .config_manager import (
     resolve_context,
@@ -384,6 +384,38 @@ def _initialize_index_services(path_obj: Path, context: Optional[str]) -> tuple[
     return services
 
 
+def _changes_since_index(graph_builder, path: Path, cgcignore_path: Optional[str]):
+    """What changed since *path* was indexed, None if that is not known. Says so, unless nothing did."""
+    try:
+        changes = graph_builder.changes_since_index(path, cgcignore_path)
+    except Exception as e:
+        console.print(f"[yellow]Warning: Could not compare the files with the index: {e}[/yellow]")
+        return None
+    if changes is not None and not changes:
+        graph_builder.refresh_commit_hash(path)
+    elif changes is None:
+        console.print(f"[yellow]Not known whether '{path}' changed since it was indexed. Indexing it again.[/yellow]")
+    else:
+        console.print(f"[yellow]Changed since the last index: {changes}[/yellow]")
+    return changes
+
+
+def _delete_index(graph_builder, db_manager, path: Path, cgcignore_path: Optional[str] = None) -> None:
+    console.print(f"[yellow]Deleting existing index for: {path}[/yellow]")
+    try:
+        inner = graph_builder.delete_for_rebuild(path, cgcignore_path)
+        console.print("[green]✓[/green] Deleted old index")
+        if inner:
+            console.print(
+                f"[yellow]Its files are also those of {', '.join(inner)}. "
+                "Index that again if you need it as a repository of its own.[/yellow]"
+            )
+    except Exception as e:
+        console.print(f"[red]Error deleting old index: {e}[/red]")
+        db_manager.close_driver()
+        raise typer.Exit(code=1)
+
+
 def index_helper(path: str, context: Optional[str] = None, no_progress: bool = False):
     """Synchronously indexes a repository in a given context."""
     time_start = time.time()
@@ -398,59 +430,13 @@ def index_helper(path: str, context: Optional[str] = None, no_progress: bool = F
     repo_exists = any_repo_matches_path(indexed_repos, path_obj)
 
     if repo_exists:
-        # Check if the repository actually has files (not just an empty node from interrupted indexing)
-        # Use variable-length path to handle both flat (Repository->File) and
-        # hierarchical (Repository->Directory->...->File) graph structures
-        try:
-            with db_manager.get_driver().session() as session:
-                result = session.run(
-                    "MATCH (r:Repository {path: $path})-[:CONTAINS*]->(f:File) RETURN count(DISTINCT f) as file_count",
-                    path=repo_path_str
-                )
-                record = result.single()
-                file_count = record["file_count"] if record else 0
-                
-                if file_count > 0:
-                    expected = graph_builder.estimate_processing_time(path_obj, cgcignore_path=ctx.cgcignore_path) if path_obj.is_dir() else None
-                    expected_file_count = expected[0] if expected else None
-                    if expected_file_count is None or file_count >= expected_file_count:
-                        console.print(f"[yellow]Repository '{path}' is already indexed with {file_count} files. Skipping.[/yellow]")
-                        console.print("[dim]💡 Tip: Use 'cgc index --force' to re-index[/dim]")
-                        db_manager.close_driver()
-                        return
-                    console.print(
-                        f"[yellow]Repository '{path}' has only {file_count} of {expected_file_count} files indexed. Continuing.[/yellow]"
-                    )
-                    # Name the gap: without this, a pipeline that can never
-                    # produce nodes for some files loops on the message above
-                    # forever with nothing actionable (#1673).
-                    try:
-                        from codegraphcontext.tools.indexing.discovery import discover_files_to_index
-                        discovered, _ = discover_files_to_index(
-                            path_obj,
-                            cgcignore_path=ctx.cgcignore_path,
-                            supported_extensions=set(graph_builder.parsers.keys()),
-                        )
-                        with db_manager.get_driver().session() as s2:
-                            res2 = s2.run(
-                                "MATCH (r:Repository {path: $path})-[:CONTAINS*]->(f:File) RETURN DISTINCT f.path AS p",
-                                path=repo_path_str,
-                            )
-                            have = {row["p"] for row in res2 if row.get("p")}
-                        missing = [
-                            str(f) for f in discovered
-                            if str(f.resolve()) not in have and f.resolve().as_posix() not in have
-                        ]
-                        if missing:
-                            shown = ", ".join(Path(m).name for m in missing[:5])
-                            more = f" (+{len(missing) - 5} more)" if len(missing) > 5 else ""
-                            console.print(f"[dim]Missing: {shown}{more}[/dim]")
-                    except Exception:
-                        pass
-                else:
-                    console.print(f"[yellow]Repository '{path}' exists but has no files (likely interrupted). Re-indexing...[/yellow]")
-        except Exception as e:
-            console.print(f"[yellow]Warning: Could not check file count: {e}. Proceeding with indexing...[/yellow]")
+        changes = _changes_since_index(graph_builder, path_obj, ctx.cgcignore_path)
+        if changes is not None and not changes:
+            console.print(f"[yellow]Repository '{path}' is already indexed and has not changed. Skipping.[/yellow]")
+            console.print("[dim]💡 Tip: Use 'cgc index --force' to re-index[/dim]")
+            db_manager.close_driver()
+            return
+        _delete_index(graph_builder, db_manager, path_obj, ctx.cgcignore_path)
 
     console.print(f"Starting indexing for: {path_obj}")
 
@@ -984,8 +970,8 @@ def visualize_helper(
         db_manager.close_driver()
 
 
-def reindex_helper(path: str, context: Optional[str] = None, no_progress: bool = False):
-    """Force re-index by deleting and rebuilding the repository."""
+def reindex_helper(path: str, context: Optional[str] = None, no_progress: bool = False, if_changed: bool = False):
+    """Re-index by deleting and rebuilding the repository, with *if_changed* only if its files changed."""
     time_start = time.time()
     path_obj = Path(path).resolve()
     db_manager, graph_builder, code_finder, ctx = _initialize_index_services(path_obj, context)
@@ -995,15 +981,14 @@ def reindex_helper(path: str, context: Optional[str] = None, no_progress: bool =
     repo_exists = any_repo_matches_path(indexed_repos, path_obj)
 
     if repo_exists:
-        console.print(f"[yellow]Deleting existing index for: {path_obj}[/yellow]")
-        try:
-            graph_builder.delete_repository_from_graph(str(path_obj))
-            console.print("[green]✓[/green] Deleted old index")
-        except Exception as e:
-            console.print(f"[red]Error deleting old index: {e}[/red]")
-            db_manager.close_driver()
-            raise typer.Exit(code=1)
-    
+        if if_changed:
+            changes = _changes_since_index(graph_builder, path_obj, ctx.cgcignore_path)
+            if changes is not None and not changes:
+                console.print(f"[green]The index of '{path}' is up to date.[/green]")
+                db_manager.close_driver()
+                return
+        _delete_index(graph_builder, db_manager, path_obj, ctx.cgcignore_path)
+
     console.print(f"[cyan]Re-indexing: {path_obj}[/cyan]")
     
     try:
@@ -1021,7 +1006,7 @@ def reindex_helper(path: str, context: Optional[str] = None, no_progress: bool =
 
 
 def update_helper(path: str, context: Optional[str] = None, quiet: bool = False):
-    """Update/refresh index for a path (alias for reindex).
+    """Rebuild the index of a path if its files changed.
 
     When *quiet* is True (e.g. when invoked from Git hooks with --quiet),
     Rich console output, including progress rendering, is suppressed.
@@ -1029,12 +1014,12 @@ def update_helper(path: str, context: Optional[str] = None, quiet: bool = False)
     if quiet:
         console.quiet = True
         try:
-            reindex_helper(path, context)
+            reindex_helper(path, context, if_changed=True)
         finally:
             console.quiet = False
         return
     console.print("[cyan]Updating repository index...[/cyan]")
-    reindex_helper(path, context)
+    reindex_helper(path, context, if_changed=True)
 
 
 def clean_helper(context: Optional[str] = None):
@@ -1172,7 +1157,19 @@ def watch_helper(
     # destructive full rescan of an already-populated graph.
     indexed_repos = code_finder.list_indexed_repositories()
     is_indexed = any_repo_matches_path(indexed_repos, path_obj)
-    if not is_indexed:
+    record = next((repo for repo in indexed_repos if repo_record_matches_path(repo, path_obj)), {})
+    is_outdated = bool(record.get("outdated")) or record.get("unfinished") == "interrupted"
+    if is_outdated:
+        # What the watcher writes would stand beside what another version wrote.
+        console.print(
+            "[yellow]⚠[/yellow]  Another version of CodeGraphContext, or one with other settings, wrote the index, "
+            "or it was interrupted. Indexing again..."
+        )
+        _delete_index(graph_builder, db_manager, path_obj, ctx.cgcignore_path)
+        is_indexed = False
+    elif record.get("unfinished"):
+        console.print("[yellow]⚠[/yellow]  Another process seems to index the repository right now.")
+    elif not is_indexed:
         # Fallback: count File nodes whose path starts with this repo's path.
         # If > 100 exist, the repo is clearly already indexed — skip the scan.
         try:
@@ -1215,7 +1212,8 @@ def watch_helper(
                 cgcignore_path=ctx.cgcignore_path,
             )
         else:
-            console.print("[yellow]⚠[/yellow]  Not indexed yet. Performing initial scan...")
+            if not is_outdated:
+                console.print("[yellow]⚠[/yellow]  Not indexed yet. Performing initial scan...")
             
             # Index the repository first (like MCP does)
             async def do_index():
@@ -1225,6 +1223,7 @@ def watch_helper(
                     cgcignore_path=ctx.cgcignore_path,
                 )
             
+            began = time.time() - 1  # a file system may keep the time of a file in whole seconds
             asyncio.run(do_index())
             console.print("[green]✓[/green] Initial scan complete")
             
@@ -1233,6 +1232,7 @@ def watch_helper(
                 str(path_obj),
                 perform_initial_scan=False,
                 cgcignore_path=ctx.cgcignore_path,
+                changed_since=began,
             )
         
         console.print("[bold green]👀 Monitoring for file changes...[/bold green] (Press Ctrl+C to stop)")

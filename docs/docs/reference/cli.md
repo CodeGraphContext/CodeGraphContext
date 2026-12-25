@@ -30,8 +30,8 @@ Run `cgc delete` (or `cgc rm`) in an interactive terminal to search the indexed 
 
 | Command | Usage | Notes |
 | :--- | :--- | :--- |
-| **`index`** | `cgc index [PATH] [--force] [--summarize]` | Shortcut: `cgc i`. Can skip a complete existing index by file count; `--force` deletes and rebuilds it. `--summarize` adds a Python-file count/line summary; `--no-progress` disables live rendering. `--no-cache` parses every file and keeps no results of parsing, `--clear-cache` first deletes those kept for the path; add `--force` if the path is already indexed. |
-| **`update`** | `cgc update [PATH] [--quiet]` | Rebuilds an existing repository index; used by installed Git hooks. |
+| **`index`** | `cgc index [PATH] [--force] [--summarize]` | Shortcut: `cgc i`. Skips a directory that has not changed since it was indexed, otherwise deletes its index and rebuilds it; `--force` always rebuilds it. `--summarize` adds a Python-file count/line summary; `--no-progress` disables live rendering. `--no-cache` parses every file and keeps no results of parsing, `--clear-cache` first deletes those kept for the path; add `--force` to parse the files of an index that is up to date. |
+| **`update`** | `cgc update [PATH] [--quiet]` | Rebuilds an existing repository index if files changed since; used by installed Git hooks. |
 | **`clean`** | `cgc clean` | Purges orphaned nodes and dangling relationships. |
 | **`stats`** | `cgc stats [PATH]` | Repository and node counts for the active context. |
 | **`delete`** | `cgc delete [repo_path]` | Shortcut: `cgc rm`. Removes one indexed repository; omit the path in a terminal to select by name and full indexed path. |
@@ -214,7 +214,7 @@ cgc watch [PATH] [--sync-on-start] [--poll]   # Shortcut: cgc w
 
 `cgc watch` runs in the foreground. `cgc unwatch` and `cgc watching` cannot reach another process's watcher and currently exit with an unsupported-operation error. For MCP-owned watchers, use `unwatch_directory` and `list_watched_paths` on the same running server.
 
-Use `--poll` (or `CGC_WATCH_POLLING=1`) for Docker bind mounts/network filesystems without native events. With `--sync-on-start`, watchers reconcile the graph with the filesystem (add missing files, remove deleted paths) before monitoring changes. This is off by default.
+Use `--poll` (or `CGC_WATCH_POLLING=1`) for Docker bind mounts/network filesystems without native events. With `--sync-on-start`, watchers reconcile the graph with the filesystem (add missing files, remove deleted paths) before monitoring changes. This is off by default. After an update of CGC, or a change of the settings that shape a graph, `cgc watch` rebuilds the index before it starts to monitor.
 
 ---
 

@@ -422,6 +422,9 @@ class EmbeddedGraphManager(GraphQueryInterface):
             ("Object", "occurrence_index", "INT64"),
             ("Repository", "indexed_at", "STRING"),
             ("Repository", "commit_hash", "STRING"),
+            ("Repository", "index_state", "STRING"),
+            ("Repository", "indexed_by", "STRING"),
+            ("File", "content_hash", "STRING"),
             # Spring endpoint / transactional properties on Function
             ("Function", "is_composable", "BOOLEAN"),
             ("Function", "http_method", "STRING"),

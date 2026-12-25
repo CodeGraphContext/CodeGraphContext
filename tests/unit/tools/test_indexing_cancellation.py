@@ -192,6 +192,7 @@ async def test_cancelled_scip_does_not_fall_back_to_tree_sitter(tmp_path, monkey
 
     builder = graph_builder.GraphBuilder.__new__(graph_builder.GraphBuilder)
     builder.job_manager = jobs
+    builder.db_manager, builder.graph_name = MagicMock(), None
     builder._writer = MagicMock()
     builder.parsers = {".py": "python"}
     builder.get_parser = MagicMock()

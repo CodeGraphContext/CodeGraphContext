@@ -260,6 +260,17 @@ class RepositoryEventHandler(FileSystemEventHandler):
 
         info_logger("Sync complete")
 
+    def catch_up(self, since: float) -> None:
+        """Take over what was saved, added or deleted after the time *since*, when nobody watched yet."""
+        files = {path.resolve().as_posix(): path for path in self._iter_supported_files()}
+        indexed = {str(path).replace("\\", "/") for path in self.graph_builder.get_repo_file_paths(self.repo_path)}
+        # `mv` and `cp -p` keep the old time of a file
+        changed = {
+            name for name, path in files.items() if path.is_file() and (name not in indexed or path.stat().st_mtime >= since)
+        }
+        for name in sorted(changed | {name for name in indexed - files.keys() if self._is_supported_code_path(name)}):
+            self._debounce(name, lambda name=name: self._handle_modification(name))
+
     def _debounce(self, event_path, action):
         with self._debounce_condition:
             if self._stopped:
@@ -545,6 +556,7 @@ class RepositoryEventHandler(FileSystemEventHandler):
             if facts == self._project_config:
                 return
             info_logger("[INCREMENTAL] Project configuration changed: resolving every file again")
+            self.graph_builder.forget_index_state(self.repo_path)
             self.imports_map = self.graph_builder.pre_scan_imports(files)
             before = self._resolution_cache
             context = self._resolution_context(self.repo_path)
@@ -626,7 +638,9 @@ class CodeWatcher:
         perform_initial_scan: bool = True,
         cgcignore_path: str = None,
         sync_on_start: bool = False,
+        changed_since: typing.Optional[float] = None,
     ):
+        """*changed_since*: when an index began that this follows, as files may have been saved while it ran."""
         path_obj = Path(path).resolve()
         path_str = str(path_obj)
 
@@ -649,6 +663,8 @@ class CodeWatcher:
         self.watches[path_str] = watch
         self.handlers[path_str] = handler
         self.watched_paths.add(path_str)
+        if changed_since is not None:
+            handler.catch_up(changed_since)
 
         return {"message": f"Watching {path_str}"}
 

@@ -6,9 +6,9 @@ CGC stores a directed property graph. The indexing writers and embedded schema d
 
 | Label | Meaning | Common stored properties |
 | --- | --- | --- |
-| `Repository` | Indexed source root | `path` (absolute), `name`, `is_dependency`, `indexed_at`, `commit_hash` |
+| `Repository` | Indexed source root | `path` (absolute), `name`, `is_dependency`, `indexed_at`, `commit_hash`, `index_state` (one hash over all the graph depends on; empty after an update by the watcher; `unfinished …` with the host and the process while it is written or deleted), `indexed_by` (a hash of the version and the settings that every node of the repository is written with, set when an index into an empty graph begins; an update by the watcher keeps it) |
 | `Directory` | Directory in the source tree | `path` (absolute), `name` |
-| `File` | Indexed source file | `path` (absolute), `relative_path`, `name`, `language`, `package_name`, `is_dependency` |
+| `File` | Indexed source file | `path` (absolute), `relative_path`, `name`, `language`, `package_name`, `is_dependency`, `content_hash` |
 | `Module` | Import namespace or module specifier | `name`, `lang`, `full_import_name`, `path` when available |
 | `Function` | Function, method, or language-specific callable | `name`, `path`, `line_number`, `end_line`, `occurrence_index`, `lang`, `cyclomatic_complexity`, `args`, `arg_types`, `decorators`, `source`, `docstring` |
 | `Class` | Class-like declaration | `name`, `path`, `line_number`, `end_line`, `occurrence_index`, `lang`, `decorators`, `node_type` |

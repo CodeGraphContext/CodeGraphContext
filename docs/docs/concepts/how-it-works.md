@@ -31,7 +31,7 @@ One query writes the declarations and imports of many files, some 5,000 rows at 
 
 Resolved names and locations are static evidence. Dynamic dispatch, missing dependencies, generated source, or ambiguous names can leave missing or inferred edges. SCIP can improve eligible reference resolution, but does not make every relationship exact. See the [graph model](graph-model.md) for actual stored property names.
 
-Full indexing reports counts and phase timings. `cgc index --force` deletes the existing repository index and rebuilds it; use it when an explicit full rebuild is intended. `CACHE_ENABLED=false` makes it parse every file again.
+Full indexing reports counts and phase timings. `cgc index --force` deletes the existing repository index and rebuilds it; use it when an explicit full rebuild is intended. Without it, `index` and `update` rebuild only an index that is out of date: each `File` node holds the hash of its content, and the `Repository` node one hash over all files, the settings, and the installed version. `CACHE_ENABLED=false` makes it parse every file again.
 
 ## Keeping a graph current
 
@@ -40,7 +40,7 @@ cgc update /path/to/project
 cgc watch /path/to/project --sync-on-start
 ```
 
-The watcher uses `watchdog`, debounces events, and reprocesses affected files and relationships. It monitors creation, modification, deletion, and moves. When `go.mod`, `tsconfig*.json`, `jsconfig*.json` (or a config they extend), `package.json`, or `wails.json` changes what an import path or the name of a generated model means, the watcher resolves the relationships of every file again. `--sync-on-start` reconciles an already-indexed repository before monitoring; it is off by default. An unindexed repository receives an initial scan.
+The watcher uses `watchdog`, debounces events, and reprocesses affected files and relationships. It monitors creation, modification, deletion, and moves. When `go.mod`, `tsconfig*.json`, `jsconfig*.json` (or a config they extend), `package.json`, or `wails.json` changes what an import path or the name of a generated model means, the watcher resolves the relationships of every file again. `--sync-on-start` reconciles an already-indexed repository before monitoring; it is off by default. An index that another version of CGC wrote is rebuilt first in any case. An unindexed repository receives an initial scan.
 
 `cgc watch` owns its process and runs in the foreground. Press **Ctrl+C in that terminal** to stop. MCP watchers are managed through `watch_directory`, `list_watched_paths`, and `unwatch_directory` on the owning server. On Docker bind mounts or network filesystems, use `cgc watch --poll` when native filesystem events are unavailable.
 
