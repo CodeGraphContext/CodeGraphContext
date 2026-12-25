@@ -6,7 +6,7 @@ from codegraphcontext.utils.debug_log import debug_log, info_logger, error_logge
 from codegraphcontext.utils.tree_sitter_manager import execute_query
 from .js_dynamic_imports import extract_dynamic_import_call, extract_dynamic_import_record
 from .js_reexports import extract_reexports
-from .js_module_scope import module_scope_names
+from .js_module_scope import module_scope_names, nested_function_scopes, rebound_import_scopes
 
 # --- Helpers to classify JS methods ---
 _GETTER_RE = re.compile(r"^\s*(?:static\s+)?get\b")
@@ -267,6 +267,8 @@ class JavascriptTreeSitterParser:
                 "imports": imports,
                 "function_calls": function_calls,
                 "module_scope_names": module_scope_names(root_node),
+                "nested_function_scopes": nested_function_scopes(root_node),
+                "rebound_import_scopes": rebound_import_scopes(root_node),
                 "components": components,
                 "is_dependency": is_dependency,
                 "lang": self.language_name,

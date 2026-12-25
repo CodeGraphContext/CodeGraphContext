@@ -4,13 +4,14 @@
 from collections import defaultdict
 from pathlib import Path
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 from ....cli.config_manager import get_config_value
 from ...type_utils import strip_type_modifiers
 from ...languages.js_reexports import binding_imports
 from ....utils.debug_log import info_logger
-from .js_runtime_globals import JS_RUNTIME_GLOBALS, js_module_bound_names
+from .javascript_import_targets import JS_FAMILY, JavascriptImportTargets
+from .js_runtime_globals import JS_RUNTIME_GLOBALS, js_import_rebound, js_module_bound_names, js_nested_function_visible
 # the path helpers live in the Python import-target layer (standard library only)
 from .python_import_targets import (
     UNBOUND,
@@ -149,6 +150,7 @@ def resolve_function_call(
     diagnostics: Optional[List[Dict[str, Any]]] = None,
     repo_root: Optional[str] = None,
     python_import_target: Any = None,
+    js_import_target: Any = None,
 ) -> Optional[Dict[str, Any]]:
     """Resolve a single function call to its target. Returns call params dict or None if skipped.
 
@@ -160,10 +162,22 @@ def resolve_function_call(
     in scope, what that import names (``_python_import_call_target``): a ``Found``
     function or class is the target; anything else (the in-repository module
     defines no such name, or several) makes no edge rather than a namesake.
+
+    *js_import_target*: the function a bare JavaScript / TypeScript call reaches
+    through a named import (``_js_import_call_target``), if any.
+
     """
     caller_lang = detect_lang_from_path(caller_file_path)
     called_name = call["name"]
-    if called_name in __builtins__:
+    full_name = call.get("full_name", called_name)
+    if called_name in __builtins__ and not (
+        caller_lang in JS_FAMILY
+        and _js_bare_callee(full_name, called_name)
+        and (js_import_target is not None or called_name in local_names)
+    ):
+        # A bare JavaScript call `list(...)` names a binding in scope, not Python's builtin. It has to be
+        # known, though: `next()` calls a parameter more often than some function of the repository.
+        # A member call `map.set(...)` stays filtered: only its name could be matched.
         return None
 
     resolved_called_name = called_name
@@ -269,6 +283,12 @@ def resolve_function_call(
                 imported_name=getattr(python_import_target, "name", called_name),
             )
             return None
+
+    if js_import_target is not None:
+        resolved_path = js_import_target.path
+        resolved_called_name = js_import_target.name
+        resolved_called_line_number = js_import_target.line
+        resolution_tier = 6
 
     def canonical_type(type_name: Optional[str]) -> Optional[str]:
         if not type_name:
@@ -1412,6 +1432,13 @@ def resolve_function_call(
         )
         return None
 
+    if not resolved_path and imported_call_name == "default" and caller_lang in JS_FAMILY:
+        # `import request from "supertest"`: what a module exports by default is not called so, and a method
+        # `default` somewhere else is no guess
+        if called_name not in local_names and _js_bare_callee(call.get("full_name"), called_name):
+            record_skip("default_import_unresolved")
+            return None
+        imported_call_name = None
     if not resolved_path and imported_call_name and imported_call_name in imports_map:
         possible_paths = imports_map[imported_call_name]
         if possible_paths:
@@ -1716,7 +1743,47 @@ def resolve_function_call(
     }
 
 
-_JS_CALLEE = re.compile(r"\s*(?:new\s+)?([A-Za-z_$][\w$]*)\s*(?:<|\(|\?\.\(|`|$)")
+_JS_CALLEE = re.compile(r"\s*(?:new\s+)?((?:[^\W\d]|\$)[\w$]*)\s*(?:<|\(|\?\.\(|`|$)")
+
+
+def _js_import_call_target(
+    targets: "JavascriptImportTargets",
+    file_data: Dict[str, Any],
+    call: Dict[str, Any],
+    function_index: Dict[Tuple[str, str], List[Dict[str, Any]]],
+) -> Optional[Union[Found, External]]:
+    """The top-level function a bare JS/TS call ``name(…)`` reaches through an ES
+    import of *name* from an indexed module, which may export it from another one.
+    ``External`` if the import names a package from outside of the repository.
+    None keeps the general resolution: a member call, a namespace / CommonJS
+    binding, a module that is not found, or an export that is no function."""
+    name = call.get("name")
+    if not name or call.get("inferred_obj_type") or not _js_bare_callee(call.get("full_name"), name):
+        return None
+    hidden = js_import_rebound(file_data, name, call.get("line_number"))
+    binds = [hidden[3]] if hidden and hidden[3] else [] if hidden else [
+        (imp["source"], imp.get("name")) for imp in binding_imports(file_data)
+        if (imp.get("alias") or imp.get("name")) == name and imp.get("source")
+    ]
+    if len(binds) != 1:
+        return None
+    source, original = binds[0]
+    if not original or original == "*" or original == source:
+        return None
+    module = targets.module(file_data["path"], source)
+    if not module:
+        return External(original) if targets.packages.is_external(file_data["path"], source) else None
+
+    def definitions(path: str, function: str) -> List[Dict[str, Any]]:
+        return [
+            fn for fn in function_index.get((path, function), [])
+            if not fn.get("class_context") and not fn.get("context")
+        ]
+
+    target = targets.function(module, original, lambda path, function: len(definitions(path, function)) == 1)
+    if not isinstance(target, tuple):
+        return None
+    return Found(*target, "Function", definitions(*target)[0].get("line_number"))
 
 
 def _js_bare_callee(full_name: Optional[str], name: str) -> bool:
@@ -1840,6 +1907,10 @@ def build_function_call_groups(
     # Covers every non-Function node type so we can emit label-specific MATCH queries.
     # Symbols absent from this map are assumed to be Function nodes.
     file_symbol_labels: Dict[str, Dict[str, str]] = {}
+    # (path, name, line) of the functions that share their name with such a symbol of the file, as a
+    # constructor does with its class. An edge with `exact_target` means the one on its line; the others
+    # are told by the name alone and mean the symbol.
+    namesake_functions: set = set()
     for fd in all_file_data:
         fp = _resolved_posix(fd["path"])
         sym_labels: Dict[str, str] = {}
@@ -1858,6 +1929,16 @@ def build_function_call_groups(
             for item in fd.get(label, []):
                 sym_labels[item["name"]] = neo4j_label
                 targets.add(item["name"])
+        labelled = {
+            (item["name"], item.get("line_number"))
+            for key in ("classes", "interfaces", "traits", "structs", "enums", "records", "unions", "objects")
+            for item in fd.get(key, [])
+        }
+        namesake_functions.update(
+            (fp, fn["name"], fn.get("line_number"))
+            for fn in fd.get("functions", [])
+            if fn["name"] in sym_labels and (fn["name"], fn.get("line_number")) not in labelled
+        )
         file_symbol_labels[fp] = sym_labels
         file_class_lookup[fp] = targets
 
@@ -2354,6 +2435,7 @@ def build_function_call_groups(
     # Python from-import bindings resolve through the imported module's file; built
     # on the first Python file, over every file of the run.
     py_targets: Optional[PythonImportTargets] = None
+    js_targets: Optional[JavascriptImportTargets] = None
 
     for idx, file_data in enumerate(all_file_data):
         caller_file_path = _resolved_posix(file_data["path"])
@@ -3183,9 +3265,10 @@ def build_function_call_groups(
                     global_name in JS_RUNTIME_GLOBALS
                     and global_name not in js_bound_names
                     and _js_bare_callee(call_to_resolve.get("full_name"), global_name)
+                    and not js_nested_function_visible(file_data, global_name, call_line)
                 ):
                     # `new Promise(...)`, `setTimeout(...)`, `parseInt(...)` with no
-                    # import or module-level declaration of the name in this file: the
+                    # import or declaration of the name that this line sees: the
                     # runtime global. A function nested in another file's (or this
                     # file's) IIFE, or a method that shares the name, is not it (#1940).
                     if diagnostics is not None:
@@ -3199,6 +3282,48 @@ def build_function_call_groups(
                         })
                     continue
 
+            js_import_target = None
+            call_imports = local_imports
+            js_bare = caller_lang in JS_FAMILY and _js_bare_callee(
+                call_to_resolve.get("full_name"), call_to_resolve.get("name")
+            )
+            if caller_lang in JS_FAMILY:
+                called = call_to_resolve.get("name")
+                if js_targets is None:
+                    js_targets = JavascriptImportTargets(all_file_data)
+                js_import_target = _js_import_call_target(js_targets, file_data, call_to_resolve, function_index)
+                if isinstance(js_import_target, External):
+                    # `import { describe } from "vitest"`: a method `describe` of the repository is not meant
+                    if diagnostics is not None:
+                        diagnostics.append({
+                            "reason": "js_external_import",
+                            "caller_name": context_name,
+                            "caller_file_path": caller_file_path,
+                            "line_number": call_line,
+                            "full_call_name": call_to_resolve.get("full_name", called),
+                            "call_kind": call_to_resolve.get("call_kind", "call"),
+                        })
+                    continue
+                if called in local_imports and js_import_rebound(file_data, called, call_line):
+                    call_imports = {name: source for name, source in local_imports.items() if name != called}
+                    if (
+                        js_import_target is None
+                        and _js_bare_callee(call_to_resolve.get("full_name"), called)
+                        and not js_nested_function_visible(file_data, called, call_line)
+                        and called not in local_class_bases
+                    ):
+                        # `function f({ load }) { load() }`: whatever it holds, no function elsewhere is meant
+                        if diagnostics is not None:
+                            diagnostics.append({
+                                "reason": "js_hidden_import",
+                                "caller_name": context_name,
+                                "caller_file_path": caller_file_path,
+                                "line_number": call_line,
+                                "full_call_name": call_to_resolve.get("full_name", called),
+                                "call_kind": call_to_resolve.get("call_kind", "call"),
+                            })
+                        continue
+
             python_import_target = None
             if caller_lang == "python":
                 if py_targets is None:
@@ -3209,7 +3334,7 @@ def build_function_call_groups(
                 call_to_resolve,
                 caller_file_path,
                 local_names,
-                local_imports,
+                call_imports,
                 effective_imports_map,
                 skip_external,
                 local_class_bases=local_class_bases,
@@ -3226,9 +3351,29 @@ def build_function_call_groups(
                 diagnostics=diagnostics,
                 repo_root=file_data.get("repo_path"),
                 python_import_target=python_import_target,
+                js_import_target=js_import_target,
             )
             if not resolved:
                 continue
+            if js_import_target is not None:
+                resolved["exact_target"] = True
+            elif js_bare:
+                target_path = resolved.get("called_file_path")
+                source = next(
+                    (i["source"] for i in binding_imports(file_data) if (i.get("alias") or i.get("name")) == called and i.get("source")),
+                    None,
+                )
+                # what the import means is not known, `import { load } from "~lib/x"`: a function of that name is a guess
+                # unless it is in a file of that path: `$lib/server/x` of SvelteKit in `src/lib/server/x.ts`
+                named = re.sub(r"\.[cm]?[jt]sx?$", "", (source or "").lstrip("@$~#./"))
+                if source and target_path != caller_file_path and not (
+                    named and named in _repo_relative_posix(target_path or "", file_data.get("repo_path"))
+                ) and resolved.get("resolution_tier", 9) < 8:
+                    resolved.update(
+                        resolution_tier=8,
+                        confidence=_TIER_CONFIDENCE[8],
+                        confidence_label=_confidence_label(8, False),
+                    )
             if call_to_resolve.get('call_kind') == 'generic_or_conversion':
                 target_path = resolved.get('called_file_path')
                 definitions = function_index.get((_resolved_posix(target_path), resolved.get('called_name')), []) if target_path else []
@@ -3331,6 +3476,9 @@ def build_function_call_groups(
         called_path = _resolved_posix(edge.get("called_file_path", ""))
         called_name = edge.get("called_name")
         target_label = file_symbol_labels.get(called_path, {}).get(called_name)
+        is_exact = edge.pop("exact_target", False)
+        if target_label and is_exact and (called_path, called_name, edge.get("called_line_number")) in namesake_functions:
+            target_label = None
 
         if edge.get("type") == "parameter":
             fn_to_param.append(edge)

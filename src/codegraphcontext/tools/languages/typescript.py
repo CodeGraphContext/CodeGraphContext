@@ -5,7 +5,7 @@ from codegraphcontext.utils.debug_log import debug_log, info_logger, error_logge
 from codegraphcontext.utils.tree_sitter_manager import execute_query
 from .js_dynamic_imports import extract_dynamic_import_call, extract_dynamic_import_record
 from .js_reexports import extract_reexports
-from .js_module_scope import module_scope_names
+from .js_module_scope import module_scope_names, nested_function_scopes, rebound_import_scopes
 
 TS_QUERIES = {
     "functions": """
@@ -89,6 +89,7 @@ TS_QUERIES = {
         (call_expression function: (identifier) @name)
         (call_expression function: (await_expression (identifier) @name))
         (call_expression function: (member_expression property: (property_identifier) @name))
+        (call_expression function: (parenthesized_expression (as_expression . (identifier) @name)))
         (call_expression function: (await_expression
             (member_expression property: (property_identifier) @name)))
         (new_expression constructor: (identifier) @name)
@@ -228,6 +229,8 @@ class TypescriptTreeSitterParser:
                 "imports": imports,
                 "function_calls": function_calls,
                 "module_scope_names": module_scope_names(root_node),
+                "nested_function_scopes": nested_function_scopes(root_node),
+                "rebound_import_scopes": rebound_import_scopes(root_node),
                 "is_dependency": is_dependency,
                 "lang": self.language_name,
             }
@@ -561,6 +564,8 @@ class TypescriptTreeSitterParser:
                 full_name = self._get_node_text(call_node) if call_node else name
                 if awaited:
                     full_name = call_node.text[awaited.start_byte - call_node.start_byte:].decode('utf-8')
+                elif node.parent.type == 'as_expression':  # `(load as Loader)(x)`
+                    full_name = name + call_node.text[func_node.end_byte - call_node.start_byte:].decode('utf-8')
                 call_data = {
                     "name": name,
                     "full_name": full_name,
