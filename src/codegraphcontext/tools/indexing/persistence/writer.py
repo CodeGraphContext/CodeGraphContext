@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 import time
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
@@ -16,6 +17,7 @@ from ..sanitize import sanitize_props as sanitize_props
 from ..sanitize import sanitize_props_with_secrets
 from ..sanitize import MAX_STR_LEN
 from ..schema_contract import NODE_LABELS
+from .file_batches import Recorder, write_recorded
 from .utils import get_backend_type, execute_write_operation, execute_read_operation
 
 
@@ -214,6 +216,12 @@ def _run_node_then_rel(session, node_query: str, node_rows, rel_query: str, rel_
         # Ladybug 0.19 can silently lose Parameter links on the split path.
         # Keep its established per-row query until exact parity is reliable.
         session.run(combined_query, batch=combined_rows, **params)
+        return
+    if isinstance(session, Recorder):
+        # the callable asks which of the rows have their node: all, the same file wrote them just before
+        rows = _last_row_per_key(rel_rows, lambda r: (r["arg_name"], r["line_number"])) if callable(node_rows) else node_rows
+        session.run(node_query, batch=rows, **params)
+        session.run(rel_query, batch=rel_rows, **params)
         return
     try:
         session.run(node_query, batch=node_rows(session) if callable(node_rows) else node_rows, **params)
@@ -493,12 +501,32 @@ class GraphWriter:
                 )
 
         execute_write_operation(self.driver, backend, _work)
+    def add_files_to_graph(
+        self, files: List[Dict[str, Any]], repo_name: str, imports_map: dict, repo_path_str: str
+    ) -> None:
+        """As `add_file_to_graph` for each of *files*, with one run of each query for all of them."""
+        recorders = []
+        for file_data in files:
+            recorders.append(Recorder())
+            self.add_file_to_graph(file_data, repo_name, imports_map, repo_path_str, recorder=recorders[-1])
+
+        def phase(query):
+            imports = query in (IMPORTS_MODULE_QUERY, IMPORTS_EDGE_QUERY, IMPORTS_MERGE_QUERY)
+            return active_phase("write_imports") if imports else nullcontext()
+
+        execute_write_operation(
+            self.driver,
+            get_backend_type(self.driver, self._db_manager),
+            lambda session: write_recorded(session, recorders, {IMPORTS_MODULE_QUERY: _module_node_rows}, phase),
+        )
+
     def add_file_to_graph(
         self,
         file_data: Dict[str, Any],
         repo_name: str,
         imports_map: dict,
         repo_path_str: Optional[str] = None,
+        recorder: Optional[Recorder] = None,
     ) -> None:
         # Normalize: always store with forward slashes
         file_path_str = _normalize_path(file_data["path"])
@@ -948,7 +976,10 @@ class GraphWriter:
             if backend in ("kuzudb", "ladybugdb") and getattr(session, "lost_rows", 0):
                 raise RuntimeError(f"{session.lost_rows} rows of {file_name} were not written")
 
-        execute_write_operation(self.driver, backend, _complete_work)
+        if recorder is not None:
+            _work(recorder)
+        else:
+            execute_write_operation(self.driver, backend, _complete_work)
 
         if secret_findings:
             from ....cli.config_manager import get_config_value

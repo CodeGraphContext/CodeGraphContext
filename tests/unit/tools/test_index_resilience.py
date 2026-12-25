@@ -80,6 +80,7 @@ async def test_pipeline_write_loop_catches_per_file_failures(tmp_path, monkeypat
             raise OSError("first file is unwritable")
         successful_writes.append(data["path"])
 
+    writer.add_files_to_graph.side_effect = OSError("one of the files is unwritable")
     writer.add_file_to_graph.side_effect = write_file
     writer.add_minimal_file_node.side_effect = OSError("minimal node is unwritable")
 

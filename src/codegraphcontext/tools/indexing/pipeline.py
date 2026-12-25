@@ -191,6 +191,32 @@ def publish_index_summary(
         job_manager.update_job(job_id, result={"index_summary": dict(summary)})
 
 
+_BATCH_ROWS = 5000  # of all queries for a group of files, which bounds the memory that one of them takes
+
+
+def _batches(files: List[Dict[str, Any]], rows: int):
+    """Neighbouring files with some *rows* rows to write together.
+
+    A file that declares a `Module` is alone. The same Module can be declared in many files, as in Ruby: it is one node
+    that takes the path of the file written last, and the links to its members are found by that path.
+    """
+    batch, count = [], 0
+    for data in files:
+        if data.get("modules"):
+            if batch:
+                yield batch
+            yield [data]
+            batch, count = [], 0
+            continue
+        batch.append(data)
+        count += 1 + sum(len(v) for key, v in data.items() if isinstance(v, list) and key != "function_calls")
+        if count >= rows:
+            yield batch
+            batch, count = [], 0
+    if batch:
+        yield batch
+
+
 async def run_tree_sitter_index_async(
     path: Path,
     is_dependency: bool,
@@ -329,8 +355,27 @@ async def _run_tree_sitter_phases(
     # IMPORTS edges are written inside add_file_to_graph and timed there as their
     # own phase (write_imports), which write_nodes excludes.
     with timings.phase("write_nodes"):
-        for file_data in sorted(all_file_data, key=lambda data: str(data.get("path") or "")):
+        in_order = sorted(all_file_data, key=lambda data: str(data.get("path") or ""))
+        batches: Dict[int, List[Dict[str, Any]]] = {}  # by the id of their first file
+        parsed = [data for data in in_order if "error" not in data]
+        for batch in _batches(parsed, _BATCH_ROWS):
+            if len(batch) > 1:
+                batches[id(batch[0])] = batch
+        together: set = set()  # ids of the files that a batch has written
+        for file_data in in_order:
+            batch = batches.get(id(file_data))
+            if batch:
+                try:
+                    await _operation.run_in_thread(
+                        writer.add_files_to_graph, batch, repo_name, imports_map, resolved_repo_path_str
+                    )
+                    together.update(map(id, batch))
+                except Exception as exc:  # noqa: BLE001 - they are written one by one, in their turn
+                    _operation.check_cancelled(exc)
+                    warning_logger(f"Writing {len(batch)} files together failed, writing them one by one: {exc}")
             repo_path = Path(file_data.pop("_index_repo_path"))
+            if id(file_data) in together:
+                continue
             try:
                 if "error" not in file_data:
                     await _operation.run_in_thread(
