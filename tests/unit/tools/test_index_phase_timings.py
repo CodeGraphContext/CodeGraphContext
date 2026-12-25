@@ -394,11 +394,14 @@ def test_imports_writes_are_their_own_phase(tmp_path, monkeypatch, kuzu_builder)
 
     builder, jobs, loop = kuzu_builder
     real = writer_mod._run_node_then_rel
+    now = [0.0]  # only the IMPORTS writes take time, however loaded the machine is
 
     def slow_imports(session, node_query, node_rows, rel_query, *a, **k):
         if rel_query is writer_mod.IMPORTS_EDGE_QUERY:
-            time.sleep(SLOW)
+            now[0] += SLOW
         return real(session, node_query, node_rows, rel_query, *a, **k)
+
+    monkeypatch.setattr(pipeline, "PhaseTimings", lambda: PhaseTimings(clock=lambda: now[0]))
 
     monkeypatch.setattr(writer_mod, "_run_node_then_rel", slow_imports)
     repo = _repo(tmp_path)
