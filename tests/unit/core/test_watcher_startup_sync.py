@@ -57,6 +57,7 @@ def test_startup_sync_reconciles_current_and_deleted_files(tmp_path: Path):
     }
     assert set(graph_builder.delete_outgoing_calls_from_files.call_args.args[0]) == refreshed_paths
     assert set(graph_builder.delete_inherits_for_files.call_args.args[0]) == refreshed_paths
+    assert set(graph_builder.delete_model_links_for_files.call_args.args[0]) == refreshed_paths
     graph_builder.link_function_calls.assert_called_once()
     graph_builder.link_inheritance.assert_called_once()
 
@@ -188,3 +189,27 @@ def test_mcp_watcher_syncs_already_indexed_repository(tmp_path: Path):
         perform_initial_scan=False,
         sync_on_start=True,
     )
+
+
+def test_a_changed_file_clears_the_links_of_the_files_written_again(tmp_path):
+    changed, model = tmp_path / "users.go", tmp_path / "models.ts"
+    changed.write_text("package users\n\ntype User struct{}\n", encoding="utf-8")
+    model.write_text("export class User {}\n", encoding="utf-8")
+    builder = MagicMock()
+    builder.get_repo_file_paths.return_value = [str(changed), str(model)]
+    builder.get_caller_file_paths.return_value = []
+    builder.get_inheritance_neighbor_paths.return_value = []
+    builder.parse_file.side_effect = lambda _repo, path: {"path": str(path), "lang": "typescript"}
+    builder.update_file_in_graph.return_value = {"path": str(changed), "lang": "typescript"}
+    handler = RepositoryEventHandler(builder, tmp_path, perform_initial_scan=False)
+    handler._iter_supported_files = lambda: [changed, model]
+
+    handler._handle_modification(str(changed))
+
+    # the changed file was deleted with its links; the other one keeps its nodes, so its links have to go
+    for delete in (
+        builder.delete_outgoing_calls_from_files,
+        builder.delete_inherits_for_files,
+        builder.delete_model_links_for_files,
+    ):
+        delete.assert_called_once_with([model.resolve().as_posix()])

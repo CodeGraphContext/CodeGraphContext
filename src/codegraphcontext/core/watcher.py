@@ -244,6 +244,7 @@ class RepositoryEventHandler(FileSystemEventHandler):
             # wipe the entire repo call graph like delete_relationship_links().
             self.graph_builder.delete_outgoing_calls_from_files(refreshed_paths)
             self.graph_builder.delete_inherits_for_files(refreshed_paths)
+            self.graph_builder.delete_model_links_for_files(refreshed_paths)
             self.graph_builder.link_function_calls(refreshed, self.imports_map)
             self.graph_builder.link_inheritance(refreshed, self.imports_map)
 
@@ -440,6 +441,7 @@ class RepositoryEventHandler(FileSystemEventHandler):
             self.graph_builder.delete_outgoing_calls_from_files(other_callers)
         if other_inheritors:
             self.graph_builder.delete_inherits_for_files(other_inheritors)
+            self.graph_builder.delete_model_links_for_files(other_inheritors)
 
         file_class_lookup = self.graph_builder.get_repo_class_lookup(self.repo_path)
 

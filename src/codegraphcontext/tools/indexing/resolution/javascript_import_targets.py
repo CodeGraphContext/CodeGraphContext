@@ -15,8 +15,10 @@ from functools import lru_cache
 from pathlib import Path
 
 from ....utils.jsonc import strip_jsonc
+from ...languages.js_module_scope import Declarations
 from ...languages.js_reexports import binding_imports
 from ...languages.sfc_common import _find_script_blocks, _script_content_and_offset, _script_lang
+from .js_markup import code_in_markup, shows_script
 from .python_import_targets import External, Found, Unresolved, _resolved_posix
 
 JS_LANGS = frozenset({"javascript", "typescript", "tsx"})
@@ -332,23 +334,38 @@ class JavascriptImportTargets:
         self.packages = WorkspacePackages(self.files)
         self.modules = {}
         self.trees = lru_cache(maxsize=64)(self._read_trees)
+        self.declarations = lru_cache(maxsize=64)(lambda path: Declarations(self.trees(path)))
+        self.markup = lru_cache(maxsize=64)(lambda path: code_in_markup(self.files[path]["lang"], self._source(path)))
         self._depth = 0  # of the walk in `function`
 
     def _read_trees(self, path):
-        """The syntax trees of a file, one for each script of a component; their lines are those of the file."""
+        """The syntax trees of a file, one for each script of a component; their places are those of the file."""
         from ....utils.tree_sitter_manager import get_tree_sitter_manager
 
         manager, lang = get_tree_sitter_manager(), self.files[path]["lang"]
-        try:
-            source = Path(path).read_text(encoding="utf-8", errors="ignore")
-        except OSError:
-            source = ""
+        source = self._source(path).decode()
         scripts = [("tsx" if path.endswith(".tsx") else lang, source)]  # the grammar of TypeScript knows no JSX
         if lang in ("vue", "svelte"):
             blocks = _find_script_blocks(manager.create_parser(lang).parse(source.encode()).root_node)
-            contents = [(_script_lang(block), _script_content_and_offset(block)) for block in blocks]
-            scripts = [(script, "\n" * found[1] + found[0]) for script, found in contents if found]
+            scripts = []
+            for block in blocks:
+                found = _script_content_and_offset(block)
+                if found:
+                    column = next(child.start_point[1] for child in block.children if child.type == "raw_text")
+                    scripts.append((_script_lang(block), "\n" * found[1] + " " * column + found[0]))
         return [manager.create_parser(script).parse(text.encode()).root_node for script, text in scripts]
+
+    @staticmethod
+    def _source(path):
+        try:
+            return Path(path).read_text(encoding="utf-8", errors="ignore").encode()
+        except OSError:
+            return b""
+
+    def markup_with_script(self, path):
+        """The code in the markup of a component where its names may mean what the script declares."""
+        lang = self.files[path]["lang"]
+        return list(self.markup(path)) if lang in ("vue", "svelte") and shows_script(lang, self._source(path)) else []
 
     def module(self, importer, source):
         """The indexed file *source* names when imported from *importer*, else None."""

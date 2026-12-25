@@ -7,6 +7,7 @@ from codegraphcontext.utils.tree_sitter_manager import execute_query
 from .js_dynamic_imports import extract_dynamic_import_call, extract_dynamic_import_record
 from .js_reexports import extract_reexports
 from .js_module_scope import module_scope_names, nested_function_scopes, rebound_import_scopes
+from .js_wails_functions import names_of_lists, wails_property_functions
 
 # --- Helpers to classify JS methods ---
 _GETTER_RE = re.compile(r"^\s*(?:static\s+)?get\b")
@@ -280,7 +281,7 @@ class JavascriptTreeSitterParser:
                 "function_calls": function_calls,
                 "module_scope_names": module_scope_names(root_node),
                 "nested_function_scopes": nested_function_scopes(root_node),
-                "rebound_import_scopes": rebound_import_scopes(root_node),
+                "rebound_import_scopes": rebound_import_scopes(root_node, names_of_lists(root_node)),
                 "components": components,
                 "is_dependency": is_dependency,
                 "lang": self.language_name,
@@ -344,6 +345,11 @@ class JavascriptTreeSitterParser:
                     b = _bucket_for(fn)
                     b['single_param'] = node
 
+        for name, node, within in wails_property_functions(root_node):
+            b = _bucket_for(node)
+            b['name'], b['params'], b['object'] = name, node.child_by_field_name('parameters'), within
+            b['single_param'] = node.child_by_field_name('parameter')
+
         # Build Function entries
         for _, data in captures_by_function.items():
             func_node = data['node']
@@ -394,6 +400,9 @@ class JavascriptTreeSitterParser:
                 "is_dependency": False,
                 "cyclomatic_complexity": self._calculate_complexity(func_node),
             }
+
+            if data.get('object') is not None:
+                func_data["object"] = data['object']  # which it is called through, `backend` in `backend.login()`
 
             if self.index_source:
                 func_data["source"] = self._get_node_text(func_node)
@@ -806,6 +815,8 @@ def pre_scan_javascript(files: list[Path], parser_wrapper) -> dict:
                 if name not in imports_map:
                     imports_map[name] = []
                 imports_map[name].append(path.resolve().as_posix())
+            for name, _, _ in wails_property_functions(tree.root_node):
+                imports_map.setdefault(name, []).append(path.resolve().as_posix())
         except Exception as e:
             warning_logger(f"Tree-sitter pre-scan failed for {path}: {e}")
     return imports_map

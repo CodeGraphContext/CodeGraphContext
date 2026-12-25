@@ -136,7 +136,7 @@ REL_TABLES = [
     ("PART_OF", "FROM File TO File", False),
     ("INJECTS", "FROM Class TO Class, field_name STRING, inject_line INT64, confidence_label STRING", False),
     ("BINDS", "FROM Interface TO Class, FROM Class TO Class, FROM Interface TO Interface, line_number INT64, provider STRING, confidence_label STRING", True),
-    ("MAPS_TO", "FROM Class TO DbTable, datastore STRING, line_number INT64", False),
+    ("MAPS_TO", "FROM Class TO DbTable, FROM Class TO Struct, FROM Interface TO Struct, datastore STRING, line_number INT64", True),
     ("READS", "FROM Function TO DbTable, line_number INT64", False),
     ("WRITES", "FROM Function TO DbTable, line_number INT64", False),
     ("STORED_IN", "FROM DbTable TO Datasource, FROM RedisKeyPattern TO Datasource", True),

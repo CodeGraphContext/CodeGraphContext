@@ -34,6 +34,7 @@ File identity is its absolute `path`. Function and class identity includes `(nam
 | `HAS_PARAMETER` | Function → Parameter | Parameter membership |
 | `DECORATED_BY` | Declaration → annotation/decorator target | Resolved decoration, where supported |
 | `PARTIAL_OF`, `PART_OF`, `METACLASS`, `COMPANION_OF` | Language-specific declaration pairs | Partial declarations and structural relationships |
+| `MAPS_TO` | Class → DbTable; generated Class/Interface → Struct | A Java entity and its table; a model Wails generates for the frontend and the Go struct it mirrors |
 
 `IMPORTS` is primarily **File → Module**, not a general File → File dependency graph. Import edges are keyed by `line_number` and `imported_name` and can store `alias`, `full_import_name`, and `lang`. A recursive `(:File)-[:IMPORTS*]->(:File)` query therefore does not describe the normal import model.
 
@@ -52,6 +53,22 @@ Where files for several platforms declare the same name, the caller's own `//go:
 In a file with `import "C"`, a call of `C.name` leads to the C function, or the C++ function declared `extern "C"`, that the Go command would compile into the package: from the comment above the import, from the C and C++ files of the package directory, or from files they include. In the other direction, C code that calls a Go function marked `//export` leads to that function, and a C function that calls a parameter leads to the functions Go passes for it, as in `C.each(n, C.visit(C.goVisit))`. Of several definitions under `#if`, the one compiled with the `#cgo` flags and the build constraint of the caller is chosen. C++ member calls and `new` follow the declared type of the operand, and the body of a test macro such as `TEST_F(Fixture, name)` is read as a method of the fixture. Overloads the caller does not see are no candidates, and `C.name` means the one that `extern "C"` declares. There is no edge where the arguments do not decide between overloads, or where a function is defined in several directories that are equally near to the caller. A macro before the name of a class or before a function, `class ENGINE_API Engine`, is passed over. A function defined for several platforms is chosen for that of the caller by the names of the files, `proc-win32.cc`, and by `#if`, for Linux where nothing tells; a file with a fake for tests or the input of a generator gives way to the real one. Of a `const` and another method with the same parameters the first is taken.
 
 A macro whose code calls a Go function, and does not only declare it, gives an edge from its file, at the line of that call. Apart from this there is no edge for a call that a macro expands to, none through a function pointer that C code stores and calls later, and none to a library that is only linked.
+
+## Wails v2
+
+A pass adds an ordinary `CALLS` edge where the JavaScript of a Wails application calls Go. Its `resolution_method` property says which rule produced the edge.
+
+| `resolution_method` | Call site | Target |
+|---|---|---|
+| `wails_binding` | `window['go'][package][Type][Method](...)` in generated Wails v2 bindings, or `window.go.package.Type.Method(...)` in code written by hand, also as `(window as any).go...` or through a constant, `const app = window.go.main.App`. The markup of a component counts too, `@click="app.Load()"`, with the names of `<script setup>` in Vue or of the script in Svelte | The bound Go method |
+
+Wails also writes `wailsjs/go/models.ts`, with a class (or an interface) for every struct the bound methods exchange. Each one has a `MAPS_TO` edge to its Go struct, matched by the name of the Go package and of the type, with the `prefix` and `suffix` of `wails.json` taken into account. A model of a type outside the index, such as `time.Time`, has none. Bindings and models are matched with the packages in the directory of `wails.json`, then with those they import, directly or not. A method or a struct that files for several platforms declare has an edge to each of them:
+
+```cypher
+MATCH (model:Class)-[:MAPS_TO]->(struct:Struct)
+RETURN model.name, struct.path, struct.line_number
+LIMIT 20
+```
 
 ## Framework, build, and datasource metadata
 

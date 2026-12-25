@@ -6,7 +6,8 @@ name: only an import or a declaration at the top level of the file binds the
 name for the whole file. A function or class declared inside another function,
 an IIFE or a block is not visible to code outside it, so it is not listed;
 ``nested_function_scopes`` tells which lines see such a function, and
-``rebound_import_scopes`` where an imported name means something else.
+``rebound_import_scopes`` where an imported name means something else, and ``Declarations`` what a name in the
+syntax tree is declared with.
 """
 
 import re
@@ -27,6 +28,7 @@ _BLOCKS = frozenset({"statement_block", "switch_body", "class_static_block"})
 _FUNCTIONS = _FUNCTION_VALUES | {
     "function_declaration", "generator_function_declaration", "method_definition", "class_static_block",
 }
+_SCOPES = _BLOCKS | _FUNCTIONS | {"program", "catch_clause", "for_in_statement", "for_statement", "class"}
 
 _DECLARATIONS = frozenset(
     {
@@ -135,10 +137,11 @@ def nested_function_scopes(root_node):
     return found
 
 
-def rebound_import_scopes(root_node):
+def rebound_import_scopes(root_node, others=()):
     """[(name, first line, last line, bound to)] where a parameter, a variable or a declaration hides an imported
-    *name*. It is bound to (module, name there) by `const { name } = await import("module")` or `require`, else to None."""
-    imported = []
+    *name* or one of *others*, constants of this file. It is bound to (module, name there) by
+    `const { name } = await import("module")` or `require`, else to None."""
+    imported = list(others)
     for statement in root_node.named_children:
         if statement.type == "import_statement":
             _declaration_names(statement, imported)
@@ -179,7 +182,7 @@ def _dynamic_import_of(name):
     """(module, name there) of an identifier that `const { name } = await import("module")` binds, or one like it."""
     pattern, original = name.parent, _text(name)
     if pattern.type == "variable_declarator":  # `const name = (await import("module")).original`
-        value = _inner(pattern.child_by_field_name("value"))
+        value = inner_expression(pattern.child_by_field_name("value"))
         if value is None or value.type != "member_expression" or pattern.child_by_field_name("name") != name:
             return None
         original, value = _text(value.child_by_field_name("property")), value.child_by_field_name("object")
@@ -192,11 +195,11 @@ def _dynamic_import_of(name):
         if declarator is None or declarator.type != "variable_declarator":
             return None
         value = declarator.child_by_field_name("value")
-    call = _inner(value)
+    call = inner_expression(value)
     if call is None or call.type != "call_expression":
         return None
     # `await f<T>(x)` is parsed as `(await f)<T>(x)`
-    if not _LOADS.fullmatch(_text(_inner(call.child_by_field_name("function"))) or ""):
+    if not _LOADS.fullmatch(_text(inner_expression(call.child_by_field_name("function"))) or ""):
         return None
     arguments = [node for node in call.child_by_field_name("arguments").named_children if node.type != "comment"]
     if not arguments or arguments[0].type not in ("string", "template_string"):
@@ -204,11 +207,64 @@ def _dynamic_import_of(name):
     return _text(arguments[0])[1:-1], original
 
 
-def _inner(node):
+def inner_expression(node):
     """The expression that `(await value) as Type` and the like are about."""
     while node is not None and node.type in _AROUND_VALUE:
         node = node.named_children[0] if node.named_children else None
     return node
+
+
+class Declarations:
+    """What the names in the syntax trees of a file are declared with: a `variable_declarator`, the declaration of a
+    function, a class or an enum, or whatever binds a parameter, the variable of a loop or a caught error."""
+
+    def __init__(self, roots):
+        self._roots = roots
+        self._scopes = {}
+
+    def of(self, identifier):
+        """The declaration that an identifier means where it stands, None if the file has none but maybe an import."""
+        name, scope = _text(identifier), identifier.parent
+        while scope is not None:
+            if name in (names := self._names(scope)):
+                return names[name]
+            scope = scope.parent
+        return None
+
+    def at_top(self, name):
+        """The declaration of *name* at the top level."""
+        return self._names(self._roots[0]).get(name) if self._roots else None
+
+    def _names(self, scope):
+        if scope.type not in _SCOPES:
+            return {}
+        key = scope.type, scope.start_point, scope.end_point  # the bytes are not those of the file in a component
+        if scope.type == "program":
+            key = "program"
+        if key not in self._scopes:
+            names = self._scopes[key] = {}
+            for statement in (s for root in (self._roots if key == "program" else (scope,)) for s in root.named_children):
+                if statement.type == "export_statement":
+                    statement = statement.child_by_field_name("declaration") or statement
+                if statement.type in ("lexical_declaration", "variable_declaration"):
+                    for declarator in statement.named_children:
+                        self._add(names, declarator.child_by_field_name("name"), declarator)
+                elif statement.type in _DECLARATIONS:
+                    self._add(names, statement.child_by_field_name("name"), statement)
+            for field in ("parameters", "parameter"):
+                self._add(names, scope.child_by_field_name(field), scope)
+            if scope.type == "for_in_statement" and scope.child_by_field_name("kind"):
+                self._add(names, scope.child_by_field_name("left"), scope)
+            if scope.type in ("function_expression", "class"):
+                self._add(names, scope.child_by_field_name("name"), scope)
+        return self._scopes[key]
+
+    @staticmethod
+    def _add(names, pattern, declaration):
+        found = [_text(pattern)] if pattern is not None and pattern.type == "type_identifier" else []
+        _pattern_names(pattern, found)
+        for name in found:
+            names.setdefault(name, declaration)
 
 
 def _enclosing(node, types):

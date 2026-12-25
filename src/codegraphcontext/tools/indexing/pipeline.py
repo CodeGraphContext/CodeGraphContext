@@ -33,6 +33,7 @@ from .resolution.inheritance import (
     build_part_of_links,
     build_previews_links,
 )
+from .resolution.wails_bridge import build_wails_model_links
 
 
 DEFAULT_PARALLEL_WORKERS = 10
@@ -439,6 +440,7 @@ async def _run_tree_sitter_phases(
             (build_companion_of_links, writer.write_companion_of_links),
             (build_partial_of_links, writer.write_partial_of_links),
             (build_part_of_links, writer.write_part_of_links),
+            (build_wails_model_links, writer.write_model_links),
         ):
             links = await _operation.run_in_thread(build_links, all_file_data)
             await _operation.run_in_thread(write_links, links)

@@ -45,7 +45,7 @@ INDEX_PHASES: tuple = (
     "write_imports",      # per-file IMPORTS edges (and their Module nodes)
     "supplement",         # SCIP: Tree-sitter parse + write of the files SCIP missed
     "inheritance",        # INHERITS / IMPLEMENTS resolution + writes
-    "type_links",         # EMBEDS, COMPANION_OF, PARTIAL_OF, PART_OF, METACLASS, BINDS, PREVIEWS
+    "type_links",         # EMBEDS, COMPANION_OF, PARTIAL_OF, PART_OF, METACLASS, BINDS, PREVIEWS, MAPS_TO of models
     "decorated_by",       # DECORATED_BY
     "calls_resolve",      # CALLS resolution
     "calls_write",        # CALLS writes

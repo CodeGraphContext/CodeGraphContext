@@ -6,6 +6,7 @@ from codegraphcontext.utils.debug_log import warning_logger
 from codegraphcontext.utils.tree_sitter_manager import execute_query
 from .typescript import TypescriptTreeSitterParser, pre_scan_typescript  # noqa: F401  the same for .tsx
 from .js_module_scope import module_scope_names, nested_function_scopes, rebound_import_scopes
+from .js_wails_functions import names_of_lists
 
 class TypescriptJSXTreeSitterParser(TypescriptTreeSitterParser):
     """
@@ -49,7 +50,7 @@ class TypescriptJSXTreeSitterParser(TypescriptTreeSitterParser):
             "function_calls": function_calls,
             "module_scope_names": module_scope_names(root_node),
             "nested_function_scopes": nested_function_scopes(root_node),
-            "rebound_import_scopes": rebound_import_scopes(root_node),
+            "rebound_import_scopes": rebound_import_scopes(root_node, names_of_lists(root_node)),
             "components": components,
             "is_dependency": is_dependency,
             "lang": self.language_name,

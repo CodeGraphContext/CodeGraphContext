@@ -317,6 +317,7 @@ class GraphBuilder:
             build_part_of_links,
             build_previews_links,
         )
+        from .indexing.resolution.wails_bridge import build_wails_model_links
 
         info_logger(f"[INHERITS] Resolving inheritance links across {len(all_file_data)} files...")
         emitted = {Path(path).resolve().as_posix() for path in emit_paths} if emit_paths is not None else None
@@ -336,6 +337,7 @@ class GraphBuilder:
         self._writer.write_companion_of_links(selected(build_companion_of_links(all_file_data), 'companion_path'))
         self._writer.write_partial_of_links(selected(build_partial_of_links(all_file_data)))
         self._writer.write_part_of_links(selected(build_part_of_links(all_file_data), 'child_path'))
+        self._writer.write_model_links(selected(build_wails_model_links(all_file_data)))
         self._writer.write_metaclass_links(selected(build_metaclass_links(all_file_data, imports_map)))
         self._writer.write_decorated_by_links(selected(build_decorated_by_links(all_file_data, imports_map), 'decorated_path'))
         self._writer.write_binds_links(selected(build_binds_links(all_file_data, imports_map), 'source_path'))
@@ -447,6 +449,10 @@ class GraphBuilder:
             List of absolute file paths.
         """
         self._writer.delete_inherits_for_files(file_paths)
+
+    def delete_model_links_for_files(self, file_paths: list) -> None:
+        """Remove the MAPS_TO links from the generated models in the specified files."""
+        self._writer.delete_model_links_for_files(file_paths)
 
     def get_repo_class_lookup(self, repo_path: Path) -> dict:
         """Get a mapping of file paths to their defined class names.

@@ -15,6 +15,7 @@ from .cpp_types import CppTypes
 from .go_calls import GoCalls
 from .javascript_import_targets import JS_FAMILY, JavascriptImportTargets
 from .js_runtime_globals import JS_RUNTIME_GLOBALS, js_import_rebound, js_module_bound_names, js_nested_function_visible
+from .wails_bridge import wails_bridge_calls
 # the path helpers live in the Python import-target layer (standard library only)
 from .python_import_targets import (
     UNBOUND,
@@ -1781,7 +1782,7 @@ def _js_import_call_target(
     def definitions(path: str, function: str) -> List[Dict[str, Any]]:
         return [
             fn for fn in function_index.get((path, function), [])
-            if not fn.get("class_context") and not fn.get("context")
+            if not fn.get("class_context") and not fn.get("context") and "object" not in fn
         ]
 
     target = targets.function(module, original, lambda path, function: len(definitions(path, function)) == 1)
@@ -2483,6 +2484,9 @@ def build_function_call_groups(
             class_names.update({i["name"] for i in file_data.get(label, [])})
             
         local_names = func_names | class_names
+        # `save` of `const api = { save: … }` is no name by itself
+        only_members = {f["name"] for f in file_data.get("functions", []) if "object" in f} - class_names
+        only_members -= {f["name"] for f in file_data.get("functions", []) if "object" not in f}
         local_class_bases = {
             c["name"]: c.get("bases", []) for c in file_data.get("classes", [])
         }
@@ -3424,7 +3428,7 @@ def build_function_call_groups(
             resolved = resolve_function_call(
                 call_to_resolve,
                 caller_file_path,
-                local_names,
+                local_names - only_members if js_bare and only_members else local_names,
                 call_imports,
                 effective_imports_map,
                 skip_external,
@@ -3449,7 +3453,10 @@ def build_function_call_groups(
             if js_import_target is not None:
                 resolved["exact_target"] = True
             elif js_bare:
-                target_path = resolved.get("called_file_path")
+                target_path, target_name = resolved.get("called_file_path"), resolved.get("called_name")
+                targets_there = function_index.get((_resolved_posix(target_path), target_name)) if target_path else None
+                if targets_there and all("object" in fn for fn in targets_there):
+                    continue
                 source = next(
                     (i["source"] for i in binding_imports(file_data) if (i.get("alias") or i.get("name")) == called and i.get("source")),
                     None,
@@ -3541,7 +3548,10 @@ def build_function_call_groups(
             info_logger(f"[CALLS] Resolved {idx + 1}/{len(all_file_data)} files... ({len(resolved_calls)} calls)")
 
     emitted = {_resolved_posix(path) for path in emit_paths} if emit_paths is not None else None
-    for edge in cgo.calls_in_macros(emitted) if cgo else ():
+    for edge in (
+        wails_bridge_calls(all_file_data, emitted, diagnostics, go_calls.types if go_calls else None)
+        + (cgo.calls_in_macros(emitted) if cgo else [])
+    ):
         edge["confidence"] = _TIER_CONFIDENCE[edge["resolution_tier"]]
         edge["confidence_label"] = _confidence_label(edge["resolution_tier"], False)
         edge["exact_target"] = True
