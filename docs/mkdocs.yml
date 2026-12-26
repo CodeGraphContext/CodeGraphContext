@@ -58,6 +58,7 @@ nav:
     - Configuration: reference/config.md
     - All Configuration Defaults: reference/config-defaults.md
     - Troubleshooting: reference/troubleshooting.md
+    - Workarounds and Their Reasons: reference/workarounds.md
   - Community:
     - Contributing: contributing.md
     - Contributing Languages: contributing_languages.md
