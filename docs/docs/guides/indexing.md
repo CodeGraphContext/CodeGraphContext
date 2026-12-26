@@ -90,7 +90,7 @@ On startup, each watcher can **reconcile** the graph with disk: files present on
 
 This is **off by default** — pass `--sync-on-start` to enable it. Without it, changes made while the watcher was not running are not picked up for an already-indexed repository.
 
-If another version of CGC, or one with other settings, wrote the graph, or its index was interrupted, the watcher first indexes the repository again: otherwise the files you edit would be linked by other rules than the rest. `list_indexed_repositories` marks such a repository as `outdated` or as `unfinished: interrupted`. `unfinished: running` means that another process writes it now: the watcher leaves that to it. A process on another machine always counts as running, as CGC cannot ask whether it still exists; `cgc index --force` settles it.
+If another version of CGC, or one with other settings, wrote the graph, if its index was interrupted, or if [KuzuDB lost links of it](../reference/troubleshooting.md#embedded-store-locks-and-memory), the watcher first indexes the repository again: otherwise the files you edit would be linked by other rules than the rest. `list_indexed_repositories` marks such a repository as `outdated` or as `unfinished: interrupted`. `unfinished: running` means that another process writes it now: the watcher leaves that to it. A process on another machine always counts as running, as CGC cannot ask whether it still exists; `cgc index --force` settles it.
 
 ---
 

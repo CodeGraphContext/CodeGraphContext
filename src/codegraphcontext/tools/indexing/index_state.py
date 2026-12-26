@@ -45,6 +45,7 @@ _ROWS = 5000  # of one query, which bounds the memory that it takes
 UNFINISHED = "unfinished "
 FAILED = UNFINISHED + "and failed"
 _STOPPING = "stopping "
+_LINKS = " links "  # behind it, in the state that an index in a KuzuDB leaves, their number: see `lost_links`
 _SERVERS = frozenset({"falkordb", "falkordb-remote", "neo4j", "nornic", "relate"})  # to which other processes may write
 _PATIENCE = 60.0  # seconds that a new index waits for one that does not answer
 _ASKING = 1.0  # seconds between two looks at whether another index wants to begin
@@ -310,14 +311,42 @@ class Changes:
     added: List[str] = field(default_factory=list)
     deleted: List[str] = field(default_factory=list)
     other: bool = False
+    lost_links: int = 0  # see `lost_links`
 
     def __bool__(self) -> bool:
-        return self.other or bool(self.changed or self.added or self.deleted)
+        return self.other or bool(self.changed or self.added or self.deleted or self.lost_links)
 
     def __str__(self) -> str:
+        if self.lost_links:
+            return f"KuzuDB lost {self.lost_links} links when it deleted those of another repository"
         counts = [(self.changed, "changed"), (self.added, "added"), (self.deleted, "deleted")]
         files = ", ".join(f"{len(paths)} {what}" for paths, what in counts if paths)
         return f"files: {files}" if files else "the settings, the project files, or the version of CodeGraphContext"
+
+
+def _links_of(session: Any, path: str) -> int:
+    """The number of links from the nodes of the repository *path*, without those of repositories inside of it."""
+    prefix = path.rstrip("/") + "/"
+    query = "MATCH (r:Repository) WHERE r.path STARTS WITH $prefix RETURN r.path AS path"
+    inner = {f"inner{i}": row["path"].rstrip("/") + "/" for i, row in enumerate(session.run(query, prefix=prefix).data())}
+    but_inner = "".join(f" AND NOT a.path STARTS WITH ${name}" for name in inner)
+    query = f"MATCH (a)-[r]->() WHERE a.path STARTS WITH $prefix{but_inner} RETURN count(r) AS count"
+    return session.run(query, prefix=prefix, **inner).single()["count"]
+
+
+def lost_links(session: Any, path: str, state: Optional[str]) -> int:
+    """How many links KuzuDB dropped since the index of *path* left *state*.
+
+    When its version 0.11 deletes the last links of a table, the next checkpoint may drop links of other nodes with them,
+    those of another repository in the database. Neither the order of the deletion, nor one transaction, nor one thread
+    avoids it. Every change that CGC makes empties the state, so nothing else explains a smaller number.
+
+    It would be found at once if the deletion ended with a `CHECKPOINT`. That must not be done: in the same process, one
+    of the next queries that write then crashes in the engine, not as an exception but as a segmentation fault. So
+    the engine makes its checkpoint when it wants to, and the links are counted when somebody asks for the repository.
+    """
+    links = (state or "").partition(_LINKS)[2]
+    return max(int(links) - _links_of(session, path), 0) if links.isdigit() else 0
 
 
 def _hash(content: bytes) -> str:
@@ -409,22 +438,23 @@ class IndexState:
         def read(session):
             whole = session.run("MATCH (r:Repository {path: $path}) RETURN r.index_state AS state", path=self.root).data()
             if not whole or not whole[0]["state"] or whole[0]["state"].startswith(UNFINISHED):
-                return None, []
-            if whole[0]["state"] == self.whole:
-                return self.whole, []
+                return None, [], 0
+            state = whole[0]["state"].partition(_LINKS)[0]
+            if state == self.whole:
+                return state, [], lost_links(session, self.root, whole[0]["state"])
             query = "MATCH (r:Repository) WHERE r.path STARTS WITH $prefix RETURN r.path AS path"
             inner = [row["path"].rstrip("/") + "/" for row in session.run(query, prefix=self.prefix).data()]
             query = "MATCH (f:File) WHERE f.path STARTS WITH $prefix RETURN f.path AS path, f.content_hash AS hash"
             files = session.run(query, prefix=self.prefix).data()
             # one inside of it that its index does not cover is not a part of it
             apart = tuple(path for path in inner if not any(file.startswith(path) for file in self.files))
-            return whole[0]["state"], [row for row in files if not row["path"].startswith(apart)]
+            return state, [row for row in files if not row["path"].startswith(apart)], 0
 
-        whole, rows = execute_read_operation(driver, get_backend_type(driver), read)
+        whole, rows, lost = execute_read_operation(driver, get_backend_type(driver), read)
         if whole is None:
             return None
         if whole == self.whole:
-            return Changes()
+            return Changes(lost_links=lost)
         before = {row["path"]: row["hash"] for row in rows if row["hash"]}
         return Changes(
             sorted(path for path, value in self.files.items() if before.get(path, value) != value),
@@ -436,6 +466,7 @@ class IndexState:
     def record(self, driver: Any, run: str) -> None:
         """The full index *run* is complete. Nothing happens if another run or a change began after it."""
         rows = [{"path": path, "hash": value} for path, value in sorted(self.files.items())]
+        backend = get_backend_type(driver)
 
         def write(session):
             for start in range(0, len(rows), _ROWS):
@@ -443,9 +474,10 @@ class IndexState:
                     "UNWIND $batch AS row MATCH (f:File {path: row.path}) SET f.content_hash = row.hash",
                     batch=rows[start:start + _ROWS],
                 )
+            state = f"{self.whole}{_LINKS}{_links_of(session, self.root)}" if backend == "kuzudb" else self.whole
             session.run(
                 "MATCH (r:Repository {path: $path}) WHERE r.index_state = $run SET r.index_state = $state",
-                path=self.root, run=run, state=self.whole,
+                path=self.root, run=run, state=state,
             )
 
-        execute_write_operation(driver, get_backend_type(driver), write)
+        execute_write_operation(driver, backend, write)
