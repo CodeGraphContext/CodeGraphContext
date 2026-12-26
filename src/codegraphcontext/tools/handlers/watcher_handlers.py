@@ -96,7 +96,7 @@ def watch_directory(code_watcher, list_repositories_func, add_code_func, **args)
 
         return {
             "success": True,
-            "message": f"Path '{path_str}' was {'indexed by another version, or not to the end' if is_outdated else 'not indexed'}. "
+            "message": f"Path '{path_str}' was {'indexed by another version, not to the end, or lost links' if is_outdated else 'not indexed'}. "
                        "Started background indexing and now watching for live changes.",
             "job_id": scan_job_result.get("job_id"),
             "details": "Use check_job_status to monitor the initial scan.",

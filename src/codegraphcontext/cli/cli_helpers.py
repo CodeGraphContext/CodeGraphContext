@@ -1163,7 +1163,7 @@ def watch_helper(
         # What the watcher writes would stand beside what another version wrote.
         console.print(
             "[yellow]⚠[/yellow]  Another version of CodeGraphContext, or one with other settings, wrote the index, "
-            "or it was interrupted. Indexing again..."
+            "it was interrupted, or KuzuDB lost links of it. Indexing again..."
         )
         _delete_index(graph_builder, db_manager, path_obj, ctx.cgcignore_path)
         is_indexed = False

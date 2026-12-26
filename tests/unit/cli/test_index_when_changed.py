@@ -68,4 +68,5 @@ def test_when_the_watcher_rebuilds_the_index(tmp_path, repositories, rebuilt, re
 def test_what_the_user_reads():
     assert str(Changes(["a", "b"], ["c"], [], True)) == "files: 2 changed, 1 added"
     assert "settings" in str(Changes(other=True))
-    assert not Changes() and Changes(other=True)
+    assert "KuzuDB lost 3 links" in str(Changes(lost_links=3))
+    assert not Changes() and Changes(other=True) and Changes(lost_links=3)

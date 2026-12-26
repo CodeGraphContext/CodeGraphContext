@@ -20,7 +20,7 @@ def list_indexed_repositories(code_finder: CodeFinder, **args) -> Dict[str, Any]
         ]
         warning = (
             "Another version of CodeGraphContext, or one with other settings, wrote the graph of these repositories, "
-            f"or their index was interrupted. Answers about them may be wrong until `cgc index` runs: {outdated}"
+            f"their index was interrupted, or KuzuDB lost links of them. Answers about them may be wrong until `cgc index` runs: {outdated}"
         )
         return {
             "success": True,
