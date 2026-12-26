@@ -9,6 +9,18 @@ from .js_module_scope import module_scope_names, nested_function_scopes, rebound
 
 TS_QUERIES = {
     "functions": """
+        (generator_function_declaration
+            name: (identifier) @name
+            parameters: (formal_parameters) @params
+        ) @function_node
+
+        (variable_declarator
+            name: (identifier) @name
+            value: (generator_function
+                parameters: (formal_parameters) @params
+            ) @function_node
+        )
+
         (function_declaration
             name: (identifier) @name
             parameters: (formal_parameters) @params
@@ -118,12 +130,12 @@ class TypescriptTreeSitterParser:
     def _get_node_text(self, node) -> str:
         return node.text.decode('utf-8')
 
-    def _get_parent_context(self, node, types=('function_declaration', 'class_declaration', 'abstract_class_declaration', 'method_definition', 'abstract_method_signature', 'function_expression', 'arrow_function')):
+    def _get_parent_context(self, node, types=('function_declaration', 'generator_function_declaration', 'generator_function', 'class_declaration', 'abstract_class_declaration', 'method_definition', 'abstract_method_signature', 'function_expression', 'arrow_function')):
         curr = node.parent
         while curr:
             if curr.type in types:
                 name_node = curr.child_by_field_name('name')
-                if not name_node and curr.type in ('function_expression', 'arrow_function'):
+                if not name_node and curr.type in ('function_expression', 'arrow_function', 'generator_function'):
                     # Try to find name from variable declaration
                     if curr.parent and curr.parent.type == 'variable_declarator':
                         name_node = curr.parent.child_by_field_name('name')
@@ -245,18 +257,18 @@ class TypescriptTreeSitterParser:
         def _fn_for_name(name_node):
             current = name_node.parent
             while current:
-                if current.type in ('function_declaration', 'function', 'arrow_function', 'method_definition', 'abstract_method_signature', 'function_expression'):
+                if current.type in ('function_declaration', 'generator_function_declaration', 'generator_function', 'function', 'arrow_function', 'method_definition', 'abstract_method_signature', 'function_expression'):
                     return current
                 elif current.type in ('variable_declarator', 'assignment_expression'):
                     for child in current.children:
-                        if child.type in ('function', 'arrow_function', 'function_expression'):
+                        if child.type in ('function', 'arrow_function', 'function_expression', 'generator_function'):
                             return child
                 current = current.parent
             return None
         def _fn_for_params(params_node):
             current = params_node.parent
             while current:
-                if current.type in ('function_declaration', 'function', 'arrow_function', 'method_definition', 'abstract_method_signature', 'function_expression'):
+                if current.type in ('function_declaration', 'generator_function_declaration', 'generator_function', 'function', 'arrow_function', 'method_definition', 'abstract_method_signature', 'function_expression'):
                     return current
                 current = current.parent
             return None
@@ -663,6 +675,7 @@ def pre_scan_typescript(files: list[Path], parser_wrapper) -> dict:
         "(class_declaration) @class",
         "(abstract_class_declaration) @class",
         "(function_declaration) @function",
+        "(generator_function_declaration) @function",
         "(variable_declarator) @var_decl",
         "(method_definition) @method",
         "(interface_declaration) @interface",
@@ -698,7 +711,7 @@ def pre_scan_typescript(files: list[Path], parser_wrapper) -> dict:
                             name_node = node.child_by_field_name('name')
                             value_node = node.child_by_field_name('value')
                             if name_node and value_node:
-                                if value_node.type in ('function', 'function_expression', 'arrow_function'):
+                                if value_node.type in ('function', 'function_expression', 'arrow_function', 'generator_function'):
                                     name = name_node.text.decode('utf-8')
                         
                         elif capture_name == 'method':

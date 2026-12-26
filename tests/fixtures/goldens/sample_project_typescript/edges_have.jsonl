@@ -1548,3 +1548,7 @@
 {"from": {"offset": 10, "table": 1}, "to": {"offset": 4, "table": 3}, "type": "IMPORTS", "properties": {"line_number": 309, "alias": "", "imported_name": "*", "lang": "typescript"}}
 {"from": {"offset": 10, "table": 1}, "to": {"offset": 2, "table": 3}, "type": "IMPORTS", "properties": {"line_number": 311, "alias": "", "imported_name": "*", "lang": "typescript"}}
 {"from": {"offset": 10, "table": 1}, "to": {"offset": 2, "table": 3}, "type": "IMPORTS", "properties": {"line_number": 323, "alias": "", "imported_name": "*", "lang": "typescript"}}
+{"from": {"offset": 286, "table": 4}, "to": {"offset": 283, "table": 17}, "type": "HAS_PARAMETER", "properties": {}}
+{"from": {"offset": 287, "table": 4}, "to": {"offset": 284, "table": 17}, "type": "HAS_PARAMETER", "properties": {}}
+{"from": {"offset": 4, "table": 1}, "to": {"offset": 286, "table": 4}, "type": "CONTAINS", "properties": {}}
+{"from": {"offset": 4, "table": 1}, "to": {"offset": 287, "table": 4}, "type": "CONTAINS", "properties": {}}

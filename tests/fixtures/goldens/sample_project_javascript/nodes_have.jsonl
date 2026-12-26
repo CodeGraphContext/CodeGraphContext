@@ -245,3 +245,6 @@
 {"_id": {"offset": 2, "table": 3}, "name": "fs", "_labels": ["Module"]}
 {"_id": {"offset": 3, "table": 3}, "name": "./importer", "_labels": ["Module"]}
 {"_id": {"offset": 4, "table": 3}, "name": "./utils.js", "_labels": ["Module"]}
+{"_id": {"offset": 90, "table": 4}, "path": "./functions.js", "name": "generatorFunction", "is_dependency": false, "lang": "javascript", "line_number": 92, "uid": "generatorFunction/workspace/scratch/f2f0c884ebbf/verify/1784/tests/fixtures/sample_projects/sample_project_javascript/functions.js920", "occurrence_index": 0, "end_line": 96, "source": "function* generatorFunction(start, end) {\n    for (let i = start; i <= end; i++) {\n        yield i;\n    }\n}", "cyclomatic_complexity": 2, "args": ["start", "end"], "_labels": ["Function"]}
+{"_id": {"offset": 74, "table": 17}, "path": "./functions.js", "name": "start", "uid": "start/workspace/scratch/f2f0c884ebbf/verify/1784/tests/fixtures/sample_projects/sample_project_javascript/functions.js92", "function_line_number": 92, "_labels": ["Parameter"]}
+{"_id": {"offset": 75, "table": 17}, "path": "./functions.js", "name": "end", "uid": "end/workspace/scratch/f2f0c884ebbf/verify/1784/tests/fixtures/sample_projects/sample_project_javascript/functions.js92", "function_line_number": 92, "_labels": ["Parameter"]}
