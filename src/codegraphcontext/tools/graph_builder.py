@@ -341,6 +341,10 @@ class GraphBuilder:
         self._writer.write_binds_links(selected(build_binds_links(all_file_data, imports_map), 'source_path'))
         self._writer.write_previews_links(selected(build_previews_links(all_file_data, imports_map), 'preview_path'))
 
+    def link_cpp_methods(self, repo_path: Path) -> None:
+        """Link the classes of C++ to their methods that are defined in other files."""
+        self._writer.write_cpp_class_function_links(repo_path.resolve().as_posix())
+
     def _create_all_inheritance_links(self, all_file_data: list[Dict], imports_map: dict) -> None:
         self.link_inheritance(all_file_data, imports_map)
 
