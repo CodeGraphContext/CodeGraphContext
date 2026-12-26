@@ -63,6 +63,7 @@ BINDING = re.compile(_WINDOW + _PART * 3 + r"\s*!?\s*(?:\?\.\s*)?\(")
 # of `const app = window.go.main.App` and `const { Login, Quit: leave } = window.go.main.App`
 _STRUCT = re.compile(_WINDOW + _PART * 2 + r"\s*!?")
 _ALIAS = re.compile(r"=\s*" + _STRUCT.pattern + r"\s*(?=[;\n]|$)")
+_GLOBALS = ("window", "globalThis", "self", "top", "parent")
 _NAMESPACE = re.compile(r"^export namespace (\w+) \{", re.MULTILINE)
 CALL_V3 = re.compile(r"\bCall\s*\.\s*ByID\s*\((?=\s*(\d+))")
 _BY_NAME = re.compile(r"(?:await\s+)?(?:[\w$]+\s*\??\.\s*)*?([\w$]+)\s*\??\.\s*ByName\b")
@@ -354,6 +355,40 @@ def build_wails_model_links(all_file_data: List[Dict[str, Any]]) -> List[Dict[st
     return links
 
 
+def _root_of(node) -> Optional[Any]:
+    """The `window` of `(window as any).go.main.App`, or whatever else a member is reached from."""
+    while node is not None and (inner := inner_expression(node)) is not None:
+        if inner.type == "type_assertion":  # `<any>window`
+            node = inner.named_children[-1]
+        elif inner.type in ("member_expression", "subscript_expression"):
+            node = inner.child_by_field_name("object")
+        else:
+            return inner
+    return None
+
+
+def _is_of_browser(path: str, root: Optional[Any], targets: JavascriptImportTargets) -> bool:
+    """Whether a `window.go` that is reached from *root* is the one Wails makes, and not that of a mock: `dom.window`, or
+    a `window` that the file declares or imports itself."""
+    name = root.text.decode("utf-8", errors="ignore") if root is not None and root.type == "identifier" else ""
+    if name not in _GLOBALS:
+        return False
+    declaration = targets.declarations(path).of(root)
+    if declaration is None:
+        imports = targets.files[path].get("imports") or ()
+        return all((imp.get("alias") or imp.get("name")) != name for imp in imports)
+    if declaration.type == "variable_declarator":  # `const window = globalThis.window as any`
+        value = _root_of(declaration.child_by_field_name("value"))
+        return value is not None and value.type == "identifier" and value.text.decode("utf-8", errors="ignore") in _GLOBALS
+    # `(function (window) {...})(window)`
+    function = declaration
+    while function.parent is not None and function.parent.type == "parenthesized_expression":
+        function = function.parent
+    call = function.parent if function.parent is not None and function.parent.type == "call_expression" else None
+    arguments = call.child_by_field_name("arguments") if call and call.child_by_field_name("function") == function else None
+    return arguments is not None and re.search(rb"\b(?:window|globalThis|self)\b", arguments.text) is not None
+
+
 def _calls_of_aliases(path: str, targets: JavascriptImportTargets) -> List[tuple]:
     """[(line, call as written, package, struct, method)] of the calls through a constant that holds a bound struct or
     its methods."""
@@ -381,7 +416,7 @@ def _calls_of_aliases(path: str, targets: JavascriptImportTargets) -> List[tuple
             method = keys.get(name.text)
         elif pattern.type != "identifier" or not is_member:
             continue
-        if bound and method:
+        if bound and method and _is_of_browser(path, _root_of(value), targets):
             parts = (part for part in bound.groups() if part)
             found.append((name.start_point[0] + 1, callee.text.decode("utf-8", errors="ignore") + "(", *parts, method.decode()))
     return found
@@ -414,8 +449,11 @@ class _Calls:
 
     def _in_markup(self, start, end) -> Optional[Any]:
         """The same for the code in the markup."""
-        found = (_call_at(code.root, start, end) for code in self.targets.markup(self.path))
-        return next(filter(None, found), None)
+        for code in self.targets.markup(self.path):
+            if call := _call_at(code.root, start, end):
+                root = _root_of(call.child_by_field_name("function"))
+                return None if root is not None and root.text.decode("utf-8", errors="ignore") in code.hidden else call
+        return None
 
     def is_of_runtime(self, call, constants: JsConstants) -> bool:
         """Whether the `Call` of `Call.ByName(...)` may be that of Wails, and no parameter or other object of the name."""
@@ -508,6 +546,8 @@ def wails_bridge_calls(
             line = bisect.bisect_right(line_starts, match.start())
             call = calls.at(match.end() - 1)
             if call is None or v3 and not calls.is_of_runtime(call, js_constants()):
+                continue
+            if not v3 and not _is_of_browser(path, _root_of(call.child_by_field_name("function")), calls.targets):
                 continue
             caller = caller_at(line)
             if v3:

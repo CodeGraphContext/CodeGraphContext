@@ -71,7 +71,7 @@ RETURN caller.path, caller.name, r.line_number
 
 ### Platforms
 
-Where files for several platforms declare the same name, the caller's own `//go:build` constraint and file name choose the declaration; a caller without them is read as `linux/amd64`.
+Where files for several platforms declare the same name, the caller's own `//go:build` constraint and file name choose the declaration; a caller without them is read as `linux/amd64`. As for the Go command, `android` includes `linux`, `ios` includes `darwin`, and `illumos` includes `solaris`.
 
 ### cgo
 
@@ -87,7 +87,7 @@ Two passes add ordinary `CALLS` edges where a call crosses a language or process
 
 | `resolution_method` | Call site | Target |
 |---|---|---|
-| `wails_binding` | `window['go'][package][Type][Method](...)` in generated Wails v2 bindings, or `window.go.package.Type.Method(...)` in code written by hand, also as `(window as any).go...` or through a constant, `const app = window.go.main.App`. The markup of a component counts too, `@click="app.Load()"`, with the names of `<script setup>` in Vue or of the script in Svelte | The bound Go method |
+| `wails_binding` | `window['go'][package][Type][Method](...)` in generated Wails v2 bindings, or `window.go.package.Type.Method(...)` in code written by hand, also as `(window as any).go...` or through a constant, `const app = window.go.main.App`. The markup of a component counts too, `@click="app.Load()"`, with the names of `<script setup>` in Vue or of the script in Svelte. A `window` that the file declares or imports itself, a mock for example, is not meant | The bound Go method |
 | `wails_binding` | `$Call.ByID(number, ...)` in generated Wails v3 bindings, or `Call.ByName("import/path.Type.Method", ...)` in code written by hand, also with a name made of constants: `SERVICE + "Login"` | The method of the bound service |
 
 Wails also writes `wailsjs/go/models.ts`, with a class (or an interface) for every struct the bound methods exchange. Each one has a `MAPS_TO` edge to its Go struct, matched by the name of the Go package and of the type, with the `prefix` and `suffix` of `wails.json` taken into account. A model of a type outside the index, such as `time.Time`, has none. Bindings and models are matched with the packages in the directory of `wails.json`, then with those they import, directly or not. Wails v3 writes them into a directory named by the import path of the Go package, so the package is known; the number has to be the hash of the method's full name, or the one in its `//wails:id` comment. Of several modules with one path, the closest to the bindings is meant. A method or a struct that files for several platforms declare has an edge to each of them:

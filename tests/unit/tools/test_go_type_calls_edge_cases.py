@@ -501,3 +501,34 @@ FUNCTIONS = "func a() {}\n\nfunc b() {}\n\nfunc use(n int) {\n\t%s\n}\n"
 )
 def test_a_function_that_goes_through_variables(tmp_path, body, called):
     assert _of(tmp_path, FUNCTIONS % body) == {f"use > {name}" for name in called}
+
+
+@pytest.mark.parametrize(
+    "caller, called",
+    [
+        # as `go list` selects for GOOS=android, ios and illumos
+        ("use_android.go", "read_linux.go"),
+        ("use_ios.go", "read_darwin.go"),
+        ("use_illumos.go", "read_solaris.go"),
+        ("use_linux.go", "read_linux.go"),
+        ("use_windows.go", "read_other.go"),
+    ],
+)
+def test_a_system_that_also_takes_the_files_of_another(tmp_path, caller, called):
+    twin = "package app\n\nfunc read() {}\n"
+    files = {f"read_{system}.go": twin for system in ("linux", "darwin", "solaris")}
+    files["read_other.go"] = "//go:build !linux && !darwin && !solaris\n\n" + twin
+    files[caller] = "package app\n\nfunc use() { read() }\n"
+    assert _calls(tmp_path, files) == {f"use > {called}:read"}
+
+
+@pytest.mark.parametrize("wider, narrower", [("linux", "android"), ("darwin", "ios"), ("solaris", "illumos")])
+def test_a_file_that_leaves_out_the_narrower_system(tmp_path, wider, narrower):
+    twin = "package app\n\nfunc read() {}\n"
+    files = {
+        f"read_{wider}.go": f"//go:build !{narrower}\n\n" + twin,
+        f"read_{narrower}.go": twin,
+        f"use_{narrower}.go": "package app\n\nfunc use() { read() }\n",
+        f"use_{wider}.go": "package app\n\nfunc run() { read() }\n",
+    }
+    assert _calls(tmp_path, files) == {f"use > read_{narrower}.go:read", f"run > read_{wider}.go:read"}

@@ -19,7 +19,7 @@ _TOKEN = re.compile(r"defined\b|\d\w*|\w+|&&|\|\||[<>=!]=|[-+*/%<>!()]")
 _COMMENT_OR_STRING = re.compile(r"//[^\n]*|/\*.*?\*/|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'", re.DOTALL)
 _PREDEFINED = {
     "linux": "__linux__ __linux linux __gnu_linux__ __ELF__",
-    "android": "__ANDROID__ __linux__",
+    "android": "__ANDROID__ __linux__ __linux linux __ELF__",
     "windows": "_WIN32 WIN32 __WIN32__ _WIN64 __MINGW32__ __MINGW64__",
     "darwin": "__APPLE__ __MACH__",
     "ios": "__APPLE__ __MACH__",
@@ -133,7 +133,7 @@ class CompiledLines:
         self.macros = {"__GNUC__": "13", "__STDC__": "1", "__STDC_VERSION__": "201710"}
         if not path.endswith((".c", ".go")):
             self.macros["__cplusplus"] = "201703"
-        for tag in tags:
+        for tag in tags - {"linux"} if "android" in tags else tags:  # which has a macro of the GNU library
             self.macros.update(dict.fromkeys(_PREDEFINED.get(tag, "").split(), "1"))
         self.macros.update(defines)
         # a file may be included for its declarations and again for its code

@@ -18,18 +18,21 @@ _SYSTEMS = _UNIX | {"js", "nacl", "plan9", "wasip1", "windows", "zos"}
 _MACHINES = frozenset(
     "386 amd64 arm arm64 loong64 mips mips64 mips64le mipsle ppc64 ppc64le riscv64 s390x wasm".split()
 )
+# `go help buildconstraint`: a build for the first also takes what is for the second
+_ALSO = {"android": "linux", "illumos": "solaris", "ios": "darwin"}
 _TOKEN = re.compile(r"&&|\|\||[!()]|[\w.]+")
 
 
 def _tags(system: str, machine: str) -> FrozenSet[str]:
-    return frozenset({system, machine, "gc", "cgo", *({"unix"} if system in _UNIX else ())})
+    return frozenset({system, _ALSO.get(system, system), machine, "gc", "cgo", *({"unix"} if system in _UNIX else ())})
 
 
 _DEFAULT = _tags("linux", "amd64")
 _BUILDS = (
     _DEFAULT,
     *(_tags("linux", machine) for machine in sorted(_MACHINES - {"amd64", "wasm"})),
-    *(_tags(system, "amd64") for system in sorted(_SYSTEMS - {"linux", "js", "wasip1"})),
+    # `read_solaris.go` is for solaris first, though illumos takes it as well
+    *(_tags(system, "amd64") for system in sorted(_SYSTEMS - {"linux", "js", "wasip1"}, key=lambda s: (s in _ALSO, s))),
     _tags("darwin", "arm64"),
     _tags("aix", "ppc64"),
     _tags("js", "wasm"),

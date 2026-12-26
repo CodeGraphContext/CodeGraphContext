@@ -1077,3 +1077,18 @@ def test_a_signature_with_an_alias_of_a_generic_type(tmp_path, aliases, response
         "type Audit struct{}\n\nfunc (*Audit) Get(id int) (r api.Result[bool]) { return }\n",
     }
     assert _edges(tmp_path, files) == ({"Load > Store.Get": ONE} if are_known else {})
+
+
+def test_interfaces_that_are_in_their_own_methods(tmp_path):
+    """From the tests of the Go compiler. An index of such a repository did not come to its end."""
+    names = "ABCDE"
+    source = "package app\n\n" + "".join(
+        f"type {one} interface {{ {one.lower()}() interface {{ {'; '.join(names)} }} }}\n\n" for one in names
+    )
+    source += "type Store interface{ Get() interface{ Close() } }\n\ntype db struct{}\n\nfunc (db) Get() (r interface{ Close() }) { return }\n\n"
+    source += "type box struct{}\n\nfunc (box) a() (r interface { " + "; ".join(names) + " }) { return }\n\n"
+    source += "func Run(s Store, a A) { s.Get(); a.a() }\n"
+    began = time.process_time()
+    edges = _edges(tmp_path, {"a.go": source})
+    assert time.process_time() - began < 10
+    assert edges["Run > db.Get"] == ONE and edges.get("Run > box.a", MANY) == MANY

@@ -69,6 +69,7 @@ class GoInterfaces:
         self._modules: Dict[_Package, Optional[Path]] = {}
         self._root: Optional[str] = None  # the directory above all packages
         self._aliases: Set[_Type] = set()  # that are being spelled
+        self._literals: Set[int] = set()  # the ids of the recorded interfaces without a name that are being told
 
     def implementations(self, path: str, callee: Optional[tuple]) -> Dict[_Target, bool]:
         """(path, name, line) of the methods that a call of *callee*, a method of an interface, may run -> whether
@@ -531,10 +532,14 @@ class GoInterfaces:
             return kind, tuple(types), tags
         if kind == "iface":
             methods = self._methods((kind, declared, file, env), set())
-            if methods is None:
-                return None
+            if methods is None or id(declared) in self._literals:
+                return None  # `type A interface { a() interface{ A; B } }`, with a B alike, would be told 2 ** 40 times
             named = sorted(methods.items(), key=lambda item: (_plain(item[0]), item[1][1].package.directory))
-            return kind, tuple((name, self._spelled(*method, depth)) for name, method in named)
+            self._literals.add(id(declared))
+            try:
+                return kind, tuple((name, self._spelled(*method, depth)) for name, method in named)
+            finally:
+                self._literals.discard(id(declared))
         if kind == "array":
             return kind, self._spelled(declared[1], file, env, depth), self.types._length(declared[2], file)
         if kind == "chan":
