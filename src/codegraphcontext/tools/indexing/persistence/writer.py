@@ -1485,28 +1485,29 @@ class GraphWriter:
 
         backend = get_backend_type(self.driver, self._db_manager)
 
+        # a label cannot be a parameter, and KuzuDB has a link only between the labels that its schema names
+        by_labels: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
+        for row in implements_batch:
+            labels = row.get("child_label", "Struct"), row.get("parent_label", "Interface")
+            by_labels.setdefault(labels, []).append({**row, "confidence_label": row.get("confidence_label", "INFERRED")})
+
         def _work(session):
-            for row in implements_batch:
-                child_label = _cypher_label(row.get("child_label", "Struct"), backend)
-                parent_label = _cypher_label(row.get("parent_label", "Interface"), backend)
-                try:
-                    session.run(
-                        f"""
-                        MATCH (child:{child_label} {{name: $child_name, path: $path}})
-                        MATCH (parent:{parent_label} {{name: $parent_name, path: $resolved_parent_file_path}})
-                        MERGE (child)-[r:IMPLEMENTS]->(parent)
-                        SET r.confidence_label = coalesce($confidence_label, 'INFERRED')
-                        """,
-                        child_name=row["child_name"],
-                        path=row["path"],
-                        parent_name=row["parent_name"],
-                        resolved_parent_file_path=row["resolved_parent_file_path"],
-                        confidence_label=row.get("confidence_label", "INFERRED"),
-                    )
-                except Exception as e:
-                    if _is_binder_exception(e):
-                        continue
-                    raise e
+            for (child_label, parent_label), rows in by_labels.items():
+                query = f"""
+                    UNWIND $batch AS row
+                    MATCH (child:{_cypher_label(child_label, backend)} {{name: row.child_name, path: row.path}})
+                    MATCH (parent:{_cypher_label(parent_label, backend)}
+                           {{name: row.parent_name, path: row.resolved_parent_file_path}})
+                    MERGE (child)-[r:IMPLEMENTS]->(parent)
+                    SET r.confidence_label = coalesce(row.confidence_label, 'INFERRED')
+                """
+                for start in range(0, len(rows), 500):
+                    try:
+                        session.run(query, batch=rows[start:start + 500])
+                    except Exception as e:
+                        if _is_binder_exception(e):
+                            break
+                        raise e
 
         execute_write_operation(self.driver, backend, _work)
         info_logger(f"[IMPLEMENTS] Complete: {len(implements_batch)} implementation links processed.")
@@ -2696,7 +2697,7 @@ DETACH DELETE r, n
         backend = get_backend_type(self.driver, self._db_manager)
         def _work(session):
             result = session.run(
-                "MATCH (a)-[:INHERITS|MAPS_TO]->(b) "
+                "MATCH (a)-[:INHERITS|IMPLEMENTS|MAPS_TO]->(b) "
                 "WHERE a.path = $path OR b.path = $path "
                 "RETURN DISTINCT CASE WHEN a.path = $path THEN b.path ELSE a.path END AS p",
                 path=file_path_str,
@@ -2721,6 +2722,7 @@ DETACH DELETE r, n
                 "DELETE r RETURN count(r) AS cnt",
                 paths=file_paths,
             ).single()
+            session.run("MATCH (a)-[r:IMPLEMENTS]->(b) WHERE a.path IN $paths DELETE r", paths=file_paths)
             return result["cnt"] if result else 0
         cnt = execute_write_operation(self.driver, backend, _work)
         info_logger(f"[RELINK] Deleted {cnt} INHERITS for {len(file_paths)} affected files")

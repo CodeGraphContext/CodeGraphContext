@@ -137,6 +137,48 @@ class GoInterfaces:
                 found.append(((function.file.path, function.name, function.line), is_known, part))
         return found
 
+    def implementers(self) -> List[Tuple[_Type, _Type, bool]]:
+        """(type, interface, whether that is sure) for the interfaces declared in the index and the types known to have
+        all their methods, for whatever platform, but not for the types of another module that has nothing to do with
+        the interface. It is not sure if the interface embeds one that is not known: only the types of its package
+        that have all the other methods count then."""
+        found = []
+        interfaces = (
+            type_
+            for packages in self.types.packages.values()
+            for package in packages.values()
+            for twins in package.types.values()
+            for type_ in twins
+            if not type_.is_alias and type_.declared and type_.declared[0] == "iface"
+        )
+        for interface in interfaces:
+            file = interface.file
+            self.types._caller = file.build
+            env = {(file, name): ("tparam", file, name) for name in interface.tparams}
+            unknown: List[Any] = []
+            whole = "iface", interface.declared, file, env
+            methods = self._methods(whole, set(), unknown=unknown)
+            if not methods:
+                continue
+            wanted = {
+                method: (self._spelled(signature, declared_in, env), declared_in.package)
+                for method, (signature, declared_in, env) in methods.items()
+            }
+            having = [set().union(*self._types_with(_plain(method)).values()) for method in methods]
+            candidates = []
+            for type_ in min(having, key=len):
+                if not file.build.included(type_.file.build.tags) or unknown and type_.file.package is not file.package:
+                    continue
+                try:
+                    _, is_known = self._implemented(type_, None, wanted, type_.file, None if unknown else whole)
+                except RecursionError:  # types without an end, which no compiler takes
+                    continue
+                if is_known:
+                    candidates.append((type_, True, (type_.file.package, type_.file.is_test)))
+            linked = self._linked((file.package, file.is_test), candidates, () if file.is_test else (file.package,))
+            found.extend((type_, interface, not unknown) for type_, _, _ in linked)
+        return found
+
     def _implemented(
         self,
         type_: _Type,

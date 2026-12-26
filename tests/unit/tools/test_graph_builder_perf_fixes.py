@@ -1131,10 +1131,9 @@ class TestDeleteRelationshipHelpers:
         session = _RecordingSession(responses=[_FakeResult([{"cnt": 3}])])
         gb, _ = _make_graph_builder(session)
         gb.delete_inherits_for_files(["/repo/a.py"])
-        assert len(session.calls) == 1
-        q = session.calls[0]["query"]
-        assert "INHERITS" in q
-        assert "DELETE" in q
+        inherits, implements = (call["query"] for call in session.calls)
+        assert "INHERITS" in inherits and "DELETE" in inherits
+        assert "IMPLEMENTS" in implements and "DELETE" in implements
 
 
 # ---------------------------------------------------------------------------

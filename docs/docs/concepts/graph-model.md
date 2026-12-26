@@ -59,6 +59,8 @@ A call of a method of an interface runs the method of whatever type the value ha
 
 The implementations are those of the index: a type of a package that is not indexed can still be the one that runs. Types declared in tests count only for calls in tests of the same directory, and types or methods for another platform than that of the caller do not count. In a generic function, a type parameter stands for any type that fits. With an argument from a package that is not indexed, `Repo[uuid.UUID]`, or another signature that cannot be told, there are only `HEURISTIC_CALLS` edges. A type that embeds one CGC does not know, `struct{ *sql.DB }`, may get methods from there: if it has the called method and may have the rest from there, it gets a `HEURISTIC_CALLS` edge, and so does then every other implementation. If the called method itself comes from there, the graph does not know that the type may run; that was so for 8 of 3752 calls with one implementation in seven large projects.
 
+An `IMPLEMENTS` edge leads from a struct to each interface that it is known to implement by the same rule, in any file or package of the module and in other modules that share a package with that of the interface or import it. If the interface embeds one CGC does not know, the structs of its package that have all the other methods get an edge with `confidence_label: AMBIGUOUS`. A type that is no struct, `type ids []int`, has no node and so no edge.
+
 To see only the calls whose target the source tells, leave these edges out:
 
 ```cypher

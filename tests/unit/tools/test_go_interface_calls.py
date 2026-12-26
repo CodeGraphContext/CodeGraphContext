@@ -1,8 +1,11 @@
 """A Go call through an interface leads to the methods of the types that implement it: what `types.Implements` tells."""
 
+import time
+
 import pytest
 
 from codegraphcontext.tools.indexing.resolution.calls import build_function_call_groups
+from codegraphcontext.tools.indexing.resolution.inheritance import build_go_implements_links
 from codegraphcontext.tools.tree_sitter_parser import TreeSitterParser
 
 GO_MOD = {"go.mod": "module example.com/app\n\ngo 1.26\n"}
@@ -949,6 +952,20 @@ def test_a_generator_does_not_decide_for_a_library(tmp_path):
         assert {edge: how for edge, how in edges.items() if "Get" in edge} == both
     edges = _edges(tmp_path / "cmd", {**files, "cmd/app/main.go": main}, with_directory=True)
     assert {edge: how for edge, how in edges.items() if "Get" in edge} == {"store/Load > mem/Store.Get": ONE}
+
+
+def test_many_implementations_take_no_time(tmp_path):
+    """Each of 600 calls of a library may meet each of 600 types, and each of 600 wrappers may implement each interface."""
+    types = "".join(f"type T{i} struct{{}}\n\nfunc (T{i}) Do() {{}}\n\n" for i in range(600))
+    wrappers = "".join(f"type I{i} interface{{ M{i}(); Do() }}\n\ntype W{i} struct{{ I{i} }}\n\n" for i in range(600))
+    calls = "".join(f"func f{i}(d Doer) {{ d.Do() }}\n\n" for i in range(600))
+    (tmp_path / "a.go").write_text(f"package app\n\ntype Doer interface{{ Do() }}\n\n{types}{wrappers}{calls}", encoding="utf-8")
+    data = [{**TreeSitterParser("go").parse(tmp_path / "a.go", False, index_source=False), "repo_path": str(tmp_path)}]
+    began = time.process_time()
+    assert not [edge for group in build_function_call_groups(data, {}, None) for edge in group]  # too many to tell anything
+    links = build_go_implements_links(data)
+    assert len([link for link in links if link["parent_name"] == "Doer"]) == 1200
+    assert time.process_time() - began < 20  # some two seconds; it was minutes
 
 
 @pytest.mark.parametrize(
