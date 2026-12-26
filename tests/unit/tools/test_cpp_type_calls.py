@@ -851,6 +851,9 @@ def test_which_namespaces_a_name_is_looked_up_in(tmp_path, source, line):
         (("std::string", "bool"), "\"x\"", 2),  # a standard conversion before one of a class
         (("void*", "int"), "nullptr", 1),
         (("bool", "Base*"), "nullptr", 2),
+        (("double, int = 0", "int, int"), "1", 1),  # the defaults of one are not those of the other
+        (("int, int", "double, int = 0"), "1", 2),
+        (("double, int = 0", "int, int"), "1, 2", 2),
         (("Base&", "void*"), "derived", 1),
         (("Base*", "void*"), "&derived", 1),
         (("Base*", "bool"), "&derived", 1),
@@ -869,3 +872,14 @@ def test_overloads_of_which_none_is_better_make_no_edge(tmp_path, overloads, arg
     """The compiler refuses these calls, and code that cannot be read in full may look like them."""
     source = "".join(f"void g({parameters}) {{}}\n" for parameters in overloads) + f"void run() {{ g({arguments}); }}\n"
     assert _of(tmp_path, source) == set()
+
+
+def test_defaults_stand_in_the_declaration_of_the_same_overload(tmp_path):
+    files = {
+        "a.h": "#include <string>\nstruct Engine {\n  void run(double speed, int gear = 1);\n  void run(int speed, int gear);\n"
+        "  void load(std::string name, int mode = 0);\n};\n",
+        "a.cpp": '#include "a.h"\nusing std::string;\nvoid Engine::run(int speed, int gear) {}\nvoid Engine::run(double speed, int gear) {}\n'
+        "void Engine::load(string name, int mode) {}\n",
+        "main.cpp": '#include "a.h"\nvoid slow(Engine& e) { e.run(1); }\nvoid fast(Engine& e) { e.run(1, 2); }\nvoid load(Engine& e) { e.load("x"); }\n',
+    }
+    assert _calls(tmp_path, files) == {"slow > a.cpp:4 run", "fast > a.cpp:3 run", "load > a.cpp:5 load"}

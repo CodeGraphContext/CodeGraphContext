@@ -532,3 +532,28 @@ def test_a_file_that_leaves_out_the_narrower_system(tmp_path, wider, narrower):
         f"use_{wider}.go": "package app\n\nfunc run() { read() }\n",
     }
     assert _calls(tmp_path, files) == {f"use > read_{narrower}.go:read", f"run > read_{wider}.go:read"}
+
+
+@pytest.mark.parametrize(
+    "name, constraint",
+    [
+        ("windows_arm64", ""), ("darwin_arm64", ""), ("freebsd_arm64", ""), ("openbsd_riscv64", ""), ("plan9_386", ""),
+        ("ios_arm64", ""), ("android_arm", ""), ("linux_s390x", ""), ("js_wasm", ""),
+        ("one", "windows && arm64"), ("one", "arm64 && !linux && !darwin && !android && !freebsd && !netbsd && !openbsd"),
+        ("windows", "!amd64 && !386"), ("aix", ""), ("one_x86", "windows && 386"),
+        ("zos_arm", ""), ("linux_sparc", ""),  # Go knows the names, but no such build
+    ],
+)
+def test_the_twin_for_the_system_and_the_machine_of_the_caller(tmp_path, name, constraint):
+    line, twin = f"//go:build {constraint}\n\n" if constraint else "", "package app\n\nfunc read() {}\n"
+    other = {"aix": "aix_ppc64", "one": "windows_arm64", "windows": "windows_arm64", "one_x86": "windows_386"}.get(name, name)
+    files = {f"read_{file}.go": twin for file in {other, "linux_amd64", "windows_amd64", f"{other.split('_')[0]}_amd64"}}
+    files[f"use_{name}.go"] = f"{line}package app\n\nfunc use() {{ read() }}\n"
+    assert _calls(tmp_path, files) == {f"use > read_{other}.go:read"}
+
+
+def test_a_file_for_all_but_linux_is_read_for_a_common_system(tmp_path):
+    twin = "package app\n\nfunc read() {}\n"
+    files = {f"read_{system}.go": twin for system in ("aix", "linux", "darwin", "windows")}
+    files["use.go"] = "//go:build !linux\n\npackage app\n\nfunc use() { read() }\n"
+    assert _calls(tmp_path, files) == {"use > read_darwin.go:read"}

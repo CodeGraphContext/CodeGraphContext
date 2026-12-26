@@ -1092,3 +1092,17 @@ def test_interfaces_that_are_in_their_own_methods(tmp_path):
     edges = _edges(tmp_path, {"a.go": source})
     assert time.process_time() - began < 10
     assert edges["Run > db.Get"] == ONE and edges.get("Run > box.a", MANY) == MANY
+
+
+@pytest.mark.parametrize("system, name", [("linux", "a"), ("linux", "z"), ("windows", "a"), ("windows", "z")])
+def test_a_type_argument_that_is_declared_for_each_platform(tmp_path, system, name):
+    """Only the `item` of the caller's platform has what the constraint asks for."""
+    other = {"linux": "windows", "windows": "linux"}[system]
+    files = {
+        f"{name}_{system}.go": "package app\n\ntype item int\n",
+        f"m_{other}.go": "package app\n\ntype item struct{ s []int }\n",
+        "box.go": "package app\n\ntype Box[T ~int] struct{ value T }\n\ntype Keeper[T ~int] interface{ Keep(T) }\n\n"
+        "type keeper[T ~int] struct{}\n\nfunc (keeper[T]) Keep(T) {}\n",
+        f"use_{system}.go": "package app\n\nfunc Run(k Keeper[item]) { k.Keep(1) }\n",
+    }
+    assert _edges(tmp_path, files) == {"Run > keeper.Keep": ONE}

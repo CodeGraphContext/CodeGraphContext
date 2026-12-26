@@ -71,7 +71,7 @@ RETURN caller.path, caller.name, r.line_number
 
 ### Platforms
 
-Where files for several platforms declare the same name, the caller's own `//go:build` constraint and file name choose the declaration; a caller without them is read as `linux/amd64`. As for the Go command, `android` includes `linux`, `ios` includes `darwin`, and `illumos` includes `solaris`.
+Where files for several platforms declare the same name, the caller's own `//go:build` constraint and file name choose the declaration; a caller without them is read as `linux/amd64`, one for several platforms as the most common of them. As for the Go command, `android` includes `linux`, `ios` includes `darwin`, and `illumos` includes `solaris`.
 
 ### cgo
 

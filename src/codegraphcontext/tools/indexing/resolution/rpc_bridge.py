@@ -50,6 +50,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
+from .go_build import GoBuild
 from .go_calls import GoCalls
 from .go_packages import GoPackages, receiver_type
 from .go_stdlib import STANDARD_PACKAGES
@@ -407,7 +408,15 @@ class _GoSource:
         package = ref[0]
         if package not in self._scanned:
             self._scanned.add(package)
-            for path in self.package_files.get(package, ()):
+            # the last one with a name stays: of twins for several platforms that for linux/amd64
+            build = GoBuild("", None)
+            for path in sorted(
+                self.package_files.get(package, ()),
+                key=lambda path: (
+                    not path.endswith("_test.go"),
+                    GoBuild(path, (self.files[path].get("go_types") or {}).get("build")).included(build.tags),
+                ),
+            ):
                 self._scan_types(path, package)
         return self.types.get(ref)
 
@@ -1276,29 +1285,24 @@ class RpcBridge:
                         continue
                     fitting = defaultdict(list)
                     for target in targets:
-                        of_ways = [
-                            [self._shape(c, declared) if c else "unknown" for c, declared in zip(way, target["methods"][0][2:])]
-                            for way in dict.fromkeys(ways)
-                        ]
-                        shapes = max(of_ways, key=lambda shapes: min(map(_SHAPES.index, shapes)))
-                        fitting[min(map(_SHAPES.index, shapes))].append((target, shapes))
+                        # twins for several platforms may differ in their types: each by itself
+                        twins = [(method, self._shapes_of(ways, method)) for method in target["methods"]]
+                        fitting[max(_weakest(shapes) for _method, shapes in twins)].append((target, twins))
                     best = fitting[max(fitting)]
                     # what a test registers itself is meant, unless the types fit the real service better
                     best = [found for found in best if found[0]["scope"]] or best
                     if is_direct:
-                        near = [os.path.commonpath(map(os.path.dirname, (path, target["path"]))) for target, _shapes in best]
+                        near = [os.path.commonpath(map(os.path.dirname, (path, target["path"]))) for target, _twins in best]
                         common = [len(directory) for directory in near]
                         best = [found for found, size in zip(best, common) if size == max(common)]
-                    if len({frozenset(target["owners"]) for target, _shapes in best}) != 1:
+                    if len({frozenset(target["owners"]) for target, _twins in best}) != 1:
                         self._diag(diagnostics, "rpc_ambiguous_service", call, path, name)
                         continue
-                    methods, shapes = best[0][0]["methods"], best[0][1]
+                    twins = best[0][1]
+                    shapes = max((shapes for _method, shapes in twins), key=_weakest)
                     if "conflict" in shapes or "extra_fields" in shapes:
                         reason = "rpc_wire_conflict" if "conflict" in shapes else "rpc_wire_extra_fields"
                         self._diag(diagnostics, reason, call, path, name, shapes=shapes)
-                    if "conflict" in shapes:
-                        continue
-                    confirmed = set(shapes) == {"same_fields"}
                     context = call.get("context") or (None, None, None)
                     caller = {"type": "file", "caller_file_path": path}
                     if context[0]:
@@ -1308,7 +1312,10 @@ class RpcBridge:
                             "caller_file_path": path,
                             "caller_line_number": context[2],
                         }
-                    for target_path, fn, *_types in methods:
+                    for (target_path, fn, *_types), shapes in twins:
+                        if "conflict" in shapes:
+                            continue
+                        confirmed = set(shapes) == {"same_fields"}
                         edges.append(
                             {
                                 **caller,
@@ -1324,6 +1331,14 @@ class RpcBridge:
                             }
                         )
         return edges
+
+    def _shapes_of(self, ways, method) -> List[str]:
+        """How the request and the reply that are sent fit the types of a *method*, on the way that fits best."""
+        of_ways = (
+            [self._shape(sent, declared) if sent else "unknown" for sent, declared in zip(way, method[2:])]
+            for way in dict.fromkeys(ways)
+        )
+        return max(of_ways, key=_weakest)
 
     def _name_of_method(self, arg: str, call, path: str, index: int) -> Optional[str]:
         """The string "T.M" an argument is, a literal or made of constants."""
@@ -1349,6 +1364,10 @@ class RpcBridge:
                     **extra,
                 }
             )
+
+
+def _weakest(shapes: List[str]) -> int:
+    return min(map(_SHAPES.index, shapes))
 
 
 def _built_by_hand(path: str) -> bool:

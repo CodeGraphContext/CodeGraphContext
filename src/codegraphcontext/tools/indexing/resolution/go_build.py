@@ -9,15 +9,42 @@ from __future__ import annotations
 
 import re
 from itertools import chain, combinations, islice
-from typing import FrozenSet, Iterator, List, Optional, Tuple
+from typing import Dict, FrozenSet, Iterator, List, Optional, Tuple
 
 _UNIX = frozenset(
     "aix android darwin dragonfly freebsd hurd illumos ios linux netbsd openbsd solaris".split()
 )
 _SYSTEMS = _UNIX | {"js", "nacl", "plan9", "wasip1", "windows", "zos"}
+# all that the go command knows, `internal/syslist`; a file name with one of them is a constraint
 _MACHINES = frozenset(
-    "386 amd64 arm arm64 loong64 mips mips64 mips64le mipsle ppc64 ppc64le riscv64 s390x wasm".split()
+    "386 amd64 amd64p32 arm armbe arm64 arm64be loong64 mips mipsle mips64 mips64le mips64p32 mips64p32le ppc ppc64 ppc64le"
+    " riscv riscv64 s390 s390x sparc sparc64 wasm".split()
 )
+# `go tool dist list -broken`, and some of earlier versions. A file that is for several is read for the first of them
+_MACHINES_OF = {
+    system: machines.split()
+    for system, machines in {
+        "linux": "amd64 arm64 riscv64 loong64 ppc64le ppc64 s390x mips64le mips64 sparc64 386 arm mipsle mips",
+        "darwin": "arm64 amd64 386 arm",
+        "windows": "amd64 arm64 386 arm",
+        "freebsd": "amd64 arm64 riscv64 386 arm",
+        "netbsd": "amd64 arm64 386 arm",
+        "openbsd": "amd64 arm64 riscv64 ppc64 mips64 386 arm",
+        "dragonfly": "amd64",
+        "solaris": "amd64",
+        "aix": "ppc64",
+        "plan9": "amd64 386 arm",
+        "js": "wasm",
+        "wasip1": "wasm",
+        "hurd": "amd64 386",
+        "nacl": "amd64p32 386 arm",
+        "zos": "s390x",
+        # last: `read_solaris.go` is for solaris first, though illumos takes it as well
+        "android": "arm64 amd64 386 arm",
+        "illumos": "amd64",
+        "ios": "arm64 amd64",
+    }.items()
+}
 # `go help buildconstraint`: a build for the first also takes what is for the second
 _ALSO = {"android": "linux", "illumos": "solaris", "ios": "darwin"}
 _TOKEN = re.compile(r"&&|\|\||[!()]|[\w.]+")
@@ -29,14 +56,9 @@ def _tags(system: str, machine: str) -> FrozenSet[str]:
 
 _DEFAULT = _tags("linux", "amd64")
 _BUILDS = (
-    _DEFAULT,
-    *(_tags("linux", machine) for machine in sorted(_MACHINES - {"amd64", "wasm"})),
-    # `read_solaris.go` is for solaris first, though illumos takes it as well
-    *(_tags(system, "amd64") for system in sorted(_SYSTEMS - {"linux", "js", "wasip1"}, key=lambda s: (s in _ALSO, s))),
-    _tags("darwin", "arm64"),
-    _tags("aix", "ppc64"),
-    _tags("js", "wasm"),
-    _tags("wasip1", "wasm"),
+    *(_tags("linux", machine) for machine in _MACHINES_OF["linux"]),
+    *(_tags(system, machines[0]) for system, machines in _MACHINES_OF.items() if system != "linux"),
+    *(_tags(system, machine) for system, machines in _MACHINES_OF.items() if system != "linux" for machine in machines[1:]),
 )
 _WITHOUT_CGO = tuple(tags - {"cgo"} for tags in _BUILDS)
 
@@ -97,7 +119,7 @@ class GoBuild:
 
     def _builds(self) -> Iterator[FrozenSet[str]]:
         """The builds that have this file, first those with few of the tags a project defines itself."""
-        mentioned = {token for token in self.tokens if token[0].isalpha()}
+        mentioned = {token for token in self.tokens if token[0].isalnum() or token[0] == "_"}  # also `386`
         own = sorted(mentioned - _SYSTEMS - _MACHINES - {"cgo", "gc"})
         negated = {tag for before, tag in zip(self.tokens[1:], self.tokens) if before == "!"}
         extras = [frozenset(some) for size in range(3) for some in combinations(own, size)]
@@ -105,17 +127,24 @@ class GoBuild:
         # not all: there are a million combinations of twenty tags
         larger = (frozenset(some) for size in range(3, len(own)) for some in combinations(own, size))
         tried = set()
+        builds: Dict[FrozenSet[str], FrozenSet[str]] = {}  # one of those that differ in nothing the file mentions
+        for tags in (*_BUILDS, *_WITHOUT_CGO):
+            if self.named <= tags:
+                builds.setdefault(tags & mentioned, tags)
         for extra in chain(extras, islice(larger, 1000)):
-            for tags in (*_BUILDS, *_WITHOUT_CGO):
+            for tags in builds.values():
                 told = (tags | extra) & mentioned
-                if self.named <= tags and told not in tried:
+                if told not in tried:
                     tried.add(told)
                     if self.included(tags | extra):
                         yield tags | extra
 
     @property
     def tags(self) -> FrozenSet[str]:
-        """The tags of a build that has this file, those of linux/amd64 if it does."""
+        """The tags of a build that has this file, those of linux/amd64 if it does. For a file that no build has those
+        that its name tells."""
         if self._tags is None:
-            self._tags = next(self._builds(), _DEFAULT)
+            system = next(iter(self.named & _SYSTEMS), "linux")
+            machine = next(iter(self.named & _MACHINES), _MACHINES_OF[system][0])
+            self._tags = next(self._builds(), _tags(system, machine))
         return self._tags

@@ -1318,3 +1318,38 @@ def test_a_promoted_method_of_a_service(tmp_path, service, is_offered):
     source = SERVICE.format(types="", args="a Args", reply="*int", error="error")
     source = source.replace("type Users struct{}", f"type base struct{{}}\n\n{service}").replace("(*Users) Get", "(*base) Get")
     assert _names(_run(tmp_path, {"a.go": source})[0]) == ({("use", "a.go", "Get")} if is_offered else set())
+
+
+@pytest.mark.parametrize("linux, windows, found", [
+    ("int", "string", {"run_linux.go": "rpc_wire_match"}),
+    ("string", "int", {"run_windows.go": "rpc_wire_match"}),
+    ("int", "int", {"run_linux.go": "rpc_wire_match", "run_windows.go": "rpc_wire_match"}),
+    ("int", "json.Number", {"run_linux.go": "rpc_wire_match", "run_windows.go": "rpc_name"}),
+    ("string", "bool", {}),
+])
+def test_a_method_with_other_types_on_another_platform(tmp_path, linux, windows, found):
+    files = {
+        f"run_{system}.go": f'package app\n\nimport "encoding/json"\n\nvar _ json.Number\n\nfunc (*Echo) Run(a *{type_}, r *int) error {{ return nil }}\n'
+        for system, type_ in (("linux", linux), ("windows", windows))
+    }
+    files["a.go"] = (
+        'package app\n\nimport "net/rpc"\n\ntype Echo struct{}\n\nfunc serve() { rpc.Register(&Echo{}) }\n\n'
+        'func use(c *rpc.Client) error { return c.Call("Echo.Run", new(int), new(int)) }\n'
+    )
+    assert {edge[1]: edge[4] for edge in _run(tmp_path, files)[0]} == found
+
+
+@pytest.mark.parametrize("first, second", [("a_linux.go", "b_windows.go"), ("b_linux.go", "a_windows.go")])
+def test_a_message_that_is_declared_for_each_platform(tmp_path, first, second):
+    files = {
+        f"wire/{first}": "package wire\n\ntype Args struct{ ID int }\n",
+        f"wire/{second}": "package wire\n\ntype Args struct{ ID string }\n",
+        "wire/wire_test.go": "package wire_test\n\ntype Args struct{ ID bool }\n",
+        "a.go": (
+            'package app\n\nimport (\n\t"example.com/app/wire"\n\t"net/rpc"\n)\n\ntype Echo struct{}\n\ntype Sent struct{ ID int }\n\n'
+            "func (*Echo) Run(a *wire.Args, r *int) error { return nil }\n\nfunc serve() { rpc.Register(&Echo{}) }\n\n"
+            'func use(c *rpc.Client) error { return c.Call("Echo.Run", Sent{}, new(int)) }\n'
+        ),
+        "go.mod": "module example.com/app\n",
+    }
+    assert [edge[4] for edge in _run(tmp_path, files)[0]] == ["rpc_wire_match"]

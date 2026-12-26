@@ -275,10 +275,14 @@ class GoInterfaces:
             return _matches(argument, self._spelled(term, file, env), bound) or None
         return self._allows(type_, argument, bound, with_methods, depth)
 
+    def _declared_as(self, package: _Package, name: str) -> _Type:
+        """The type of a key; of twins for several platforms the one that suits the call."""
+        return max(package.types[name], key=lambda type_: type_.file.build.preference(self.types._caller, False))
+
     def _underlying_key(self, key: Optional[tuple], depth: int) -> Optional[tuple]:
         while key and key[0] == "named" and depth < _MAX_DEPTH:
             _, package, name, arguments = key
-            type_, depth = package.types[name][0], depth + 1
+            type_, depth = self._declared_as(package, name), depth + 1
             env = {(type_.file, tparam): ("key", argument) for tparam, argument in zip(type_.tparams, arguments)}
             key = self._spelled(type_.declared, type_.file, env, depth)
         return None if key and key[0] in ("named", "extern", "untold") else key
@@ -310,7 +314,7 @@ class GoInterfaces:
             return _all([name in own and _matches(own[name], signature, bound) for name, (signature, _) in methods.items()])
         if key[0] != "named":
             return False
-        type_ = key[1].types[key[2]][0]
+        type_ = self._declared_as(key[1], key[2])
         answers: List[Optional[bool]] = []
         env = {(type_.file, tparam): ("key", argument) for tparam, argument in zip(type_.tparams, key[3])}
         named = "named", type_, tuple(env.values())

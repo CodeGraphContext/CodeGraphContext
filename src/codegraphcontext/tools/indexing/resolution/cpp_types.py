@@ -230,21 +230,17 @@ class CppTypes:
         self, functions: List[_Function], arguments: tuple, file: _File, where: Names
     ) -> Tuple[Optional[Target], str]:
         """The definition that suits *arguments* and the caller best."""
-        count, required = len(arguments), {}
+        count = len(arguments)
         functions = [
             f
             for f in functions
             if f.linkage not in ("static", "anonymous") or f.file.path in self._visible_from(file.path)
         ]
         functions = self._seen_overloads(functions, arguments, file, where)
-        for function in functions:
-            # default arguments stand in the declaration only
-            size = len(function.types)
-            required[size] = min(required.get(size, size), function.required)
         fitting = [
             f
             for f in functions
-            if f.is_defined and required[len(f.types)] <= count and (count <= len(f.types) or f.more)
+            if f.is_defined and self._required(f, functions) <= count and (count <= len(f.types) or f.more)
         ] or [f for f in functions if f.is_defined]
         if not fitting:
             names = functions[0].names if functions else ("",)
@@ -275,6 +271,16 @@ class CppTypes:
         if len({target[0] for target in closest}) > 1:
             return None, "ambiguous"
         return closest[0], ""  # `at(int)` and `at(int) const` stand side by side
+
+    @staticmethod
+    def _required(function: _Function, functions: List[_Function]) -> int:
+        """How many arguments a definition needs at least: default ones stand in its declaration only. If none has the same
+        types, as they may be spelled in another way, one counts that is of no other definition."""
+        defined = {f.types for f in functions if f.is_defined}
+        alike = [f for f in functions if f.types == function.types]
+        if all(f.is_defined for f in alike):
+            alike += [f for f in functions if len(f.types) == len(function.types) and f.types not in defined]
+        return min(f.required for f in alike)
 
     def _of_one_platform(self, targets: List[Target], caller: str) -> List[Target]:
         """The *targets* that a build with *caller* has: those for its platform, `proc-win32.cc` or `win32/proc.cc`, by
