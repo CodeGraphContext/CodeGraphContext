@@ -348,6 +348,14 @@
 {"from": {"offset": 33, "table": 10}, "to": {"offset": 5, "table": 8}, "type": "IMPLEMENTS", "properties": {"confidence_label": "INFERRED"}}
 {"from": {"offset": 33, "table": 10}, "to": {"offset": 7, "table": 8}, "type": "IMPLEMENTS", "properties": {"confidence_label": "INFERRED"}}
 {"from": {"offset": 34, "table": 10}, "to": {"offset": 9, "table": 8}, "type": "IMPLEMENTS", "properties": {"confidence_label": "INFERRED"}}
+{"from": {"offset": 2, "table": 10}, "to": {"offset": 7, "table": 8}, "type": "IMPLEMENTS", "properties": {"confidence_label": "INFERRED"}}
+{"from": {"offset": 6, "table": 10}, "to": {"offset": 7, "table": 8}, "type": "IMPLEMENTS", "properties": {"confidence_label": "INFERRED"}}
+{"from": {"offset": 3, "table": 10}, "to": {"offset": 7, "table": 8}, "type": "IMPLEMENTS", "properties": {"confidence_label": "INFERRED"}}
+{"from": {"offset": 8, "table": 10}, "to": {"offset": 0, "table": 8}, "type": "IMPLEMENTS", "properties": {"confidence_label": "INFERRED"}}
+{"from": {"offset": 19, "table": 10}, "to": {"offset": 3, "table": 8}, "type": "IMPLEMENTS", "properties": {"confidence_label": "INFERRED"}}
+{"from": {"offset": 19, "table": 10}, "to": {"offset": 1, "table": 8}, "type": "IMPLEMENTS", "properties": {"confidence_label": "INFERRED"}}
+{"from": {"offset": 19, "table": 10}, "to": {"offset": 2, "table": 8}, "type": "IMPLEMENTS", "properties": {"confidence_label": "INFERRED"}}
+{"from": {"offset": 16, "table": 10}, "to": {"offset": 7, "table": 8}, "type": "IMPLEMENTS", "properties": {"confidence_label": "INFERRED"}}
 {"from": {"offset": 3, "table": 10}, "to": {"offset": 2, "table": 10}, "type": "EMBEDS", "properties": {"line_number": 67}}
 {"from": {"offset": 3, "table": 10}, "to": {"offset": 4, "table": 10}, "type": "EMBEDS", "properties": {"line_number": 67}}
 {"from": {"offset": 3, "table": 10}, "to": {"offset": 5, "table": 10}, "type": "EMBEDS", "properties": {"line_number": 67}}

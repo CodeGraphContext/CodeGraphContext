@@ -12,7 +12,9 @@ Types:
                                           function has a name of its own, `T·<offset>`
     ("inst", type, (argument, ...))       an instance of a generic type
     ("tparam", index)                     a type parameter, index into "tparams"
-    ("ptr", T) ("slice", T) ("array", T) ("chan", T) ("map", K, V)
+    ("ptr", T) ("slice", T) ("map", K, V)
+    ("array", T, length)                  a constant, see below, or None for `[...]T` and what is not known
+    ("chan", T, direction)                "<-chan", "chan<-" or "chan"
     ("func", (parameter, ...), (result, ...), is variadic)
     ("struct", ((field name, T, is embedded), ...))
     ("iface", ((method name, func type), ...), ((term, ...), ...))   a term is T or ("tilde", T)
@@ -33,6 +35,10 @@ Variables:
     ("type", T)                           declared with a type
     ("expr", e, i, n)                     the i-th of n names assigned from the one expression e
     ("range", e, i)                       key (0) or value (1) of a range clause
+
+Constants, as far as the length of an array may need them:
+    a number, ("id", name), ("sel", package, name), ("local", index) into "local_constants", or
+    (operator, constant, constant)
 """
 
 from __future__ import annotations
@@ -51,6 +57,7 @@ _LITERALS = {
     "raw_string_literal": "string",
     "iota": "int",
 }
+_INTEGERS = frozenset("int int8 int16 int32 int64 uint uint8 uint16 uint32 uint64 uintptr byte rune".split())
 _COMPARISONS = frozenset({"==", "!=", "<", "<=", ">", ">=", "&&", "||"})
 _BOOL = ("name", None, "bool")
 _WRAPPED = {"pointer_type": "ptr", "slice_type": "slice", "array_type": "array", "implicit_length_array_type": "array"}
@@ -62,6 +69,20 @@ _TYPES = frozenset(
 )  # fmt: skip
 
 
+def calculated(operator: str, left: int, right: int) -> Optional[int]:
+    """The value of a constant expression of integers."""
+    if operator in ("/", "%"):
+        if not right:
+            return None
+        quotient = abs(left) // abs(right) * (1 if (left < 0) == (right < 0) else -1)  # towards zero
+        return quotient if operator == "/" else left - quotient * right
+    if operator in ("<<", ">>"):
+        # the compiler takes no constant of more than 512 bits, and `1 << 1000000000` would fill the memory
+        return (left << right if operator == "<<" else left >> right) if 0 <= right < 512 else None
+    known = {"+": left + right, "-": left - right, "*": left * right, "|": left | right, "&": left & right, "^": left ^ right}
+    return left & ~right if operator == "&^" else known.get(operator)
+
+
 def _named(node) -> list:
     return [child for child in node.named_children if child.type != "comment"]
 
@@ -71,8 +92,11 @@ class _Walker:
         self.source = source
         self.types: Dict[str, Tuple[tuple, tuple, bool]] = {}
         self.funcs: Dict[str, Tuple[tuple, tuple, int]] = {}
-        self.methods: Dict[str, Dict[str, Tuple[tuple, tuple, int]]] = {}
+        self.methods: Dict[str, Dict[str, Tuple[tuple, tuple, int, bool]]] = {}  # the last: of `*T`, not of `T`
         self.values: Dict[str, int] = {}
+        self.constants: Dict[str, Any] = {}  # of the package
+        self.local_constants: Dict[int, Any] = {}  # by the index of the variable
+        self.iota: Optional[int] = None
         self.is_fixed = False  # an assignment here does not end what was assigned before, see `_overwrite`
         self.vars: List[Optional[tuple]] = []
         self.tparams: List[Tuple[str, Optional[tuple]]] = []
@@ -133,7 +157,11 @@ class _Walker:
         if kind in _WRAPPED:
             self._length(node)
             element = node.child_by_field_name("element") if kind != "pointer_type" else (_named(node) or [None])[0]
-            return self._same((_WRAPPED[kind], self.type(element) if element else None))
+            type_ = self.type(element) if element else None
+            if _WRAPPED[kind] == "array":
+                length = node.child_by_field_name("length")
+                return self._same(("array", type_, self._constant(length) if length is not None else None))
+            return self._same((_WRAPPED[kind], type_))
         if kind == "generic_type":
             arguments = node.child_by_field_name("type_arguments")
             return self._same(("inst", self.type(node.child_by_field_name("type")), self._type_arguments(arguments)))
@@ -141,7 +169,8 @@ class _Walker:
             key, value = node.child_by_field_name("key"), node.child_by_field_name("value")
             return self._same(("map", self.type(key), self.type(value)))
         if kind == "channel_type":
-            return self._same(("chan", self.type(node.child_by_field_name("value"))))
+            direction = "".join(child.type for child in node.children if child.type in ("<-", "chan"))
+            return self._same(("chan", self.type(node.child_by_field_name("value")), direction))
         if kind == "function_type":
             return self._signature(node)[0]
         if kind == "struct_type":
@@ -152,6 +181,57 @@ class _Walker:
             terms = self._terms(node)
             return terms[0] if len(terms) == 1 and terms[0] and terms[0][0] != "tilde" else self._same(("iface", (), (terms,)))
         return None
+
+    def _constant(self, node, depth: int = 0) -> Any:
+        """The recorded form of an integer constant, None for any other expression."""
+        kind = node.type
+        if depth > 40:  # a table or a text, `"..." + "..." + ...`, and no length
+            return None
+        if kind == "rune_literal":
+            text = _unquoted(self._text(node)).encode("latin-1")
+            return ord(text.decode("utf-8")) if not re.match(r"'\\[0-7x]", self._text(node)) else text[0]
+        if kind == "int_literal":
+            digits = self._text(node).replace("_", "")
+            try:
+                return int(digits, 0)
+            except ValueError:  # `010`, octal in Go
+                return int(digits, 8)
+        if kind == "iota":  # a name like any other: `const iota = 4`
+            bound = self._lookup("iota")
+            return self._same(("local", bound[1])) if bound and bound[0] == "var" else None if bound else self.iota
+        if kind == "identifier":
+            name = self._text(node)
+            bound = self._lookup(name)
+            if not bound:
+                return self._same(("id", name))
+            return self._same(("local", bound[1])) if bound[0] == "var" and bound[1] in self.local_constants else None
+        if kind == "selector_expression":
+            package = node.child_by_field_name("operand")
+            if package.type != "identifier" or self._lookup(self._text(package)):
+                return None
+            return self._same(("sel", self._text(package), self._text(node.child_by_field_name("field"))))
+        if kind == "parenthesized_expression":
+            inner = _named(node)
+            return self._constant(inner[0], depth + 1) if inner else None
+        if kind == "call_expression":  # `uint8(N)`
+            function, arguments = node.child_by_field_name("function"), _named(node.child_by_field_name("arguments"))
+            is_conversion = self._text(function) in _INTEGERS and not self._lookup(self._text(function))
+            return self._constant(arguments[0], depth + 1) if is_conversion and len(arguments) == 1 else None
+        if kind == "unary_expression":
+            operator, left = node.child_by_field_name("operator").type, 0
+            right = self._constant(node.child_by_field_name("operand"), depth + 1)
+            if operator not in ("+", "-"):
+                return None
+        elif kind == "binary_expression":
+            operator = node.child_by_field_name("operator").type
+            left, right = (self._constant(node.child_by_field_name(side), depth + 1) for side in ("left", "right"))
+        else:
+            return None
+        if left is None or right is None:
+            return None
+        if isinstance(left, int) and isinstance(right, int):
+            return calculated(operator, left, right)
+        return self._same((operator, left, right))
 
     def _length(self, node) -> None:
         length = node.child_by_field_name("length")
@@ -172,7 +252,8 @@ class _Walker:
         return tuple(terms)
 
     def _struct(self, node) -> tuple:
-        fields = []
+        """("struct", ((name, type, whether it is embedded), ...), (the tag of each field, "" for none))."""
+        fields, tags = [], []
         body = next((child for child in _named(node) if child.type == "field_declaration_list"), None)
         for declaration in _named(body) if body is not None else ():
             if declaration.type != "field_declaration":
@@ -182,8 +263,11 @@ class _Walker:
                 continue
             type_ = self.type(type_node)
             names = declaration.children_by_field_name("name")
+            literal = declaration.child_by_field_name("tag")
+            tag = _unquoted(self._text(literal)) if literal is not None else ""
             if names:
                 fields.extend((self._text(name), type_, False) for name in names)
+                tags.extend(tag for _ in names)
                 continue
             if any(child.type == "*" for child in declaration.children):
                 type_ = self._same(("ptr", type_))
@@ -192,7 +276,8 @@ class _Walker:
                 base = base.child_by_field_name("type") if base.type == "generic_type" else _named(base)[0]
             if base is not None:
                 fields.append((self._text(base).rpartition(".")[2], type_, True))
-        return self._same(("struct", tuple(fields)))
+                tags.append(tag)
+        return self._same(("struct", tuple(fields), tuple(tags) if any(tags) else ()))
 
     def _interface(self, node) -> tuple:
         methods, elements = [], []
@@ -291,7 +376,8 @@ class _Walker:
         if base is not None:
             methods = self.methods.setdefault(self._text(base), {})
             name = self._text(node.child_by_field_name("name"))
-            methods.setdefault(name, (type_parameters, signature, node.start_point[0] + 1))
+            by_pointer = bool(receivers and receivers[0][1] and receivers[0][1][0] == "ptr")
+            methods.setdefault(name, (type_parameters, signature, node.start_point[0] + 1, by_pointer))
         self._body(node, parameters, receivers + results)
         self.scopes.pop()
 
@@ -333,8 +419,8 @@ class _Walker:
             self.types.setdefault(key, (type_parameters, type_, spec.type == "type_alias"))
 
     def _value_specs(self, specs: list) -> None:
-        type_, values = None, []
-        for spec in specs:
+        type_, values, constants = None, [], []
+        for position, spec in enumerate(specs):
             # the commas of `const A, B = 1, 2` are in the field as well
             name_nodes = [name for name in spec.children_by_field_name("name") if name.is_named]
             names = [self._text(name) for name in name_nodes]
@@ -343,10 +429,23 @@ class _Walker:
             if type_node is not None or value_node is not None:
                 type_ = self.type(type_node) if type_node is not None else None
                 values = self._expressions(value_node)
+                constants = _named(value_node) if value_node is not None else []
+            if spec.type == "const_spec":
+                self.iota = position
+                told = [self._constant(node) for node in constants]
+                self.iota = None
             functions = self._functions_of(name_nodes, value_node) if spec.type != "const_spec" else []
             for name, how in zip(names, self._assigned(len(names), values)):
                 self._define(name, ("type", type_) if type_ else how)
             self._bind_functions(functions)
+            if spec.type != "const_spec":
+                continue
+            for name, constant in zip(names, told):
+                if constant is not None and name != "_":
+                    if self.scopes:
+                        self.local_constants[self.scopes[-1][name][1]] = constant
+                    else:
+                        self.constants[name] = constant
 
     def _overwrite(self, names: list, values, declares: bool = False) -> None:
         """From `f = run` on, in the block that declares f, a call of f does not run what was bound to it before. The
@@ -611,7 +710,25 @@ class _Walker:
         return self._same(("conv", signature))
 
 
-# the comments a file starts with, before the package clause or the first C code
+_ESCAPE = re.compile(rb"\\(?:([0-7]{3})|x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8})|(.))", re.DOTALL)
+_ESCAPED = dict(zip(b"abfnrtv", b"\a\b\f\n\r\t\v"))
+
+
+def _unquoted(literal: str) -> str:
+    """The bytes a string literal stands for, as text: "json:\\"a\\"" and `json:"a"` are the same tag."""
+
+    def meant(escape) -> bytes:
+        octal, byte, short, long, character = escape.groups()
+        if character:
+            return bytes([_ESCAPED.get(character[0], character[0])])
+        if octal or byte:
+            return bytes([(int(octal, 8) if octal else int(byte, 16)) & 0xFF])
+        return chr(min(int(short or long, 16), 0x10FFFF)).encode("utf-8", "replace")
+
+    text = literal[1:-1].encode("utf-8", "replace")
+    return (text.replace(b"\r", b"") if literal.startswith("`") else _ESCAPE.sub(meant, text)).decode("latin-1")
+
+
 _NESTED = re.compile(r"(?<!^)\[[^\[\]]*\]|\{[^{}]*\}|\([^()]*\)")
 
 
@@ -623,6 +740,7 @@ def _names_of_type_parameters(text: str) -> List[str]:
     return re.findall(r"[\[,]\s*(\w+)", text)
 
 
+# the comments a file starts with, before the package clause or the first C code
 _HEADER = re.compile(r"(?:\s|//[^\n]*|/\*.*?\*/)*", re.DOTALL)
 
 
@@ -641,8 +759,8 @@ def build_constraint(text: str) -> Optional[str]:
 def go_type_facts(root_node, source: bytes) -> Tuple[Dict[str, Any], Dict[Tuple[int, int], int]]:
     """The type facts of a file, and the number each call has in them by its (start, end) offset.
 
-    Packed: `declared` with `types`, `funcs`, `methods`, `values`, `package_closures`, and `body` with
-    what matters inside of functions: `vars`, `tparams`, `params`, `closures`, and `calls` with
+    Packed: `declared` with `types`, `funcs`, `methods`, `values`, `constants`, `local_constants`, `package_closures`, and `body` with
+    what matters inside of functions: `vars`, `tparams`, `params`, `assigned`, `closures`, and `calls` with
     ("call", callee, arguments).
     """
     walker = _Walker(source)
@@ -654,7 +772,8 @@ def go_type_facts(root_node, source: bytes) -> Tuple[Dict[str, Any], Dict[Tuple[
         except RecursionError:
             # a generated expression nested beyond any hand-written one: its calls stay without a type
             walker.scopes.clear()
-    declared = {name: getattr(walker, name) for name in ("types", "funcs", "methods", "values", "package_closures")}
+    parts = ("types", "funcs", "methods", "values", "constants", "local_constants", "package_closures")
+    declared = {name: getattr(walker, name) for name in parts}
     body = {name: getattr(walker, name) for name in ("vars", "tparams", "params", "assigned")}
     # without the variables no function literal is bound to and nobody calls or gives to others
     called = {callee[1] for _, callee, _ in walker.calls.values() if callee and callee[0] == "var"}

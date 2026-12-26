@@ -45,6 +45,8 @@ CGC derives the type of the operand of a Go call from the indexed source, withou
 - a function or method of a package that is not indexed, the standard library included, and a method promoted from deeper than an embedded type of such a package, which may declare it;
 - a function value kept in a field, a map, or a channel, or returned by another function.
 
+An `IMPLEMENTS` edge leads from a struct to each interface that it is known to implement by matching the method sets and signatures, in any file or package of the module and in other modules that share a package with that of the interface or import it. If the interface embeds one CGC does not know, the structs of its package that have all the other methods get an edge with `confidence_label: AMBIGUOUS`. A type that is no struct, `type ids []int`, has no node and so no edge.
+
 Where files for several platforms declare the same name, the caller's own `//go:build` constraint and file name choose the declaration; a caller without them is read as `linux/amd64`.
 
 ## Framework, build, and datasource metadata

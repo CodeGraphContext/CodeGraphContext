@@ -8,6 +8,8 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from ...languages.js_reexports import binding_imports
 from .calls import import_path_in_candidate
+from .go_interfaces import GoInterfaces
+from .go_types import GoTypes
 from .javascript_import_targets import JS_LANGS, JavascriptImportTargets
 from .python_import_targets import (
     UNBOUND,
@@ -470,76 +472,26 @@ def build_inheritance_and_csharp_files(
     return inheritance_batch, csharp_files
 
 
-def _expand_go_interface_methods(
-    iface_name: str,
-    interface_methods: Dict[str, set],
-    embedded_bases: Dict[str, List[str]],
-    cache: Dict[str, set],
-) -> set:
-    if iface_name in cache:
-        return cache[iface_name]
-    required = set(interface_methods.get(iface_name, set()))
-    for base in embedded_bases.get(iface_name, []):
-        required |= _expand_go_interface_methods(
-            base, interface_methods, embedded_bases, cache
-        )
-    cache[iface_name] = required
-    return required
-
-
 def build_go_implements_links(
     all_file_data: List[Dict[str, Any]],
 ) -> List[Dict[str, Any]]:
-    """Infer Go struct->interface IMPLEMENTS edges from method sets."""
-    implements_batch: List[Dict[str, Any]] = []
-
-    for file_data in all_file_data:
-        if file_data.get("lang") != "go":
-            continue
-
-        file_path = str(Path(file_data["path"]).resolve().as_posix())
-        struct_methods: Dict[str, set] = {}
-        for func in file_data.get("functions", []):
-            receiver_type = func.get("receiver_type") or func.get("class_context")
-            if not receiver_type:
-                continue
-            struct_methods.setdefault(receiver_type, set()).add(func["name"])
-
-        interface_methods: Dict[str, set] = {}
-        embedded_bases: Dict[str, List[str]] = {}
-        for iface in file_data.get("interfaces", []):
-            iface_name = iface.get("name")
-            if not iface_name:
-                continue
-            methods = iface.get("methods") or []
-            interface_methods[iface_name] = set(methods)
-            embedded_bases[iface_name] = list(iface.get("bases") or [])
-
-        expanded_required: Dict[str, set] = {}
-        for iface_name in interface_methods:
-            _expand_go_interface_methods(
-                iface_name, interface_methods, embedded_bases, expanded_required
-            )
-
-        for struct in file_data.get("structs", []):
-            struct_name = struct.get("name")
-            if not struct_name:
-                continue
-            available = struct_methods.get(struct_name, set())
-            for iface_name, required in expanded_required.items():
-                if not required or not required.issubset(available):
-                    continue
-                implements_batch.append({
-                    "child_name": struct_name,
-                    "child_label": "Struct",
-                    "parent_name": iface_name,
-                    "parent_label": "Interface",
-                    "path": file_path,
-                    "resolved_parent_file_path": file_path,
-                    "confidence_label": "INFERRED",
-                })
-
-    return implements_batch
+    """Go struct->interface IMPLEMENTS edges, from the method sets and signatures as the Go compiler checks them."""
+    if not any(file_data.get("lang") == "go" for file_data in all_file_data):
+        return []
+    links = [
+        {
+            "child_name": type_.name,
+            "child_label": "Struct",
+            "parent_name": interface.name,
+            "parent_label": "Interface",
+            "path": type_.file.path,
+            "resolved_parent_file_path": interface.file.path,
+            "confidence_label": "INFERRED" if is_sure else "AMBIGUOUS",
+        }
+        for type_, interface, is_sure in GoInterfaces(GoTypes(all_file_data)).implementers()
+        if type_.file.path and type_.declared and type_.declared[0] == "struct"  # other types have no node
+    ]
+    return sorted(links, key=lambda link: (link["path"], link["child_name"], link["resolved_parent_file_path"], link["parent_name"]))
 
 
 def build_haskell_implements_links(
