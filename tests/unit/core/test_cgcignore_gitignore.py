@@ -84,3 +84,15 @@ def test_defaults_still_lose_to_a_cgcignore_negation(repo: Path):
 
     assert not spec.match_file(repo / "vendor" / "lib.py")
     assert spec.match_file(repo / "server.log")
+
+
+@pytest.mark.parametrize("name", [".gitignore", ".cgcignore", "explicit.cgcignore"])
+def test_ignore_files_need_not_be_plain_utf8(repo: Path, name: str):
+    """git skips a leading BOM and accepts bytes that are not UTF-8."""
+    (repo / name).write_bytes(b"\xef\xbb\xbfsecret.py\n# g\xe9n\xe9r\xe9s\nbuild/\n")
+
+    spec, _ = build_ignore_spec(repo, [], explicit_path="explicit.cgcignore")
+
+    assert spec.match_file(repo / "secret.py")
+    assert spec.match_file(repo / "build" / "out.o")
+    assert not spec.match_file(repo / "main.py")
