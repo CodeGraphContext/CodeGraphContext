@@ -448,6 +448,8 @@ class RepositoryEventHandler(FileSystemEventHandler):
             resolution_context, self.imports_map, file_class_lookup, emit_paths=affected_paths
         )
         self.graph_builder.link_inheritance(resolution_context, self.imports_map, emit_paths=affected_paths)
+        if self.graph_builder.parsers.get(changed_path.suffix) == "cpp":
+            self.graph_builder.link_cpp_methods(self.repo_path)
 
         try:
             from codegraphcontext.cli.config_manager import get_config_value as _gcv

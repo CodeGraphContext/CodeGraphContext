@@ -147,3 +147,48 @@ finally:
     result = subprocess.run([sys.executable, '-c', script, str(repo), scenario, str(warm)], env=env,
                             capture_output=True, text=True, timeout=120)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize('backend,module', [('kuzudb', 'kuzu'), ('ladybugdb', 'ladybug')])
+def test_a_save_keeps_the_methods_of_a_cpp_class(tmp_path, backend, module):
+    if importlib.util.find_spec(module) is None:
+        pytest.skip(f'{module} is not installed')
+    repo = tmp_path / 'repo'
+    repo.mkdir()
+    (repo / 'shape.h').write_text('class Shape {\npublic:\n  int area();\n};\n')
+    (repo / 'shape.cpp').write_text('#include "shape.h"\nint Shape::area() { return 1; }\n')
+    env = os.environ.copy()
+    env.update(CGC_RUNTIME_DB_TYPE=backend, CGC_RUNTIME_DB_PATH=str(tmp_path / 'graph.db'), SCIP_INDEXER='false')
+    env['PYTHONPATH'] = str(Path(__file__).resolve().parents[2] / 'src')
+    script = '''
+import asyncio, os, sys
+from pathlib import Path
+from codegraphcontext.core import get_database_manager
+from codegraphcontext.core.jobs import JobManager
+from codegraphcontext.core.watcher import RepositoryEventHandler
+from codegraphcontext.tools.graph_builder import GraphBuilder
+manager = get_database_manager(db_path=os.environ['CGC_RUNTIME_DB_PATH'])
+repo = Path(sys.argv[1])
+def methods():
+    with manager.get_driver().session() as session:
+        query = 'MATCH (c:Class)-[:CONTAINS]->(f:Function) RETURN c.name AS class, f.name AS method, f.path AS path'
+        return [(row['class'], row['method'], Path(row['path']).name) for row in session.run(query).data()]
+try:
+    async def index():
+        builder = GraphBuilder(manager, JobManager(), asyncio.get_running_loop())
+        await builder.build_graph_from_path_async(repo)
+        return builder
+    builder = asyncio.run(index())
+    assert methods() == [('Shape', 'area', 'shape.cpp')], methods()
+    handler = RepositoryEventHandler(builder, repo, perform_initial_scan=False)
+    for name in ['shape.cpp', 'shape.h']:
+        handler._handle_modification(str(repo / name))
+        assert methods() == [('Shape', 'area', 'shape.cpp')], (name, methods())
+    handler.cancel_timers()
+finally:
+    manager.close_driver()
+'''
+    result = subprocess.run([sys.executable, '-c', script, str(repo)], env=env,
+                            capture_output=True, text=True, timeout=120)
+    assert result.returncode == 0, result.stdout + result.stderr
