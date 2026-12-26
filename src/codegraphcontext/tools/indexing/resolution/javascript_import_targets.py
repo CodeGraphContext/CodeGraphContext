@@ -79,6 +79,17 @@ def package_facts(manifest_paths):
     }
 
 
+def _arguments_in(call):
+    """The names that a call is given, also inside of others: `load` of `memo(trace(load, 1))`."""
+    names = set()
+    for argument in call.child_by_field_name("arguments").named_children:
+        if argument.type == "identifier":
+            names.add(argument.text.decode("utf8", errors="ignore"))
+        elif argument.type == "call_expression":
+            names |= _arguments_in(argument)
+    return names
+
+
 class TsPathAliases:
     """Non-relative specifier -> candidate stems from the nearest TS/JS config.
 
@@ -332,6 +343,9 @@ class JavascriptImportTargets:
         self.surfaces = {}
         self.declared = {}  # path -> names the module exports with a declaration of its own
         self.namespaces = {}
+        self.classes = {}
+        self.members = {}  # (module, name, member) -> what `name.member()` runs, see `_js_import_call_target`
+        self.default_expressions = {}  # module with `export default trace(load)` -> {"load"}
         self.aliases = TsPathAliases()
         self.packages = WorkspacePackages(self.files)
         self.modules = {}
@@ -480,6 +494,8 @@ class JavascriptImportTargets:
             value = node.child_by_field_name("value")
             if is_default and value and value.type == "identifier":
                 exports["default"] = (None, text(value))
+            elif is_default and value and value.type == "call_expression":
+                self.default_expressions[path] = _arguments_in(value)
             clause = next(
                 (c for c in node.named_children if c.type == "export_clause"), None
             )
@@ -581,12 +597,43 @@ class JavascriptImportTargets:
             return self.function(module, original, is_defined, seen) if module else External(original)
         if name == "default":
             return None
-        if is_defined(path, name):
+        # a function that an ES module keeps to itself is not the one that `export *` of an index file offers
+        is_private = (exports or stars or self.declared[path]) and name not in self.declared[path]
+        if is_defined(path, name) and not is_private:
             return path, name
         modules = [self.module(path, source) for source in stars]
         found = {self.function(module, name, is_defined, seen) for module in modules if module}
         found = [target for target in found if isinstance(target, tuple)]
         return found[0] if len(found) == 1 else None
+
+    def exported(self, path, name):
+        """(the class that module *path* exports as *name*, its own one or another module's, or None; [(module, name
+        there)] of all that is declared under it, a function, a class or a value)."""
+        if (path, name) not in self.classes:
+            found, seen, todo, declaring = set(), set(), [(path, name)], []
+            while todo:
+                key = todo.pop()
+                if key in seen:  # modules may export each other
+                    continue
+                seen.add(key)
+                at, exported = key
+                definitions, exports, stars = self.surface(at)
+                if exported in self.declared[at]:
+                    declaring.append(key)
+                if exported in exports:
+                    source, original = exports[exported]
+                    if source is None and original in definitions:
+                        found.add(definitions[original])
+                        continue
+                    if source is None:
+                        source, original = self._imported(at, original)
+                    module = self.module(at, source) if source else None
+                    if module and original != "*":
+                        todo.append((module, original))
+                elif exported != "default" and exported not in self.declared[at]:
+                    todo.extend((module, exported) for module in (self.module(at, star) for star in stars) if module)
+            self.classes[(path, name)] = found.pop() if len(found) == 1 else None, declaring
+        return self.classes[(path, name)]
 
     def namespace(self, path, name):
         """The module whose namespace module *path* exports as *name*, None if that is anything else."""

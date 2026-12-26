@@ -1750,7 +1750,7 @@ def resolve_function_call(
 
 _JS_CALLEE = re.compile(r"\s*(?:new\s+)?((?:[^\W\d]|\$)[\w$]*)\s*(?:<|\(|\?\.\(|`|$)")
 _JS_MEMBER_CALLEE = re.compile(
-    r"\s*(?:await\s+)?((?:[^\W\d]|\$)[\w$]*(?:\s*\??\.\s*(?:[^\W\d]|\$)[\w$]*)+)\s*(?:<|\(|\?\.\(|$)"
+    r"\s*(?:(?:await|new)\s+)?((?:[^\W\d]|\$)[\w$]*(?:\s*\??\.\s*(?:[^\W\d]|\$)[\w$]*)+)\s*(?:<|\(|\?\.\(|$)"
 )
 
 
@@ -1791,25 +1791,40 @@ def _js_import_call_target(
     call: Dict[str, Any],
     function_index: Dict[Tuple[str, str], List[Dict[str, Any]]],
 ) -> Optional[Union[Found, External]]:
-    """The top-level function a JS/TS call ``name(…)`` reaches through an ES import
-    of *name* from an indexed module, which may export it from another one, or a call
-    ``ns.name(…)`` through a namespace: ``import * as ns``, or an export that stands for one.
-    ``External`` if the import names a package from outside of the repository.
-    None keeps the general resolution: a member of anything else, a CommonJS
-    binding, a module that is not found, or an export that is no function."""
+    """The top-level function or class a JS/TS call ``name(…)`` or ``new name(…)`` reaches through
+    an ES import of *name* from an indexed module, which may export it from another one, or a call
+    ``ns.name(…)`` through a namespace: ``import * as ns``, or an export that stands for one. Also
+    ``Class.name(…)``, and ``object.name(…)`` where the graph has the functions of the object.
+    ``External`` if the import leads out of the graph: to a package from outside of the repository,
+    or an export that is no function, ``export const load = create(…)``; and where a parameter or a
+    variable has the name of such an object.
+    None keeps the general resolution: a member of anything else, a CommonJS binding, a module that
+    is not found, or a name that it does not export."""
     name = call.get("name")
     if not name or call.get("inferred_obj_type"):
         return None
     names = [name] if _js_bare_callee(call.get("full_name"), name) else _js_member_names(call["full_name"])
     if not names or names[-1] != name:
         return None
+
+    def functions(path: str, function: str, of: str = "") -> List[Dict[str, Any]]:
+        """Those at the top level, or the ones *of* an object or a class."""
+        found = function_index.get((path, function), [])
+        if of:
+            return [fn for fn in found if fn.get("object") == of or fn.get("class_context") == of]
+        return [fn for fn in found if not fn.get("class_context") and not fn.get("context") and "object" not in fn]
+
+    own_path = _resolved_posix(file_data["path"])
+    of_object = functions(own_path, name, ".".join(names[:-1])) if len(names) > 1 else []
     hidden = js_import_rebound(file_data, names[0], call.get("line_number"))
     binds = [hidden[3]] if hidden and hidden[3] else [] if hidden else [
         (imp["source"], imp.get("name")) for imp in binding_imports(file_data)
         if (imp.get("alias") or imp.get("name")) == names[0] and imp.get("source")
     ]
-    if len(binds) != 1:
-        return None
+    if len(binds) != 1:  # not imported: a constant of this file maybe
+        if len(of_object) != 1 or "object" not in of_object[0]:
+            return None
+        return External(name) if hidden else Found(own_path, name, "Function", of_object[0].get("line_number"))
     source, original = binds[0]
     if not original or original == source or original == "*" and len(names) == 1:
         return None
@@ -1818,6 +1833,23 @@ def _js_import_call_target(
         # a member of a single name from outside may be anything, one of a namespace is what the package exports
         outside = len(names) == 1 or original == "*" and len(names) == 2
         return External(name) if outside and targets.packages.is_external(file_data["path"], source) else None
+    if len(names) > 1 and original != "*" and not _js_calls_the_result(call):
+        # `User.of(…)` of a class, `backend.auth.login(…)` of an object
+        key = module, original, *names[1:]
+        if key not in targets.members:
+            targets.members[key] = None
+            class_ = targets.exported(module, original)[0] if len(names) == 2 else None
+            holder = targets.function(
+                module, original, lambda path, held: bool(functions(path, name, ".".join([held, *names[1:-1]])))
+            )
+            if original == "default" and not isinstance(holder, tuple):
+                holder = module, "default"
+            owner = (class_.path, class_.name) if class_ and class_.label == "Class" else holder
+            members = functions(owner[0], name, ".".join([owner[1], *names[1:-1]])) if isinstance(owner, tuple) else []
+            if len(members) == 1:
+                targets.members[key] = Found(owner[0], name, "Function", members[0].get("line_number"))
+        if targets.members[key]:
+            return targets.members[key]
     for member in names[1:]:
         module = module if original == "*" else targets.namespace(module, original)
         if not module:
@@ -1826,16 +1858,20 @@ def _js_import_call_target(
     if len(names) > 1 and _js_calls_the_result(call):
         return None
 
-    def definitions(path: str, function: str) -> List[Dict[str, Any]]:
-        return [
-            fn for fn in function_index.get((path, function), [])
-            if not fn.get("class_context") and not fn.get("context") and "object" not in fn
-        ]
-
-    target = targets.function(module, original, lambda path, function: len(definitions(path, function)) == 1)
-    if not isinstance(target, tuple):
-        return None
-    return Found(*target, "Function", definitions(*target)[0].get("line_number"))
+    target = targets.function(module, original, lambda path, function: len(functions(path, function)) == 1)
+    if isinstance(target, tuple):
+        return Found(*target, "Function", functions(*target)[0].get("line_number"))
+    if isinstance(target, External):
+        return target
+    class_, declaring = targets.exported(module, original)
+    if class_ and class_.label == "Class":
+        return class_
+    # `export default trace(mover)` under the name that the import gives it, or several definitions of one name
+    local = names[-1] if original == "default" else original
+    if original == "default" and local in targets.default_expressions.get(module, ()) and len(functions(module, local)) == 1:
+        return Found(module, local, "Function", functions(module, local)[0].get("line_number"))
+    is_value = declaring and not any(function_index.get(place) for place in declaring)
+    return External(name) if is_value and len(names) == 1 else None
 
 
 def _js_bare_callee(full_name: Optional[str], name: str) -> bool:
@@ -3459,7 +3495,8 @@ def build_function_call_groups(
                     js_targets = JavascriptImportTargets(all_file_data)
                 js_import_target = _js_import_call_target(js_targets, file_data, call_to_resolve, function_index)
                 if isinstance(js_import_target, External):
-                    # `import { describe } from "vitest"`: a method `describe` of the repository is not meant
+                    # `import { describe } from "vitest"`: a method `describe` of the repository is not meant,
+                    # and neither is a function `load` that shares its name with `export const load = create(…)`
                     if diagnostics is not None:
                         diagnostics.append({
                             "reason": "js_external_import",
