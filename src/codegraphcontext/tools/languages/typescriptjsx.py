@@ -1,72 +1,10 @@
 # src/codegraphcontext/tools/languages/typescriptjsx.py
 from pathlib import Path
 
-def pre_scan_typescript(files: list[Path], parser_wrapper) -> dict:
-    """
-    Scans TypeScript JSX (.tsx) files to create a map of class/function names to their file paths.
-    Reuses the logic from TypeScript parser, but can be extended for JSX-specific extraction.
-    """
-    imports_map = {}
-    # Use the same queries as TypeScript
-    query_strings = [
-        "(class_declaration) @class",
-        "(abstract_class_declaration) @class",
-        "(function_declaration) @function",
-        "(variable_declarator) @var_decl",
-        "(method_definition) @method",
-        "(interface_declaration) @interface",
-        "(type_alias_declaration) @type_alias",
-    ]
-    for path in files:
-        try:
-            with open(path, "r", encoding="utf-8", errors="ignore") as f:
-                source_code = f.read()
-                tree = parser_wrapper.parser.parse(bytes(source_code, "utf8"))
-            for query_str in query_strings:
-                try:
-                    for node, capture_name in execute_query(parser_wrapper.language, query_str, tree.root_node):
-                        name = None
-                        if capture_name == 'class':
-                            name_node = node.child_by_field_name('name')
-                            if name_node:
-                                name = name_node.text.decode('utf-8')
-                        elif capture_name == 'function':
-                            name_node = node.child_by_field_name('name')
-                            if name_node:
-                                name = name_node.text.decode('utf-8')
-                        elif capture_name == 'var_decl':
-                            name_node = node.child_by_field_name('name')
-                            value_node = node.child_by_field_name('value')
-                            if name_node and value_node:
-                                if value_node.type in ('function', 'function_expression', 'arrow_function'):
-                                    name = name_node.text.decode('utf-8')
-                        elif capture_name == 'method':
-                            name_node = node.child_by_field_name('name')
-                            if name_node:
-                                name = name_node.text.decode('utf-8')
-                        elif capture_name == 'interface':
-                            name_node = node.child_by_field_name('name')
-                            if name_node:
-                                name = name_node.text.decode('utf-8')
-                        elif capture_name == 'type_alias':
-                            name_node = node.child_by_field_name('name')
-                            if name_node:
-                                name = name_node.text.decode('utf-8')
-                        if name:
-                            if name not in imports_map:
-                                imports_map[name] = []
-                            file_path_str = path.resolve().as_posix()
-                            if file_path_str not in imports_map[name]:
-                                imports_map[name].append(file_path_str)
-                except Exception as query_error:
-                    warning_logger(f"Query failed for pattern '{query_str}': {query_error}")
-        except Exception as e:
-            warning_logger(f"Tree-sitter pre-scan failed for {path}: {e}")
-    return imports_map
 from typing import Dict, Any
 from codegraphcontext.utils.debug_log import warning_logger
 from codegraphcontext.utils.tree_sitter_manager import execute_query
-from .typescript import TypescriptTreeSitterParser
+from .typescript import TypescriptTreeSitterParser, pre_scan_typescript  # noqa: F401  the same for .tsx
 from .js_module_scope import module_scope_names, nested_function_scopes, rebound_import_scopes
 
 class TypescriptJSXTreeSitterParser(TypescriptTreeSitterParser):

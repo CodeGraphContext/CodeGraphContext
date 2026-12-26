@@ -36,16 +36,18 @@ def _calls(root, files, tier=8):
         ("import { openDialog } from './Dialog.vue'\nfunction run() { openDialog() }", "Dialog.vue:3 openDialog"),
         ("import { openDialog } from './Toast.svelte'\nfunction run() { openDialog() }", "Toast.svelte:2 openDialog"),
         ("import { load } from '#db/user'\nfunction run() { load() }", "db/user.ts:1 load"),
+        ("import { steps } from './steps'\nfunction run() { steps() }", "steps.ts:1 steps"),
         ("import { load } from '#db/user'\nfunction run() { (load as Any)('') }", "db/user.ts:1 load"),
     ],
 )
 def test_the_definition_that_the_import_names(tmp_path, code, target):
     files = {
         "package.json": '{"name": "app", "imports": {"#db/*": "./src/db/*.ts"}}\n',
-        "src/aaa/zz.ts": NAMESAKES,
+        "src/aaa/zz.ts": NAMESAKES + "export function steps() {}\n",
         "src/Dialog.vue": "<template><p /></template>\n<script>\nexport function openDialog() {}\n</script>\n",
         "src/Toast.svelte": "<script module>\n  export function openDialog() {}\n</script>\n",
         "src/db/user.ts": "export function load() {}\n",
+        "src/steps.ts": "export function* steps() { yield 1 }\n",
         "src/app.ts": code + "\n",
     }
     assert {call for call in _calls(tmp_path, files) if call.startswith("run")} == {f"run > src/{target}"}
