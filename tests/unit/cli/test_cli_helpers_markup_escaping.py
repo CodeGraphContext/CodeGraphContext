@@ -37,6 +37,9 @@ def test_print_index_execution_summary_escapes_warnings(monkeypatch):
 
 
 def test_initialize_services_escapes_context_and_db_errors(monkeypatch):
+    monkeypatch.setenv("DEFAULT_DATABASE", "")
+    monkeypatch.delenv("DEFAULT_DATABASE", raising=False)
+    monkeypatch.delenv("CGC_RUNTIME_DB_TYPE", raising=False)
     console, buf = _make_console()
     monkeypatch.setattr(cli_helpers, "console", console)
     monkeypatch.setattr(cli_helpers, "ensure_first_run_bootstrap", lambda: None)
