@@ -88,9 +88,9 @@ def _print_call_resolution_diagnostics(graph_builder: GraphBuilder, limit: int =
     table.add_column("Location", style="dim", overflow="fold")
     for diagnostic in diagnostics[:limit]:
         table.add_row(
-            str(diagnostic.get("full_call_name") or ""),
-            str(diagnostic.get("reason") or ""),
-            f"{diagnostic.get('caller_file_path')}:{diagnostic.get('line_number')}",
+            escape(str(diagnostic.get("full_call_name") or "")),
+            escape(str(diagnostic.get("reason") or "")),
+            escape(f"{diagnostic.get('caller_file_path')}:{diagnostic.get('line_number')}"),
         )
     console.print(table)
 
@@ -345,7 +345,7 @@ async def _run_index_with_progress(graph_builder: GraphBuilder, path_obj: Path, 
                     current_file = job.status_message or job.current_file or ""
                     if len(current_file) > 40:
                         current_file = "..." + current_file[-37:]
-                    progress.update(task_id, filename=current_file)
+                    progress.update(task_id, filename=escape(current_file))
 
                     if job.status in [JobStatus.COMPLETED, JobStatus.FAILED, JobStatus.CANCELLED]:
                         break
@@ -563,7 +563,11 @@ def list_repos_helper(context: Optional[str] = None):
 
         for repo in repos:
             repo_type = "Dependency" if repo.get("is_dependency") else "Project"
-            table.add_row(repo.get("name") or "", str(repo.get("path") or ""), repo_type)
+            table.add_row(
+                escape(str(repo.get("name") or "")),
+                escape(str(repo.get("path") or "")),
+                repo_type,
+            )
         
         console.print(table)
     except Exception as e:

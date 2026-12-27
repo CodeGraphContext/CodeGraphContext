@@ -189,9 +189,7 @@ def test_reindex_stats_and_watch_helpers_escape_paths(monkeypatch, tmp_path):
     repo_dir = tmp_path / "repo[/cyan][/red]stats"
     repo_dir.mkdir(parents=True)
     monkeypatch.setattr(cli_helpers, "_gateway_cli_read", lambda *a, **kw: None)
-    monkeypatch.setattr(
-        cli_helpers, "repository_stats", lambda *a, **kw: {"found": False, "counts": {}}
-    )
+    monkeypatch.setattr(cli_helpers, "repository_stats", lambda *a, **kw: {"found": False, "counts": {}})
     cli_helpers.stats_helper(str(repo_dir))
     assert "repo[/cyan][/red]stats" in buf.getvalue()
 
@@ -211,13 +209,114 @@ def test_reindex_stats_and_watch_helpers_escape_paths(monkeypatch, tmp_path):
         "_initialize_index_services",
         lambda *a, **kw: (db_manager, graph_builder, code_finder, ctx),
     )
-    monkeypatch.setattr(
-        cli_helpers.asyncio,
-        "run",
-        MagicMock(side_effect=RuntimeError("boom [/bold red]fail")),
-    )
+
+    def _fail_run(coro):
+        coro.close()
+        raise RuntimeError("boom [/bold red]fail")
+
+    monkeypatch.setattr(cli_helpers.asyncio, "run", _fail_run)
     with pytest.raises(typer.Exit):
         cli_helpers.reindex_helper(str(repo_dir))
     output = buf.getvalue()
     assert "repo[/cyan][/red]stats" in output
     assert "boom [/bold red]fail" in output
+
+
+def test_list_repos_helper_escapes_name_and_path(monkeypatch):
+    console, buf = _make_console()
+    monkeypatch.setattr(cli_helpers, "console", console)
+    monkeypatch.setattr(
+        cli_helpers,
+        "_gateway_cli_read",
+        lambda *a, **kw: {
+            "repositories": [
+                {
+                    "name": "repo[/dim]name",
+                    "path": "/tmp/repo[/red]x",
+                    "is_dependency": False,
+                }
+            ]
+        },
+    )
+
+    cli_helpers.list_repos_helper()
+    output = buf.getvalue()
+    assert "repo[/dim]name" in output
+    assert "/tmp/repo[/red]x" in output
+
+
+def test_print_call_resolution_diagnostics_escapes_table_cells(monkeypatch):
+    console, buf = _make_console()
+    monkeypatch.setattr(cli_helpers, "console", console)
+
+    gb = SimpleNamespace(
+        last_call_resolution_diagnostics=[
+            {
+                "full_call_name": "foo[/cyan]bar",
+                "reason": "ambiguous[/yellow]target",
+                "caller_file_path": "/tmp/src[/dim]/mod.py",
+                "line_number": 42,
+            }
+        ]
+    )
+
+    cli_helpers._print_call_resolution_diagnostics(gb)
+    output = buf.getvalue()
+    assert "foo[/cyan]bar" in output
+    assert "ambiguous[/yellow]target" in output
+    assert "/tmp/src[/dim]/mod.py:42" in output
+
+
+def test_run_index_with_progress_escapes_filename(monkeypatch, tmp_path):
+    import asyncio
+    from codegraphcontext.core.jobs import JobStatus
+
+    buf = StringIO()
+    console = Console(
+        file=buf,
+        force_terminal=True,
+        force_interactive=True,
+        color_system=None,
+        width=200,
+    )
+    monkeypatch.setattr(cli_helpers, "console", console)
+    monkeypatch.delenv("CI", raising=False)
+
+    class _SyncProgress(cli_helpers.Progress):
+        def update(self, *args, **kwargs):
+            super().update(*args, **kwargs)
+            if "filename" in kwargs:
+                self.console.print(self.get_renderable())
+
+    monkeypatch.setattr(cli_helpers, "Progress", _SyncProgress)
+
+    job = SimpleNamespace(
+        total_files=1,
+        processed_files=0,
+        status_message="",
+        current_file="repo[/red]foo/a.py",
+        status=JobStatus.RUNNING,
+        errors=[],
+    )
+
+    async def _build_graph(*args, **kwargs):
+        await asyncio.sleep(0.05)
+        job.status = JobStatus.COMPLETED
+
+    graph_builder = SimpleNamespace(
+        job_manager=SimpleNamespace(
+            create_job=lambda *a, **kw: "job-1",
+            get_job=lambda _job_id: job,
+        ),
+        build_graph_from_path_async=_build_graph,
+    )
+
+    asyncio.run(
+        cli_helpers._run_index_with_progress(
+            graph_builder,
+            tmp_path,
+            is_dependency=False,
+            disable_progress=False,
+        )
+    )
+    assert "repo[/red]foo/a.py" in buf.getvalue()
