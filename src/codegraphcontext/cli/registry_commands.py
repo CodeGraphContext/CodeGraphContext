@@ -7,6 +7,7 @@ Allows users to list, search, download, and request bundles from the command lin
 import requests
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 from rich.progress import Progress, SpinnerColumn, TextColumn
 from pathlib import Path
@@ -74,7 +75,7 @@ def list_bundles(verbose: bool = False, unique: bool = False):
     except Exception as e:
         from ..core.bundle_registry import RegistryUnavailableError
         if isinstance(e, RegistryUnavailableError):
-            console.print(f"[bold red]Registry unavailable:[/bold red] {e}")
+            console.print(f"[bold red]Registry unavailable:[/bold red] {escape(str(e))}")
             console.print("[dim]An internet connection is required to access the bundle registry.[/dim]")
             raise typer.Exit(code=1)
         raise
@@ -124,9 +125,22 @@ def list_bundles(verbose: bool = False, unique: bool = False):
         
         if verbose:
             download_url = bundle.get('download_url', 'N/A')
-            table.add_row(display_name, repo, version, size, source, download_url)
+            table.add_row(
+                escape(str(display_name)),
+                escape(str(repo)),
+                escape(str(version)),
+                escape(str(size)),
+                escape(str(source)),
+                escape(str(download_url)),
+            )
         else:
-            table.add_row(display_name, repo, version, size, source)
+            table.add_row(
+                escape(str(display_name)),
+                escape(str(repo)),
+                escape(str(version)),
+                escape(str(size)),
+                escape(str(source)),
+            )
     
     console.print(table)
     console.print(f"\n[dim]Total bundles: {len(bundles)}[/dim]")
@@ -143,14 +157,14 @@ def search_bundles(query: str):
         console.print("[bold red]Error:[/bold red] Search query cannot be empty.")
         raise typer.Exit(code=1)
 
-    console.print(f"[cyan]Searching for '{query}'...[/cyan]")
+    console.print(f"[cyan]Searching for '{escape(query)}'...[/cyan]")
     
     try:
         bundles = fetch_available_bundles()
     except Exception as e:
         from ..core.bundle_registry import RegistryUnavailableError
         if isinstance(e, RegistryUnavailableError):
-            console.print(f"[bold red]Registry unavailable:[/bold red] {e}")
+            console.print(f"[bold red]Registry unavailable:[/bold red] {escape(str(e))}")
             console.print("[dim]An internet connection is required to search the bundle registry.[/dim]")
             raise typer.Exit(code=1)
         raise
@@ -170,12 +184,12 @@ def search_bundles(query: str):
     ]
     
     if not matching_bundles:
-        console.print(f"[yellow]No bundles found matching '{query}'[/yellow]")
+        console.print(f"[yellow]No bundles found matching '{escape(query)}'[/yellow]")
         console.print("[dim]Try a different search term or use 'cgc registry list' to see all bundles[/dim]")
         raise typer.Exit(code=1)
     
     # Create table
-    table = Table(show_header=True, header_style="bold magenta", title=f"Search Results for '{query}'")
+    table = Table(show_header=True, header_style="bold magenta", title=f"Search Results for '{escape(query)}'")
     table.add_column("Name", style="cyan")
     table.add_column("Repository", style="dim")
     table.add_column("Version", style="green")
@@ -186,7 +200,7 @@ def search_bundles(query: str):
         repo = bundle.get('repo', 'unknown')
         version = bundle.get('version', bundle.get('tag', 'latest'))
         size = bundle.get('size', 'unknown')
-        table.add_row(name, repo, version, size)
+        table.add_row(escape(str(name)), escape(str(repo)), escape(str(version)), escape(str(size)))
     
     console.print(table)
     console.print(f"\n[dim]Found {len(matching_bundles)} matching bundle(s)[/dim]")
@@ -199,7 +213,7 @@ def download_bundle(name: str, output_dir: Optional[str] = None, auto_load: bool
     Supports both full names (e.g., 'python-bitcoin-utils-main-61d1969')
     and base names (e.g., 'python-bitcoin-utils' - picks most recent version).
     """
-    console.print(f"[cyan]Looking for bundle '{name}'...[/cyan]")
+    console.print(f"[cyan]Looking for bundle '{escape(name)}'...[/cyan]")
 
     lookup_name = name[:-4] if name.lower().endswith('.cgc') else name
     
@@ -214,7 +228,7 @@ def download_bundle(name: str, output_dir: Optional[str] = None, auto_load: bool
     for b in bundles:
         if b.get('full_name', '').lower() == lookup_name.lower():
             bundle = b
-            console.print(f"[dim]Found exact match: {b.get('full_name')}[/dim]")
+            console.print(f"[dim]Found exact match: {escape(str(b.get('full_name')))}[/dim]")
             break
     
     # Strategy 2: If no exact match, try matching base package name
@@ -230,13 +244,13 @@ def download_bundle(name: str, output_dir: Optional[str] = None, auto_load: bool
             matching_bundles.sort(key=lambda x: x.get('generated_at', ''), reverse=True)
             bundle = matching_bundles[0]
             
-            console.print(f"[yellow]Multiple versions found for '{name}'. Using most recent:[/yellow]")
-            console.print(f"[cyan]  → {bundle.get('full_name')}[/cyan]")
+            console.print(f"[yellow]Multiple versions found for '{escape(name)}'. Using most recent:[/yellow]")
+            console.print(f"[cyan]  → {escape(str(bundle.get('full_name')))}[/cyan]")
             
             if len(matching_bundles) > 1:
                 console.print("\n[dim]Other available versions:[/dim]")
                 for b in matching_bundles[1:4]:  # Show up to 3 alternatives
-                    console.print(f"[dim]  • {b.get('full_name')}[/dim]")
+                    console.print(f"[dim]  • {escape(str(b.get('full_name')))}[/dim]")
                 if len(matching_bundles) > 4:
                     console.print(f"[dim]  ... and {len(matching_bundles) - 4} more[/dim]")
                 console.print()
@@ -254,12 +268,12 @@ def download_bundle(name: str, output_dir: Optional[str] = None, auto_load: bool
             if name_lower in base_name or name_lower in full_name:
                 suggestions.append(b.get('full_name', b.get('name', 'unknown')))
         
-        console.print(f"[bold red]Bundle '{name}' not found in registry.[/bold red]")
+        console.print(f"[bold red]Bundle '{escape(name)}' not found in registry.[/bold red]")
         
         if suggestions:
             console.print("\n[yellow]Did you mean one of these?[/yellow]")
             for suggestion in suggestions[:5]:  # Show top 5
-                console.print(f"  • {suggestion}")
+                console.print(f"  • {escape(str(suggestion))}")
         
         console.print("\n[dim]Use 'cgc registry list' to see all available bundles[/dim]")
         raise typer.Exit(code=1)
@@ -267,7 +281,7 @@ def download_bundle(name: str, output_dir: Optional[str] = None, auto_load: bool
     # Get download URL
     download_url = bundle.get('download_url')
     if not download_url:
-        console.print(f"[bold red]No download URL found for bundle '{name}'[/bold red]")
+        console.print(f"[bold red]No download URL found for bundle '{escape(name)}'[/bold red]")
         raise typer.Exit(code=1)
     
     from ..utils.path_sandbox import is_safe_download_url, sanitize_bundle_filename
@@ -286,7 +300,7 @@ def download_bundle(name: str, output_dir: Optional[str] = None, auto_load: bool
     
     # Check if already exists
     if output_path.exists():
-        console.print(f"[yellow]Bundle already exists: {output_path}[/yellow]")
+        console.print(f"[yellow]Bundle already exists: {escape(str(output_path))}[/yellow]")
         if not typer.confirm("Overwrite?", default=False):
             console.print("[yellow]Download cancelled[/yellow]")
             if auto_load:
@@ -302,8 +316,8 @@ def download_bundle(name: str, output_dir: Optional[str] = None, auto_load: bool
 
     # Download with progress bar
     try:
-        console.print(f"[cyan]Downloading {clean_filename}...[/cyan]")
-        console.print(f"[dim]From: {download_url}[/dim]")
+        console.print(f"[cyan]Downloading {escape(clean_filename)}...[/cyan]")
+        console.print(f"[dim]From: {escape(download_url)}[/dim]")
         
         response = requests.get(download_url, stream=True, timeout=30)
         response.raise_for_status()
@@ -332,20 +346,20 @@ def download_bundle(name: str, output_dir: Optional[str] = None, auto_load: bool
                             f.write(chunk)
                             progress.update(task, advance=len(chunk))
         
-        console.print(f"[bold green]✓ Downloaded successfully: {output_path}[/bold green]")
+        console.print(f"[bold green]✓ Downloaded successfully: {escape(str(output_path))}[/bold green]")
         
         if auto_load:
             return str(output_path)
         else:
-            console.print(f"[dim]Load with: cgc load {output_path}[/dim]")
+            console.print(f"[dim]Load with: cgc load {escape(str(output_path))}[/dim]")
     
     except requests.exceptions.RequestException as e:
-        console.print(f"[bold red]Download failed: {e}[/bold red]")
+        console.print(f"[bold red]Download failed: {escape(str(e))}[/bold red]")
         if output_path.exists():
             output_path.unlink()
         raise typer.Exit(code=1)
     except Exception as e:
-        console.print(f"[bold red]Error: {e}[/bold red]")
+        console.print(f"[bold red]Error: {escape(str(e))}[/bold red]")
         if output_path.exists():
             output_path.unlink()
         raise typer.Exit(code=1)
@@ -353,7 +367,7 @@ def download_bundle(name: str, output_dir: Optional[str] = None, auto_load: bool
 
 def request_bundle(repo_url: str, wait: bool = False):
     """Request on-demand generation of a bundle."""
-    console.print(f"[cyan]Requesting bundle generation for: {repo_url}[/cyan]")
+    console.print(f"[cyan]Requesting bundle generation for: {escape(repo_url)}[/cyan]")
     
     # Validate GitHub URL
     if not repo_url.startswith('https://github.com/'):
@@ -367,14 +381,14 @@ def request_bundle(repo_url: str, wait: bool = False):
     
     console.print("1. [bold]Via Website (Recommended):[/bold]")
     console.print("   Visit: https://codegraphcontext.vercel.app")
-    console.print(f"   Enter: {repo_url}")
+    console.print(f"   Enter: {escape(repo_url)}")
     console.print("   Click 'Generate Bundle'\n")
     
     console.print("2. [bold]Via GitHub Actions (Manual):[/bold]")
     console.print(f"   Go to: https://github.com/{GITHUB_ORG}/{GITHUB_REPO}/actions")
     console.print("   Select: 'Generate Bundle On-Demand'")
     console.print("   Click: 'Run workflow'")
-    console.print(f"   Enter: {repo_url}\n")
+    console.print(f"   Enter: {escape(repo_url)}\n")
     
     console.print("[dim]Bundle generation typically takes 5-10 minutes.[/dim]")
     console.print("[dim]Use 'cgc registry list' to check when it's available.[/dim]")
@@ -444,7 +458,7 @@ def load_bundle_command(bundle_name: str, clear_existing: bool = False):
                         elif "Edges:" in part:
                             stats["edges"] = int(part.split(":")[1].strip().replace(",", ""))
                 except Exception as parse_exc:
-                    console.print(f"[dim]Could not parse bundle stats from message: {parse_exc}[/dim]")
+                    console.print(f"[dim]Could not parse bundle stats from message: {escape(str(parse_exc))}[/dim]")
             
             return (True, message, stats)
         else:
