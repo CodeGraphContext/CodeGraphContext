@@ -11,9 +11,13 @@ from pathlib import Path
 from typing import Optional, Dict, Any, List
 try:
     from rich.console import Console
+    from rich.markup import escape
     from rich.table import Table
     console = Console()
 except Exception:
+    def escape(text: str) -> str:
+        return str(text)
+
     # Lightweight fallback when 'rich' is not installed (tests or minimal envs)
     class _TableFallback:
         def __init__(self, show_header=True, header_style=None):
@@ -434,7 +438,7 @@ def load_config() -> Dict[str, str]:
                         key, value = line.split("=", 1)
                         config[key.strip()] = value.strip()
         except Exception as e:
-            console.print(f"[red]Error loading global config: {e}[/red]")
+            console.print(f"[red]Error loading global config: {escape(str(e))}[/red]")
     
     # Load local .env file ONLY if should_apply_project_dotenv() returns True
     # This respects context mode (per-repo vs global/named) and environment overrides
@@ -460,7 +464,7 @@ def load_config() -> Dict[str, str]:
                         if key in DEFAULT_CONFIG or key in DATABASE_CREDENTIAL_KEYS:
                             config[key] = value
         except Exception as e:
-            console.print(f"[yellow]Warning: Error loading local .env: {e}[/yellow]")
+            console.print(f"[yellow]Warning: Error loading local .env: {escape(str(e))}[/yellow]")
     
     # Environment variables have highest priority - always override everything
     for key in DEFAULT_CONFIG.keys():
@@ -586,9 +590,9 @@ def save_config(config: Dict[str, str], preserve_db_credentials: bool = True):
             lines.append(f"{key}={value}")
             lines.append("")
         _atomic_write_text(CONFIG_FILE, "\n".join(lines), secure=True)
-        console.print(f"[green]✅ Configuration saved to {CONFIG_FILE}[/green]")
+        console.print(f"[green]✅ Configuration saved to {escape(str(CONFIG_FILE))}[/green]")
     except Exception as e:
-        console.print(f"[red]Error saving config: {e}[/red]")
+        console.print(f"[red]Error saving config: {escape(str(e))}[/red]")
 
 
 def validate_config_value(key: str, value: str) -> tuple[bool, Optional[str]]:
@@ -761,7 +765,7 @@ def set_config_value(key: str, value: str) -> bool:
     # Validate
     is_valid, error_msg = validate_config_value(key, value)
     if not is_valid:
-        console.print(f"[red]❌ {error_msg}[/red]")
+        console.print(f"[red]❌ {escape(str(error_msg))}[/red]")
         return False
     
     # Load, update, and save
@@ -769,7 +773,7 @@ def set_config_value(key: str, value: str) -> bool:
     config[key] = value
     save_config(config)
     
-    console.print(f"[green]✅ Set {key} = {value}[/green]")
+    console.print(f"[green]✅ Set {escape(str(key))} = {escape(str(value))}[/green]")
 
     # Surface a missing embedding backend at the moment of intent, not after
     # an index run that silently generated nothing (#1597).
@@ -780,7 +784,7 @@ def set_config_value(key: str, value: str) -> bool:
             if not ok:
                 console.print(
                     f"[bold yellow]⚠ Vector resolve is enabled but cannot run yet: "
-                    f"{detail}. Indexing will proceed without embeddings until "
+                    f"{escape(str(detail))}. Indexing will proceed without embeddings until "
                     f"this is installed.[/bold yellow]"
                 )
         except Exception:
@@ -798,7 +802,7 @@ def reset_config():
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         backup = CONFIG_FILE.with_name(f"{CONFIG_FILE.name}.{stamp}.bak")
         shutil.copy2(CONFIG_FILE, backup)
-        console.print(f"[dim]Backed up current config to {backup}[/dim]")
+        console.print(f"[dim]Backed up current config to {escape(str(backup))}[/dim]")
     save_config(DEFAULT_CONFIG.copy(), preserve_db_credentials=True)
     console.print("[green]✅ Configuration reset to defaults[/green]")
     console.print("[cyan]Note: Database credentials were preserved[/cyan]")
@@ -865,7 +869,7 @@ def show_config():
     created = ensure_config_file()
     if created:
         console.print(
-            f"[green]🆕 Created default configuration at {CONFIG_FILE}[/green]\n"
+            f"[green]🆕 Created default configuration at {escape(str(CONFIG_FILE))}[/green]\n"
         )
     config = load_config()
     
@@ -885,7 +889,7 @@ def show_config():
             # Mask password
             if "PASSWORD" in key:
                 value = "********" if value else "(not set)"  
-            db_table.add_row(key, value)
+            db_table.add_row(escape(str(key)), escape(str(value)))
         
         console.print(db_table)
     
@@ -905,15 +909,16 @@ def show_config():
             value = "********"
 
         # Highlight non-default values
+        escaped_value = escape(str(value))
         if value != DEFAULT_CONFIG.get(key):
-            value_style = "[bold yellow]" + value + "[/bold yellow]"
+            value_style = "[bold yellow]" + escaped_value + "[/bold yellow]"
         else:
-            value_style = value
+            value_style = escaped_value
 
-        table.add_row(key, value_style, description)
+        table.add_row(escape(str(key)), value_style, escape(str(description)))
     
     console.print(table)
-    console.print(f"\n[cyan]Config file: {CONFIG_FILE}[/cyan]")
+    console.print(f"\n[cyan]Config file: {escape(str(CONFIG_FILE))}[/cyan]")
 
 
 # =============================================================================
@@ -991,7 +996,7 @@ def _migrate_legacy_config_yaml() -> None:
     if _LEGACY_CONTEXT_CONFIG_FILE.exists() and not CONTEXT_CONFIG_FILE.exists():
         import shutil
         shutil.copy2(_LEGACY_CONTEXT_CONFIG_FILE, CONTEXT_CONFIG_FILE)
-        console.print(f"[dim]Migrated {_LEGACY_CONTEXT_CONFIG_FILE.name} -> {CONTEXT_CONFIG_FILE.name}[/dim]")
+        console.print(f"[dim]Migrated {escape(_LEGACY_CONTEXT_CONFIG_FILE.name)} -> {escape(CONTEXT_CONFIG_FILE.name)}[/dim]")
 
 
 def _read_context_yaml() -> Dict[str, Any]:
@@ -1041,7 +1046,7 @@ def _load_context_config() -> Optional[ContextConfig]:
             contexts=contexts,
         )
     except Exception as e:
-        console.print(f"[yellow]Warning: Could not load config.yaml: {e}[/yellow]")
+        console.print(f"[yellow]Warning: Could not load config.yaml: {escape(str(e))}[/yellow]")
         return None
 
 
@@ -1070,7 +1075,7 @@ def save_context_config(cfg: ContextConfig) -> bool:
             yaml.dump(raw, default_flow_style=False, sort_keys=False),
         )
     except Exception as e:
-        console.print(f"[red]Error saving config.yaml: {e}[/red]")
+        console.print(f"[red]Error saving config.yaml: {escape(str(e))}[/red]")
         return False
     return True
 
@@ -1178,8 +1183,8 @@ def resolve_context(
                 yaml.safe_dump({"database": inherited_db}, f)
 
         console.print(
-            f"[dim]Auto-initialized per-repo context at {local_cgc} "
-            f"(Database: {inherited_db})[/dim]"
+            f"[dim]Auto-initialized per-repo context at {escape(str(local_cgc))} "
+            f"(Database: {escape(str(inherited_db))})[/dim]"
         )
 
     if local_cgc is not None:
@@ -1295,7 +1300,7 @@ def create_context(
     if cfg is None:
         return False
     if name in cfg.contexts:
-        console.print(f"[yellow]Context '{name}' already exists.[/yellow]")
+        console.print(f"[yellow]Context '{escape(str(name))}' already exists.[/yellow]")
         return False
 
     resolved_db_path = db_path or _default_db_path(name, database)
@@ -1313,13 +1318,13 @@ def create_context(
             _prepare_context_directory(Path(resolved_db_path).parent, rollback)
             _prepare_context_directory(Path(cgcignore).parent, rollback)
         except OSError as e:
-            console.print(f"[red]Error creating context directories: {e}[/red]")
+            console.print(f"[red]Error creating context directories: {escape(str(e))}[/red]")
             return False
         if not save_context_config(cfg):
             return False
         rollback.pop_all()
-    console.print(f"[green]✅ Created context '{name}' (DB: {database})[/green]")
-    console.print(f"   [dim]DB path: {resolved_db_path}[/dim]")
+    console.print(f"[green]✅ Created context '{escape(str(name))}' (DB: {escape(str(database))})[/green]")
+    console.print(f"   [dim]DB path: {escape(str(resolved_db_path))}[/dim]")
     return True
 
 
@@ -1329,14 +1334,14 @@ def delete_context(name: str) -> bool:
     if cfg is None:
         return False
     if name not in cfg.contexts:
-        console.print(f"[red]Context '{name}' not found.[/red]")
+        console.print(f"[red]Context '{escape(str(name))}' not found.[/red]")
         return False
     del cfg.contexts[name]
     if cfg.default_context == name:
         cfg.default_context = ""
     if not save_context_config(cfg):
         return False
-    console.print(f"[green]✅ Deleted context '{name}'[/green]")
+    console.print(f"[green]✅ Deleted context '{escape(str(name))}'[/green]")
     console.print("[dim]Note: DB files were NOT deleted. Remove manually if needed.[/dim]")
     return True
 
@@ -1354,7 +1359,7 @@ def register_repo_in_context(context_name: str, repo_path: str, auto_create: boo
     ctx = cfg.contexts.get(context_name)
     if ctx is None:
         if not auto_create:
-            console.print(f"[red]Context '{context_name}' not found. Create it first with 'cgc context create {context_name}'.[/red]")
+            console.print(f"[red]Context '{escape(str(context_name))}' not found. Create it first with 'cgc context create {escape(str(context_name))}'.[/red]")
             return False
         if not create_context(context_name):
             return False
@@ -1374,7 +1379,7 @@ def register_repo_in_context(context_name: str, repo_path: str, auto_create: boo
 def set_context_mode(mode: str) -> bool:
     """Set the global CGC mode. Returns True on success."""
     if mode not in VALID_MODES:
-        console.print(f"[red]Invalid mode '{mode}'. Must be one of: {', '.join(VALID_MODES)}[/red]")
+        console.print(f"[red]Invalid mode '{escape(str(mode))}'. Must be one of: {', '.join(VALID_MODES)}[/red]")
         return False
     cfg = _load_context_config()
     if cfg is None:
@@ -1382,7 +1387,7 @@ def set_context_mode(mode: str) -> bool:
     cfg.mode = mode
     if not save_context_config(cfg):
         return False
-    console.print(f"[green]✅ Mode set to '{mode}'[/green]")
+    console.print(f"[green]✅ Mode set to '{escape(str(mode))}'[/green]")
     return True
 
 
@@ -1392,12 +1397,12 @@ def set_default_context(name: str) -> bool:
     if cfg is None:
         return False
     if name and name not in cfg.contexts:
-        console.print(f"[red]Context '{name}' not found. Create it first.[/red]")
+        console.print(f"[red]Context '{escape(str(name))}' not found. Create it first.[/red]")
         return False
     cfg.default_context = name
     if not save_context_config(cfg):
         return False
-    console.print(f"[green]✅ Default context set to '{name}'[/green]")
+    console.print(f"[green]✅ Default context set to '{escape(str(name))}'[/green]")
     return True
 
 
@@ -1506,7 +1511,7 @@ def _save_workspace_mappings(mappings: Dict[str, Dict[str, str]]) -> None:
             yaml.dump(raw, default_flow_style=False, sort_keys=False),
         )
     except Exception as e:
-        console.print(f"[red]Error saving workspace mappings: {e}[/red]")
+        console.print(f"[red]Error saving workspace mappings: {escape(str(e))}[/red]")
 
 
 def get_workspace_mapping(cwd: Path) -> Optional[Dict[str, str]]:
