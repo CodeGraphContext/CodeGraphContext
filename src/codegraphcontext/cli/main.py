@@ -12,6 +12,7 @@ Commands:
 import sys
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 from rich import box
 from typing import Optional
@@ -163,7 +164,7 @@ def mcp_start():
         raise typer.Exit(code=1) from e
     except ValueError as e:
         # This typically happens if credentials are still not found after all checks.
-        console.print(f"[bold red]Configuration Error:[/bold red] {e}")
+        console.print(f"[bold red]Configuration Error:[/bold red] {escape(str(e))}")
         console.print("Please run `cgc neo4j setup` or select an embedded backend with `cgc config db`.")
         raise typer.Exit(code=1) from e
     except KeyboardInterrupt:
@@ -194,16 +195,16 @@ def mcp_tools():
         table.add_column("Description")
 
         for tool in sorted(tools, key=lambda t: t['name']):
-            table.add_row(tool['name'], tool['description'])
+            table.add_row(escape(str(tool['name'])), escape(str(tool['description'])))
 
         console.print(table)
 
     except ValueError as e:
-        console.print(f"[bold red]Error loading tools:[/bold red] {e}")
+        console.print(f"[bold red]Error loading tools:[/bold red] {escape(str(e))}")
         console.print("Please ensure your database is configured correctly.")
         raise typer.Exit(code=1) from e
     except Exception as e:
-        console.print(f"[bold red]An unexpected error occurred:[/bold red] {e}")
+        console.print(f"[bold red]An unexpected error occurred:[/bold red] {escape(str(e))}")
         raise typer.Exit(code=1) from e
 
 # Abbreviation for mcp setup
@@ -379,7 +380,7 @@ def _load_credentials(cli_context_flag: Optional[str] = None):
                 server_env = normalized_env
             _append_source("mcp.json", server_env)
         except Exception as e:
-            console.print(f"[yellow]Warning: Could not load mcp.json: {e}[/yellow]")
+            console.print(f"[yellow]Warning: Could not load mcp.json: {escape(str(e))}[/yellow]")
     
     # 3. Global .env file (user defaults)
     global_env_path = Path.home() / ".codegraphcontext" / ".env"
@@ -388,7 +389,7 @@ def _load_credentials(cli_context_flag: Optional[str] = None):
             with open(global_env_path, "r", encoding="utf-8", errors="replace") as f:
                 _append_source(str(global_env_path), dotenv_values(stream=f))
         except Exception as e:
-            console.print(f"[yellow]Warning: Could not load global .env: {e}[/yellow]")
+            console.print(f"[yellow]Warning: Could not load global .env: {escape(str(e))}[/yellow]")
     
     # 2. Local project .env (only when cwd is under HOME, or CGC_LOAD_PROJECT_ENV=1)
     if config_manager.should_apply_project_dotenv():
@@ -398,7 +399,7 @@ def _load_credentials(cli_context_flag: Optional[str] = None):
                 with open(local_dot_env, "r", encoding="utf-8", errors="replace") as f:
                     _append_source(str(local_dot_env), dotenv_values(stream=f))
         except Exception as e:
-            console.print(f"[yellow]Warning: Could not load .env from current directory: {e}[/yellow]")
+            console.print(f"[yellow]Warning: Could not load .env from current directory: {escape(str(e))}[/yellow]")
 
         # <cwd>/.codegraphcontext/.env only (overrides global when distinct)
         try:
@@ -409,7 +410,7 @@ def _load_credentials(cli_context_flag: Optional[str] = None):
                     _append_source(str(local_cgc_env), vals)
         except Exception as e:
             console.print(
-                f"[yellow]Warning: Could not load .codegraphcontext/.env at cwd: {e}[/yellow]"
+                f"[yellow]Warning: Could not load .codegraphcontext/.env at cwd: {escape(str(e))}[/yellow]"
             )
     
     # Merge all configs with proper precedence (later sources override earlier ones)
@@ -433,9 +434,9 @@ def _load_credentials(cli_context_flag: Optional[str] = None):
     # Report what was loaded
     if config_source_names:
         if len(config_source_names) == 1:
-            console.print(f"[dim]Loaded configuration from: {config_source_names[-1]}[/dim]")
+            console.print(f"[dim]Loaded configuration from: {escape(config_source_names[-1])}[/dim]")
         else:
-            console.print(f"[dim]Loaded configuration from: {', '.join(config_source_names)}[/dim]")
+            console.print(f"[dim]Loaded configuration from: {escape(', '.join(config_source_names))}[/dim]")
     else:
         console.print("[yellow]No configuration file found. Using defaults.[/yellow]")
 
@@ -447,7 +448,7 @@ def _load_credentials(cli_context_flag: Optional[str] = None):
         winners = "environment" if "DEFAULT_DATABASE" in runtime_env else key_source_map.get("DEFAULT_DATABASE", "defaults")
         console.print(
             "[dim]DEFAULT_DATABASE defined in multiple sources: "
-            f"{', '.join(default_db_sources)}; using: {winners}[/dim]"
+            f"{escape(', '.join(default_db_sources))}; using: {escape(str(winners))}[/dim]"
         )
     
     
@@ -617,16 +618,16 @@ def config_db(backend: str = typer.Argument(..., help=config_manager.DATABASE_CL
     """
     backend = backend.lower()
     if backend not in config_manager.SUPPORTED_DATABASES:
-        console.print(f"[bold red]Invalid backend: {backend}[/bold red]")
+        console.print(f"[bold red]Invalid backend: {escape(backend)}[/bold red]")
         console.print("Must be one of: " + ", ".join(config_manager.SUPPORTED_DATABASES))
         raise typer.Exit(code=1)
     
     updated = config_manager.set_config_value("DEFAULT_DATABASE", backend)
     if not updated:
-        console.print(f"[bold red]Failed to switch default database to {backend}[/bold red]")
+        console.print(f"[bold red]Failed to switch default database to {escape(backend)}[/bold red]")
         raise typer.Exit(code=1)
 
-    console.print(f"[green]✔ Default database switched to {backend}[/green]")
+    console.print(f"[green]✔ Default database switched to {escape(backend)}[/green]")
 
 # ============================================================================
 # PROMPT COMMAND GROUP - Custom LLM Prompts
@@ -655,7 +656,7 @@ def prompt_add(
         if not success:
             raise typer.Exit(code=1)
     except Exception as e:
-        console.print(f"[red]Error adding prompt file: {e}[/red]")
+        console.print(f"[red]Error adding prompt file: {escape(str(e))}[/red]")
         raise typer.Exit(code=1)
 
 @prompt_app.command("list")
@@ -689,15 +690,15 @@ def prompt_list():
                 prompt_file = project_root / prompt_file
             
             status = "✅ Found" if prompt_file.exists() else "⚠️ Missing"
-            table.add_row(str(i), prompt_path, status)
+            table.add_row(str(i), escape(str(prompt_path)), status)
         
         console.print(table)
         
         config_file = project_config.get_project_config_file()
-        console.print(f"\n[dim]Config: {config_file}[/dim]")
+        console.print(f"\n[dim]Config: {escape(str(config_file))}[/dim]")
         
     except Exception as e:
-        console.print(f"[red]Error listing prompt files: {e}[/red]")
+        console.print(f"[red]Error listing prompt files: {escape(str(e))}[/red]")
         raise typer.Exit(code=1)
 
 @prompt_app.command("remove")
@@ -718,7 +719,7 @@ def prompt_remove(
         if not success:
             raise typer.Exit(code=1)
     except Exception as e:
-        console.print(f"[red]Error removing prompt file: {e}[/red]")
+        console.print(f"[red]Error removing prompt file: {escape(str(e))}[/red]")
         raise typer.Exit(code=1)
 
 # ============================================================================
@@ -806,9 +807,9 @@ def bundle_export(
         output_path = Path(output)
         repo_path = Path(repo).resolve() if repo else None
         
-        console.print(f"[cyan]Exporting graph to {output_path}...[/cyan]")
+        console.print(f"[cyan]Exporting graph to {escape(str(output_path))}...[/cyan]")
         if repo_path:
-            console.print(f"[dim]Repository: {repo_path}[/dim]")
+            console.print(f"[dim]Repository: {escape(str(repo_path))}[/dim]")
         else:
             console.print("[dim]Exporting all repositories[/dim]")
         
@@ -830,9 +831,9 @@ def bundle_export(
         )
         
         if success:
-            console.print(f"[bold green]{message}[/bold green]")
+            console.print(f"[bold green]{escape(str(message))}[/bold green]")
         else:
-            console.print(f"[bold red]Export failed: {message}[/bold red]")
+            console.print(f"[bold red]Export failed: {escape(str(message))}[/bold red]")
             raise typer.Exit(code=1)
     
     finally:
@@ -888,13 +889,13 @@ def bundle_import(
         bundle_path = Path(bundle_file)
         
         if not bundle_path.exists():
-            console.print(f"[bold red]Bundle file not found: {bundle_path}[/bold red]")
+            console.print(f"[bold red]Bundle file not found: {escape(str(bundle_path))}[/bold red]")
             raise typer.Exit(code=1)
         
         if not _confirm_bundle_clear(clear, yes):
             return
         
-        console.print(f"[cyan]Importing bundle from {bundle_path}...[/cyan]")
+        console.print(f"[cyan]Importing bundle from {escape(str(bundle_path))}...[/cyan]")
         
         bundle = CGCBundle(db_manager)
         success, message = bundle.import_from_bundle(
@@ -905,9 +906,9 @@ def bundle_import(
         )
         
         if success:
-            console.print(f"[bold green]{message}[/bold green]")
+            console.print(f"[bold green]{escape(str(message))}[/bold green]")
         else:
-            console.print(f"[bold red]Import failed: {message}[/bold red]")
+            console.print(f"[bold red]Import failed: {escape(str(message))}[/bold red]")
             raise typer.Exit(code=1)
     
     finally:
@@ -925,9 +926,9 @@ def bundle_verify(
     bundle = CGCBundle(None)
     success, message = bundle.verify_bundle(Path(bundle_file), password=password, verify_key=verify_key)
     if success:
-        console.print(f"[bold green]Bundle verified:[/bold green] {message}")
+        console.print(f"[bold green]Bundle verified:[/bold green] {escape(str(message))}")
     else:
-        console.print(f"[bold red]Bundle verification failed:[/bold red] {message}")
+        console.print(f"[bold red]Bundle verification failed:[/bold red] {escape(str(message))}")
         raise typer.Exit(code=1)
 
 
@@ -944,7 +945,7 @@ def bundle_inspect(
     bundle = CGCBundle(None)
     success, info = bundle.inspect_bundle(Path(bundle_file), password=password, verify_key=verify_key)
     if not success:
-        console.print(f"[bold red]Inspect failed:[/bold red] {info.get('error', 'unknown error')}")
+        console.print(f"[bold red]Inspect failed:[/bold red] {escape(str(info.get('error', 'unknown error')))}")
         raise typer.Exit(code=1)
     if json_output:
         console.print_json(data=info)
@@ -953,13 +954,13 @@ def bundle_inspect(
     metadata = info.get("metadata", {})
     stats = info.get("stats", {})
     graph_metrics = metadata.get("graph_metrics", {})
-    table = Table(title=f"Bundle: {Path(bundle_file).name}", show_header=False)
+    table = Table(title=f"Bundle: {escape(Path(bundle_file).name)}", show_header=False)
     table.add_column("Field", style="cyan")
     table.add_column("Value", overflow="fold")
-    table.add_row("Repository", str(metadata.get("repo", "unknown")))
-    table.add_row("Name", str(metadata.get("name", Path(bundle_file).name)))
-    table.add_row("Format", str(metadata.get("format_version", metadata.get("cgc_version", "unknown"))))
-    table.add_row("Exported", str(metadata.get("exported_at", "unknown")))
+    table.add_row("Repository", escape(str(metadata.get("repo", "unknown"))))
+    table.add_row("Name", escape(str(metadata.get("name", Path(bundle_file).name))))
+    table.add_row("Format", escape(str(metadata.get("format_version", metadata.get("cgc_version", "unknown")))))
+    table.add_row("Exported", escape(str(metadata.get("exported_at", "unknown"))))
     table.add_row("Nodes", str(graph_metrics.get("total_nodes", stats.get("node_count", "unknown"))))
     table.add_row("Edges", str(graph_metrics.get("total_edges", stats.get("edge_count", "unknown"))))
     table.add_row("Encrypted", "yes" if info.get("encrypted") else "no")
