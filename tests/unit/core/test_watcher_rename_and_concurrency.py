@@ -6,6 +6,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
+
 from codegraphcontext.core import watcher as watcher_mod
 from codegraphcontext.core.watcher import RepositoryEventHandler
 
@@ -65,7 +67,6 @@ def test_on_deleted_and_on_moved_skip_non_code_files(tmp_path):
     seen = []
     handler._debounce = lambda path, action: seen.append(path)
 
-    handler.on_deleted(SimpleNamespace(is_directory=False, src_path=str(tmp_path / "app.log")))
     handler.on_moved(SimpleNamespace(
         is_directory=False,
         src_path=str(tmp_path / "build.tmp"),
@@ -75,6 +76,59 @@ def test_on_deleted_and_on_moved_skip_non_code_files(tmp_path):
 
     handler.on_deleted(SimpleNamespace(is_directory=False, src_path=str(tmp_path / "gone.py")))
     assert seen == [str(tmp_path / "gone.py")]
+
+
+def _deleted(handler, path, is_directory):
+    """Deliver a delete event and run what it queued, without the debounce delay."""
+    updated = []
+    pending = []
+    handler._debounce = lambda _path, action: pending.append(action)
+    handler._handle_modification = updated.append
+    handler.on_deleted(SimpleNamespace(is_directory=is_directory, src_path=str(path)))
+    while pending:
+        pending.pop(0)()
+    return updated
+
+
+def test_deleting_a_non_code_file_updates_nothing(tmp_path):
+    handler = _handler(tmp_path)
+    handler.graph_builder.get_repo_file_paths.return_value = set()
+
+    assert _deleted(handler, tmp_path / "app.log", is_directory=False) == []
+
+
+@pytest.mark.parametrize("name", ["pkg", "My.Project", "chart.py"])
+@pytest.mark.parametrize("is_directory", [True, False])
+def test_removed_directory_updates_its_indexed_files(tmp_path, name, is_directory):
+    """Moving a directory out of the repo or to the trash is one event for the
+    directory and none for its files; Windows does not flag it as a directory."""
+    handler = _handler(tmp_path)
+    kept = tmp_path / name / "back_again.py"
+    kept.parent.mkdir()
+    kept.write_text("", encoding="utf-8")
+    gone = tmp_path / name / "sub" / "gone.py"
+    handler.graph_builder.get_repo_file_paths.return_value = {gone.as_posix(), kept.as_posix()}
+
+    updated = _deleted(handler, tmp_path / name, is_directory)
+
+    handler.graph_builder.get_repo_file_paths.assert_called_once_with(tmp_path / name)
+    assert str(gone) in updated
+    assert str(kept) not in updated
+
+
+def test_losing_the_repository_root_keeps_the_graph(tmp_path):
+    handler = _handler(tmp_path)
+    handler.graph_builder.get_repo_file_paths.return_value = {(tmp_path / "gone.py").as_posix()}
+
+    assert _deleted(handler, tmp_path, is_directory=True) == []
+
+
+def test_removed_ignored_directory_is_skipped(tmp_path):
+    handler = _handler(tmp_path)
+    handler._should_ignore = lambda path: True
+
+    assert _deleted(handler, tmp_path / "node_modules", is_directory=True) == []
+    handler.graph_builder.get_repo_file_paths.assert_not_called()
 
 
 def test_handle_removal_relinks_after_removing_the_stale_node(tmp_path):

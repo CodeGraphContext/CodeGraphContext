@@ -82,3 +82,42 @@ def test_watcher_applies_modify_create_and_delete(tmp_path: Path):
     finally:
         watcher.stop()
         manager.close_driver()
+
+
+def test_watcher_removes_files_of_a_directory_moved_out_of_the_repo(tmp_path: Path):
+    """`mv pkg ..` and moving a folder to the trash report only the folder."""
+    repo = tmp_path / "repo"
+    (repo / "pkg" / "sub").mkdir(parents=True)
+    (repo / "keep.py").write_text("def keep():\n    pass\n", encoding="utf-8")
+    (repo / "pkg" / "a.py").write_text("def one():\n    pass\n", encoding="utf-8")
+    (repo / "pkg" / "sub" / "b.py").write_text("def two():\n    pass\n", encoding="utf-8")
+
+    manager = KuzuDBManager(str(tmp_path / "db"))
+    driver = manager.get_driver()
+    gb = GraphBuilder(_DBM(driver), _JM(), asyncio.new_event_loop())
+    asyncio.new_event_loop().run_until_complete(
+        gb.build_graph_from_path_async(repo, is_dependency=False)
+    )
+
+    def names(label):
+        with driver.session() as s:
+            return sorted(
+                r["n"] for r in s.run(f"MATCH (x:{label}) RETURN x.name AS n").data()
+                if r["n"] != "<module>"
+            )
+
+    assert names("Function") == ["keep", "one", "two"]
+
+    watcher = CodeWatcher(gb)
+    watcher.watch_directory(str(repo), perform_initial_scan=False)
+    watcher.start()
+    try:
+        (repo / "pkg").rename(tmp_path / "moved-out")
+        assert _wait_until(lambda: names("Function") == ["keep"]), (
+            f"files of the moved directory are still in the graph: {names('Function')}"
+        )
+        assert _wait_until(lambda: names("File") == ["keep.py"]), names("File")
+        assert names("Directory") == []
+    finally:
+        watcher.stop()
+        manager.close_driver()
