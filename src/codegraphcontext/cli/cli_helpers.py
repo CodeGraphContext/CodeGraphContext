@@ -12,6 +12,7 @@ from typing import Optional, List, Dict, Any
 import typer
 from rich import box
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 from rich.progress import (
     Progress,
@@ -79,7 +80,7 @@ def _print_call_resolution_diagnostics(graph_builder: GraphBuilder, limit: int =
         f"{reason}={count}" for reason, count in reason_counts.most_common()
     )
     console.print(
-        f"[yellow]Skipped {len(diagnostics)} unresolved call relationship(s): {summary}[/yellow]"
+        f"[yellow]Skipped {len(diagnostics)} unresolved call relationship(s): {escape(summary)}[/yellow]"
     )
     table = Table(show_header=True, header_style="bold magenta")
     table.add_column("Call", style="cyan", overflow="fold")
@@ -164,7 +165,7 @@ def _print_index_execution_summary(graph_builder: GraphBuilder) -> None:
     # Always-visible warnings (#1597): these describe an explicitly enabled
     # feature that did NOT run — they must not depend on the log level.
     for warning in summary.get("warnings", []):
-        console.print(f"[bold yellow]⚠ {warning}[/bold yellow]")
+        console.print(f"[bold yellow]⚠ {escape(str(warning))}[/bold yellow]")
 
 
 def _initialize_services(
@@ -181,14 +182,14 @@ def _initialize_services(
     try:
         ctx = resolve_context(cli_context_flag, cwd=cwd, require_valid_config=require_valid_config)
     except ContextConfigError as exc:
-        console.print(f"[bold red]Error:[/bold red] {exc}")
+        console.print(f"[bold red]Error:[/bold red] {escape(str(exc))}")
         raise typer.Exit(code=1)
     
     # Let the user know what context we're operating in
     if ctx.mode == "named":
-        console.print(f"[cyan]Context:[/cyan] {ctx.context_name} (Database: {ctx.database})")
+        console.print(f"[cyan]Context:[/cyan] {escape(str(ctx.context_name))} (Database: {escape(str(ctx.database))})")
     elif ctx.mode == "per-repo":
-        console.print(f"[cyan]Context:[/cyan] Per-repo local mode (Database: {ctx.database})")
+        console.print(f"[cyan]Context:[/cyan] Per-repo local mode (Database: {escape(str(ctx.database))})")
     else:
         # Default global mode — silent to keep CLI clean for existing users
         pass
@@ -212,7 +213,7 @@ def _initialize_services(
             # A new CLI invocation opens a fresh native read-only snapshot.
             db_manager.read_only = read_only or _read_only_cli.get()
     except ValueError as e:
-        console.print(f"[bold red]Database Configuration Error:[/bold red] {e}")
+        console.print(f"[bold red]Database Configuration Error:[/bold red] {escape(str(e))}")
         _fail_services_init()
 
     try:
@@ -223,7 +224,7 @@ def _initialize_services(
         if isinstance(e, FalkorDBUnavailableError):
             from ..core import mark_falkordb_unavailable
             mark_falkordb_unavailable()
-            console.print(f"[yellow]⚠ FalkorDB Lite is not functional in this environment: {e}[/yellow]")
+            console.print(f"[yellow]⚠ FalkorDB Lite is not functional in this environment: {escape(str(e))}[/yellow]")
             console.print("[cyan]Falling back to KùzuDB for a reliable experience...[/cyan]")
             
             # Close the broken driver/socket
@@ -240,7 +241,7 @@ def _initialize_services(
                 db_manager.get_driver()
                 console.print("[green]✓[/green] Successfully switched to KùzuDB fallback")
             except Exception as kuzu_e:
-                console.print(f"[bold red]Critical Error:[/bold red] Both FalkorDB and KùzuDB failed: {kuzu_e}")
+                console.print(f"[bold red]Critical Error:[/bold red] Both FalkorDB and KùzuDB failed: {escape(str(kuzu_e))}")
                 _fail_services_init()
         else:
             selected_db = (
@@ -251,7 +252,7 @@ def _initialize_services(
             ).lower()
 
             if isinstance(e, Neo4jConnectionError):
-                console.print(f"[bold red]{e}[/bold red]")
+                console.print(f"[bold red]{escape(str(e))}[/bold red]")
                 allow_fallback = os.environ.get("CGC_ALLOW_NEO4J_FALLBACK", "false").lower() in {"1", "true", "yes", "on"}
 
                 if selected_db == "neo4j" and allow_fallback:
@@ -262,14 +263,14 @@ def _initialize_services(
                         db_manager.get_driver()
                         console.print("[green]✓[/green] Successfully switched to KuzuDB fallback")
                     except Exception as kuzu_e:
-                        console.print(f"[bold red]Critical Error:[/bold red] Neo4j failed and KuzuDB fallback failed: {kuzu_e}")
+                        console.print(f"[bold red]Critical Error:[/bold red] Neo4j failed and KuzuDB fallback failed: {escape(str(kuzu_e))}")
                         _fail_services_init()
                 else:
                     if selected_db == "neo4j":
                         console.print("[yellow]Tip:[/yellow] To continue without Neo4j, rerun with --db kuzudb")
                     _fail_services_init()
             else:
-                console.print(f"[bold red]Database Connection Error:[/bold red] {e}")
+                console.print(f"[bold red]Database Connection Error:[/bold red] {escape(str(e))}")
                 if "Could not set lock on file" in str(e):
                     console.print(
                         "[yellow]Another CGC process already has this embedded database open. "
@@ -373,7 +374,7 @@ def _initialize_index_services(path_obj: Path, context: Optional[str]) -> tuple[
     db_manager, _, _, ctx = services
 
     if not path_obj.exists():
-        console.print(f"[red]Error: Path does not exist: {path_obj}[/red]")
+        console.print(f"[red]Error: Path does not exist: {escape(str(path_obj))}[/red]")
         db_manager.close_driver()
         raise typer.Exit(code=1)
 
@@ -414,12 +415,12 @@ def index_helper(path: str, context: Optional[str] = None, no_progress: bool = F
                     expected = graph_builder.estimate_processing_time(path_obj, cgcignore_path=ctx.cgcignore_path) if path_obj.is_dir() else None
                     expected_file_count = expected[0] if expected else None
                     if expected_file_count is None or file_count >= expected_file_count:
-                        console.print(f"[yellow]Repository '{path}' is already indexed with {file_count} files. Skipping.[/yellow]")
+                        console.print(f"[yellow]Repository '{escape(str(path))}' is already indexed with {file_count} files. Skipping.[/yellow]")
                         console.print("[dim]💡 Tip: Use 'cgc index --force' to re-index[/dim]")
                         db_manager.close_driver()
                         return
                     console.print(
-                        f"[yellow]Repository '{path}' has only {file_count} of {expected_file_count} files indexed. Continuing.[/yellow]"
+                        f"[yellow]Repository '{escape(str(path))}' has only {file_count} of {expected_file_count} files indexed. Continuing.[/yellow]"
                     )
                     # Name the gap: without this, a pipeline that can never
                     # produce nodes for some files loops on the message above
@@ -444,15 +445,15 @@ def index_helper(path: str, context: Optional[str] = None, no_progress: bool = F
                         if missing:
                             shown = ", ".join(Path(m).name for m in missing[:5])
                             more = f" (+{len(missing) - 5} more)" if len(missing) > 5 else ""
-                            console.print(f"[dim]Missing: {shown}{more}[/dim]")
+                            console.print(f"[dim]Missing: {escape(shown)}{more}[/dim]")
                     except Exception:
                         pass
                 else:
-                    console.print(f"[yellow]Repository '{path}' exists but has no files (likely interrupted). Re-indexing...[/yellow]")
+                    console.print(f"[yellow]Repository '{escape(str(path))}' exists but has no files (likely interrupted). Re-indexing...[/yellow]")
         except Exception as e:
-            console.print(f"[yellow]Warning: Could not check file count: {e}. Proceeding with indexing...[/yellow]")
+            console.print(f"[yellow]Warning: Could not check file count: {escape(str(e))}. Proceeding with indexing...[/yellow]")
 
-    console.print(f"Starting indexing for: {path_obj}")
+    console.print(f"Starting indexing for: {path_obj}", markup=False)
 
     try:
         asyncio.run(_run_index_with_progress(graph_builder, path_obj, is_dependency=False, cgcignore_path=ctx.cgcignore_path, disable_progress=no_progress))
@@ -460,7 +461,7 @@ def index_helper(path: str, context: Optional[str] = None, no_progress: bool = F
         elapsed = time_end - time_start
         _print_call_resolution_diagnostics(graph_builder)
         _print_index_execution_summary(graph_builder)
-        console.print(f"[green]Successfully finished indexing: {path_obj} in {elapsed:.2f} seconds[/green]")
+        console.print(f"[green]Successfully finished indexing: {escape(str(path_obj))} in {elapsed:.2f} seconds[/green]")
         
         # Check if auto-watch is enabled
         try:
@@ -472,10 +473,10 @@ def index_helper(path: str, context: Optional[str] = None, no_progress: bool = F
                 watch_helper(path)  # This will block the terminal
                 return  # watch_helper handles its own cleanup
         except Exception as e:
-            console.print(f"[yellow]Warning: Could not check ENABLE_AUTO_WATCH: {e}[/yellow]")
+            console.print(f"[yellow]Warning: Could not check ENABLE_AUTO_WATCH: {escape(str(e))}[/yellow]")
             
     except Exception as e:
-        console.print(f"[bold red]An error occurred during indexing:[/bold red] {e}")
+        console.print(f"[bold red]An error occurred during indexing:[/bold red] {escape(str(e))}")
         raise typer.Exit(code=1)
     finally:
         db_manager.close_driver()
@@ -491,7 +492,7 @@ def add_package_helper(package_name: str, language: str, context: Optional[str] 
 
     package_path_str = get_local_package_path(package_name, language)
     if not package_path_str:
-        console.print(f"[red]Error: Could not find package '{package_name}' for language '{language}'.[/red]")
+        console.print(f"[red]Error: Could not find package '{escape(str(package_name))}' for language '{escape(str(language))}'.[/red]")
         db_manager.close_driver()
         raise typer.Exit(code=1)
 
@@ -499,19 +500,19 @@ def add_package_helper(package_name: str, language: str, context: Optional[str] 
     
     indexed_repos = code_finder.list_indexed_repositories()
     if any(repo.get("name") == package_name for repo in indexed_repos if repo.get("is_dependency")):
-        console.print(f"[yellow]Package '{package_name}' is already indexed. Skipping.[/yellow]")
+        console.print(f"[yellow]Package '{escape(str(package_name))}' is already indexed. Skipping.[/yellow]")
         db_manager.close_driver()
         return
 
-    console.print(f"Starting indexing for package '{package_name}' at: {package_path}")
+    console.print(f"Starting indexing for package '{package_name}' at: {package_path}", markup=False)
 
     try:
         asyncio.run(_run_index_with_progress(graph_builder, package_path, is_dependency=True, cgcignore_path=ctx.cgcignore_path))
         _print_call_resolution_diagnostics(graph_builder)
         _print_index_execution_summary(graph_builder)
-        console.print(f"[green]Successfully finished indexing package: {package_name}[/green]")
+        console.print(f"[green]Successfully finished indexing package: {escape(str(package_name))}[/green]")
     except Exception as e:
-        console.print(f"[bold red]An error occurred during package indexing:[/bold red] {e}")
+        console.print(f"[bold red]An error occurred during package indexing:[/bold red] {escape(str(e))}")
         raise typer.Exit(code=1)
     finally:
         db_manager.close_driver()
@@ -527,14 +528,14 @@ def _gateway_cli_read(operation, path, context):
     try:
         data = try_gateway_read(ctx, operation, path)
     except GatewayReadError as exc:
-        console.print(f"[bold red]Gateway read failed:[/bold red] {exc}")
+        console.print(f"[bold red]Gateway read failed:[/bold red] {escape(str(exc))}")
         raise typer.Exit(code=1) from exc
     if data is not None:
         console.print("[dim]Resolving context...[/dim]")
         if ctx.mode == "named":
-            console.print(f"[cyan]Context:[/cyan] {ctx.context_name} (Database: {ctx.database})")
+            console.print(f"[cyan]Context:[/cyan] {escape(str(ctx.context_name))} (Database: {escape(str(ctx.database))})")
         elif ctx.mode == "per-repo":
-            console.print(f"[cyan]Context:[/cyan] Per-repo local mode (Database: {ctx.database})")
+            console.print(f"[cyan]Context:[/cyan] Per-repo local mode (Database: {escape(str(ctx.database))})")
         console.print("[dim]Reading through local CGC Gateway...[/dim]")
     return data
 
@@ -566,7 +567,7 @@ def list_repos_helper(context: Optional[str] = None):
         
         console.print(table)
     except Exception as e:
-        console.print(f"[bold red]An error occurred:[/bold red] {e}")
+        console.print(f"[bold red]An error occurred:[/bold red] {escape(str(e))}")
     finally:
         if db_manager is not None:
             db_manager.close_driver()
@@ -604,7 +605,7 @@ def delete_selected_repository_helper(context: Optional[str] = None):
     except typer.Exit:
         raise
     except Exception as e:
-        console.print(f"[bold red]An error occurred:[/bold red] {e}")
+        console.print(f"[bold red]An error occurred:[/bold red] {escape(str(e))}")
         raise typer.Exit(code=1)
     finally:
         db_manager.close_driver()
@@ -620,16 +621,16 @@ def delete_helper(repo_path: str, context: Optional[str] = None):
     
     try:
         if graph_builder.delete_repository_from_graph(repo_path):
-            console.print(f"[green]Successfully deleted repository: {repo_path}[/green]")
+            console.print(f"[green]Successfully deleted repository: {escape(str(repo_path))}[/green]")
         else:
-            console.print(f"[yellow]Repository not found in graph: {repo_path}[/yellow]")
+            console.print(f"[yellow]Repository not found in graph: {escape(str(repo_path))}[/yellow]")
             console.print("[dim]Tip: Use 'cgc list' to see available repositories.[/dim]")
             raise typer.Exit(code=1)
     except typer.Exit:
         # Control flow, not an error — let it through so the exit code survives.
         raise
     except Exception as e:
-        console.print(f"[bold red]An error occurred:[/bold red] {e}")
+        console.print(f"[bold red]An error occurred:[/bold red] {escape(str(e))}")
         raise typer.Exit(code=1)
     finally:
         db_manager.close_driver()
@@ -651,13 +652,13 @@ def _print_query_exception(e: Exception, query: str) -> None:
         msg = getattr(e, "message", None) or str(e)
         console.print(f"[bold red]Query Error ({error_type}):[/bold red]")
         if code:
-            console.print(f"  [yellow]Code:[/yellow] {code}")
-        console.print(f"  [yellow]Message:[/yellow] {msg}")
+            console.print(f"  [yellow]Code:[/yellow] {escape(str(code))}")
+        console.print(f"  [yellow]Message:[/yellow] {escape(str(msg))}")
 
     # FalkorDB: ResponseError / exceptions in falkordb or redis packages
     elif "falkordb" in error_module or "redis" in error_module:
         console.print(f"[bold red]Query Error ({error_type}):[/bold red]")
-        console.print(f"  [yellow]Database message:[/yellow] {e}")
+        console.print(f"  [yellow]Database message:[/yellow] {escape(str(e))}")
 
     # KuzuDB: RuntimeError from the kuzu extension
     # KuzuDB: RuntimeError from the kuzu extension or database_kuzu wrapper
@@ -665,17 +666,17 @@ def _print_query_exception(e: Exception, query: str) -> None:
         error_type == "RuntimeError" and "Parser exception" in str(e)
     ):
         console.print(f"[bold red]Query Error ({error_type}):[/bold red]")
-        console.print(f"  [yellow]Database message:[/yellow] {e}")
+        console.print(f"  [yellow]Database message:[/yellow] {escape(str(e))}")
 
     else:
         # Fallback: unknown backend — print type + message + traceback
         console.print(f"[bold red]An error occurred while executing query ({error_type}):[/bold red]")
-        console.print(f"  [yellow]Message:[/yellow] {e}")
+        console.print(f"  [yellow]Message:[/yellow] {escape(str(e))}")
         console.print("[dim]--- Traceback ---[/dim]")
-        console.print(f"[dim]{traceback.format_exc()}[/dim]")
+        console.print(f"[dim]{escape(traceback.format_exc())}[/dim]")
 
     console.print(f"\n[dim]Failed query:[/dim]")
-    console.print(f"[dim]  {query}[/dim]")
+    console.print(f"[dim]  {escape(str(query))}[/dim]")
 
 
 def cypher_helper(query: str, context: Optional[str] = None):
@@ -707,7 +708,7 @@ def cypher_helper(query: str, context: Optional[str] = None):
         with read_driver(db_manager, tool="execute_cypher_query").session(**session_kwargs) as session:
             result = session.run(query)
             records = [record.data() for record in result]
-            console.print(json.dumps(records, indent=2))
+            console.print(json.dumps(records, indent=2), markup=False)
     except Exception as e:
         _print_query_exception(e, query)
         db_manager.close_driver()
@@ -868,7 +869,7 @@ def _render_offline_visualization(
     graph_data = build_graph_data(list(nodes.values()), edges)
     path = open_in_browser(graph_data, title=title, output_path=output_path)
     console.print(
-        f"[green]Rendered {len(nodes)} nodes and {len(edges)} edges to[/green] {path}"
+        f"[green]Rendered {len(nodes)} nodes and {len(edges)} edges to[/green] {escape(str(path))}"
     )
 
 
@@ -919,10 +920,10 @@ def visualize_helper(
             else:
                 console.print("[bold red]Visualization assets not found.[/bold red]")
                 console.print("[dim]Checked paths:[/dim]")
-                console.print(f"  [dim]- {package_root / 'viz' / 'dist'}[/dim]")
-                console.print(f"  [dim]- {dev_static_dir}[/dim]")
-                console.print(f"  [dim]- {alt_dev_dir}[/dim]")
-                console.print(f"  [dim]- {cwd_static_dir}[/dim]")
+                console.print(f"  [dim]- {escape(str(package_root / 'viz' / 'dist'))}[/dim]")
+                console.print(f"  [dim]- {escape(str(dev_static_dir))}[/dim]")
+                console.print(f"  [dim]- {escape(str(alt_dev_dir))}[/dim]")
+                console.print(f"  [dim]- {escape(str(cwd_static_dir))}[/dim]")
                 console.print(
                     "[dim]If you installed from PyPI, upgrade after the next release "
                     "(wheels must bundle viz/dist). If you are developing from source, run:[/dim]"
@@ -946,7 +947,7 @@ def visualize_helper(
     index_html = static_dir / "index.html"
     if not index_html.is_file():
         console.print(
-            f"[bold red]Invalid visualization bundle:[/bold red] missing {index_html}"
+            f"[bold red]Invalid visualization bundle:[/bold red] missing {escape(str(index_html))}"
         )
         db_manager.close_driver()
         raise SystemExit(1)
@@ -962,8 +963,8 @@ def visualize_helper(
     query_string = urllib.parse.urlencode(params)
     visualization_url = f"{backend_url}/explore?{query_string}"
     
-    console.print(f"[green]Starting visualizer server on {backend_url}...[/green]")
-    console.print(f"[cyan]Opening Playground UI:[/cyan] {visualization_url}")
+    console.print(f"[green]Starting visualizer server on {escape(backend_url)}...[/green]")
+    console.print(f"[cyan]Opening Playground UI:[/cyan] {escape(visualization_url)}")
     
     # Open browser in a separate thread/process if possible, or just before starting server
     def open_browser():
@@ -978,7 +979,7 @@ def visualize_helper(
     try:
         run_server(host=host, port=port, static_dir=str(static_dir))
     except Exception as e:
-        console.print(f"[bold red]An error occurred while running the server:[/bold red] {e}")
+        console.print(f"[bold red]An error occurred while running the server:[/bold red] {escape(str(e))}")
         raise typer.Exit(code=1)
     finally:
         db_manager.close_driver()
@@ -995,16 +996,16 @@ def reindex_helper(path: str, context: Optional[str] = None, no_progress: bool =
     repo_exists = any_repo_matches_path(indexed_repos, path_obj)
 
     if repo_exists:
-        console.print(f"[yellow]Deleting existing index for: {path_obj}[/yellow]")
+        console.print(f"[yellow]Deleting existing index for: {escape(str(path_obj))}[/yellow]")
         try:
             graph_builder.delete_repository_from_graph(str(path_obj))
             console.print("[green]✓[/green] Deleted old index")
         except Exception as e:
-            console.print(f"[red]Error deleting old index: {e}[/red]")
+            console.print(f"[red]Error deleting old index: {escape(str(e))}[/red]")
             db_manager.close_driver()
             raise typer.Exit(code=1)
     
-    console.print(f"[cyan]Re-indexing: {path_obj}[/cyan]")
+    console.print(f"[cyan]Re-indexing: {escape(str(path_obj))}[/cyan]")
     
     try:
         asyncio.run(_run_index_with_progress(graph_builder, path_obj, is_dependency=False, cgcignore_path=ctx.cgcignore_path, disable_progress=no_progress))
@@ -1012,9 +1013,9 @@ def reindex_helper(path: str, context: Optional[str] = None, no_progress: bool =
         elapsed = time_end - time_start
         _print_call_resolution_diagnostics(graph_builder)
         _print_index_execution_summary(graph_builder)
-        console.print(f"[green]Successfully re-indexed: {path} in {elapsed:.2f} seconds[/green]")
+        console.print(f"[green]Successfully re-indexed: {escape(str(path))} in {elapsed:.2f} seconds[/green]")
     except Exception as e:
-        console.print(f"[bold red]An error occurred during re-indexing:[/bold red] {e}")
+        console.print(f"[bold red]An error occurred during re-indexing:[/bold red] {escape(str(e))}")
         raise typer.Exit(code=1)
     finally:
         db_manager.close_driver()
@@ -1086,7 +1087,7 @@ def clean_helper(context: Optional[str] = None):
             
         console.print("[green]✅ Database cleanup complete![/green]")
     except Exception as e:
-        console.print(f"[bold red]An error occurred during cleanup:[/bold red] {e}")
+        console.print(f"[bold red]An error occurred during cleanup:[/bold red] {escape(str(e))}")
     finally:
         db_manager.close_driver()
 
@@ -1106,13 +1107,13 @@ def stats_helper(path: str = None, context: Optional[str] = None):
 
     try:
         if path_obj:
-            console.print(f"[cyan]📊 Statistics for: {path_obj}[/cyan]\n")
+            console.print(f"[cyan]📊 Statistics for: {escape(str(path_obj))}[/cyan]\n")
         else:
             console.print("[cyan]📊 Overall Database Statistics[/cyan]\n")
         if data is None:
             data = repository_stats(db_manager, repo_path)
         if not data["found"]:
-            console.print(f"[red]Repository not found: {path_obj}[/red]")
+            console.print(f"[red]Repository not found: {escape(str(path_obj))}[/red]")
             return
         counts = data["counts"]
         if not counts:
@@ -1127,7 +1128,7 @@ def stats_helper(path: str = None, context: Optional[str] = None):
             table.add_row(label, str(count))
         console.print(table)
     except Exception as e:
-        console.print(f"[bold red]An error occurred:[/bold red] {e}")
+        console.print(f"[bold red]An error occurred:[/bold red] {escape(str(e))}")
     finally:
         if db_manager is not None:
             db_manager.close_driver()
@@ -1156,16 +1157,16 @@ def watch_helper(
     path_obj = Path(path).resolve()
 
     if not path_obj.exists():
-        console.print(f"[red]Error: Path does not exist: {path_obj}[/red]")
+        console.print(f"[red]Error: Path does not exist: {escape(str(path_obj))}[/red]")
         db_manager.close_driver()
         raise typer.Exit(code=1)
     
     if not path_obj.is_dir():
-        console.print(f"[red]Error: Path must be a directory: {path_obj}[/red]")
+        console.print(f"[red]Error: Path must be a directory: {escape(str(path_obj))}[/red]")
         db_manager.close_driver()
         raise typer.Exit(code=1)
 
-    console.print(f"[bold cyan]🔍 Watching {path_obj} for changes...[/bold cyan]")
+    console.print(f"[bold cyan]🔍 Watching {escape(str(path_obj))} for changes...[/bold cyan]")
     
     # Check if already indexed — use File node count as a robust fallback so a
     # transient empty result from list_indexed_repositories never triggers a
@@ -1250,7 +1251,7 @@ def watch_helper(
     except KeyboardInterrupt:
         console.print("\n[yellow]🛑 Stopping watcher...[/yellow]")
     except Exception as e:
-        console.print(f"[bold red]An error occurred:[/bold red] {e}")
+        console.print(f"[bold red]An error occurred:[/bold red] {escape(str(e))}")
     finally:
         watcher.stop()
         db_manager.close_driver()
