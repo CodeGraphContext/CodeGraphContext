@@ -3199,6 +3199,20 @@ def build_function_call_groups(
                         })
                     continue
 
+            if call_to_resolve.get("calls_local_value"):
+                # `run = fn; run()`: whatever the local holds, it is not the import or the
+                # function elsewhere that shares its name (#2061).
+                if diagnostics is not None:
+                    diagnostics.append({
+                        "reason": "local_value",
+                        "caller_name": context_name,
+                        "caller_file_path": caller_file_path,
+                        "line_number": call_line,
+                        "full_call_name": call_to_resolve.get("full_name"),
+                        "call_kind": call_to_resolve.get("call_kind", "call"),
+                    })
+                continue
+
             python_import_target = None
             if caller_lang == "python":
                 if py_targets is None:
