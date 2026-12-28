@@ -166,10 +166,21 @@ export function reviewMarkdown(report: PRReport, url: string, impact?: PRAnalysi
       `CGC indexed ${impact.filesIndexed} files at ${literal(commit)}. ${impact.partial ? "Partial analysis. " : ""}Static paths only. Tests were not run.`,
     ];
     const guide = impact.guide;
+    if (guide?.context) lines.push("",prose(guide.context.summary,350));
+    const question = guide?.edits[0]?.question ?? guide?.context?.question;
+    if (!impact.findings?.length && question) lines.push("", "**[Question from the diff]("+report.github+"/files)** · "+prose(question,260));
+    const comparison = impact.traitChanges?.[0];
+    if (comparison) {
+      lines.push("", "**Trait methods**", "",
+        "- Removed override · " + literal(bounded(comparison.removed.name,140)),
+        "- Unchanged · " + literal(bounded(comparison.retained.name,140)));
+      if (guide?.traitNote) lines.push("", prose(guide.traitNote,260));
+    }
     if (guide?.edits.length) {
       lines.push("", "**What changes**", "");
       for (const edit of guide.edits) {
         lines.push("- " + literal(bounded(edit.fn.name,110)) + " · " + prose(edit.explanation,260));
+        if (edit.testNote) lines.push("  " + prose(edit.testNote,240));
       }
     }
     if (guide?.path) {
@@ -184,7 +195,7 @@ export function reviewMarkdown(report: PRReport, url: string, impact?: PRAnalysi
       const testUrl = new URL(findingUrl(url), "https://cgc.codes");
       testUrl.searchParams.set("view","tests");
       lines.push("", "**[Test evidence](" + testUrl.href + ")**","",
-        edited.length + " edited · " + total("path") + " with paths · " + total("related") + " likely related · " + total("unresolved") + " unresolved",
+        edited.length + " edited test " + (edited.length === 1 ? "function" : "functions") + " · " + total("path") + " with paths · " + total("related") + " likely related · " + total("unresolved") + " unresolved",
         unchanged.length + " unchanged tests with paths at the PR head · " + removed.length + " removed", "");
       for (const item of edited.slice(0,5)) {
         const summary = item.kind === "related" ? "Likely related by identifier" : item.kind === "unresolved" ? "Unresolved" :

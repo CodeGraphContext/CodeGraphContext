@@ -41,7 +41,7 @@ export default async function handler(req: any, res: any) {
 
         // If repo is provided, check manifest for bundle
         if (repo) {
-            const hfRepo = process.env.HF_REGISTRY_REPO || 'codegraphcontext/bundles';
+            const hfRepo = process.env.HF_REGISTRY_REPO || 'codegraphcontext/registry';
             const manifestResponse = await fetch(
                 `https://huggingface.co/datasets/${hfRepo}/raw/main/manifest.json`
             );

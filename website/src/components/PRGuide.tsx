@@ -19,11 +19,15 @@ const long = "[overflow-wrap:anywhere]";
 const tone = {test:"text-emerald-300",regression:"text-amber-300",question:"text-violet-300"};
 
 function Status({analysis:a}: Pick<Props,"analysis">) {
+  const support = a.changed.filter(f=>f.isTest || f.testSupport).length;
+  const direct = new Set(a.paths.filter(p=>p.edges[0]?.from.isTest && p.edges.every(e=>!e.inferred)).map(p=>p.edges[0].from.id));
   return <div className="mb-3 text-xs leading-relaxed text-slate-400">
     <div className="flex flex-wrap justify-between gap-2">
       <span>{a.filesIndexed.toLocaleString()} files indexed · {a.changed.length} changed functions · {a.callers.length} unchanged callers · {a.tests.length} tests with a path</span>
       <span>Static analysis · Tests not run</span>
     </div>
+    {!!support && <p>{a.changed.length-support} production · {support} in tests or helpers</p>}
+    {a.tests.length > direct.size && <p>{a.tests.length-direct.size} {a.tests.length-direct.size === 1 ? "test has" : "tests have"} only inferred paths. A path to a function does not show which branch ran.</p>}
     {a.partial && <details className="mt-2 text-amber-200"><summary className="cursor-pointer">Partial analysis · Some paths may be missing</summary>
       {a.notes.map(n => <p key={n}>{n}</p>)}</details>}
   </div>;
@@ -42,7 +46,9 @@ function TestTotals({analysis:a}: Pick<Props,"analysis">) {
   const edited = a.testMap?.edited ?? [];
   const count = (kind:TestEvidence["kind"]) => edited.filter(t=>t.kind === kind).length;
   return <p className="mt-1 text-sm leading-relaxed text-slate-300">
-    {edited.length} edited · {count("path")} with paths · {count("related")} likely related · {count("unresolved")} unresolved
+    {edited.length} edited test {edited.length === 1 ? "function" : "functions"} · {count("path")} with paths · {count("related")} likely related · {count("unresolved")} unresolved
+    {a.notes.filter(note=>note.includes("unavailable at the PR head")).map(note=>
+      <span key={note} className="mt-1 block text-amber-200">{note}</span>)}
   </p>;
 }
 
@@ -58,18 +64,32 @@ export function PRGuide({analysis:a,report,inspect,review,tests}:Props & {
   const compare = a.paths.find(p => p.previous && p.edges.at(-1)?.to.id === edit?.fn.id &&
     !p.edges[0].from.isTest && p.edges[0].from.status === "unchanged") ?? (path?.previous ? path : undefined);
   const fn = a.changed.find(f=>!f.isTest) ?? a.changed[0];
+  const pair = a.traitChanges?.[0];
+  const context = a.guide?.context;
+  const evidence = context?.evidence;
+  const comments = !a.changed.length && !!a.commentOnly?.length && !!context;
+  const question = edit?.question ?? context?.question;
+  const questionSource = edit?.question ? sourceUrl(report,a,edit.fn,edit.line) : report.github+"/files";
   return <section aria-label="Review guide">
     <Status analysis={a}/>
     <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.7fr)_minmax(320px,1fr)]">
       <div className="grid min-w-0 gap-4">
         <div className={panel+" p-4 sm:p-5"}>
           <h2 className={title}><BookOpen size={17} className="text-violet-300"/>What changes</h2>
+          {context && <div className={"mt-3 text-sm leading-6 text-slate-200 "+long}>
+            <p>{context.summary}</p>
+            {evidence && <a className={source+" mt-2"} target="_blank" rel="noreferrer"
+              href={report.github+"/blob/"+report.meta.commit+"/"+evidence.file.split("/").map(encodeURIComponent).join("/")+"#L"+evidence.line}>
+              {evidence.file}:{evidence.line} · {evidence.text} ↗</a>}
+            {comments && <a className={link+" mt-3"} target="_blank" rel="noreferrer" href={report.github+"/files"}>Check the comments in the diff <ArrowUpRight size={15}/></a>}
+          </div>}
           {edit ? <>
             {edits.length>1 && <div className="mt-3 flex flex-wrap gap-2">
               {edits.map((entry,i)=><button key={entry.fn.id} aria-pressed={index===i} onClick={()=>setIndex(i)}
                 className="max-w-full break-all rounded-md border border-white/10 px-2.5 py-1.5 font-mono text-xs text-slate-300 hover:border-violet-400 aria-pressed:border-violet-400/60 aria-pressed:bg-violet-400/10 aria-pressed:text-violet-200">{entry.fn.name}</button>)}
             </div>}
             <p className={"mt-3 text-[15px] leading-relaxed text-slate-100 "+long}>{edit.explanation}</p>
+            {edit.testNote && <p className={"mt-2 text-sm leading-6 text-sky-200 "+long}>{edit.testNote}</p>}
             <div className="my-3 overflow-hidden rounded-lg border border-white/10 bg-[#0a101b] text-xs leading-relaxed">
               {edit.before && <div className="grid gap-1 bg-rose-400/[.08] px-3 py-2 text-rose-200 sm:grid-cols-[60px_minmax(0,1fr)]">
                 <span>Before</span><code className={long}>{edit.before}</code></div>}
@@ -77,12 +97,24 @@ export function PRGuide({analysis:a,report,inspect,review,tests}:Props & {
                 <span>{edit.before ? "After" : "Added"}</span><code className={long}>{edit.after}</code></div>
             </div>
             <a className={source} href={sourceUrl(report,a,edit.fn,edit.line)} target="_blank" rel="noreferrer">{edit.fn.file}:{edit.line}<ArrowUpRight size={14} className="shrink-0"/></a>
-          </> : <p className="mt-3 text-sm leading-6 text-slate-300">{fn ? <>
+          </> : !pair && !context && <p className="mt-3 text-sm leading-6 text-slate-300">{fn ? <>
             {fn.status === "deleted" ? "Review the removed function " : "Start with "}
             <a className={source} href={sourceUrl(report,a,fn)} target="_blank" rel="noreferrer">{fn.name}</a> in {fn.file}.
           </> : "Open Files to review this diff. No edits could be mapped to a function."}</p>}
+          {pair && <div className={"mt-3 text-sm leading-6 text-slate-200 "+long}>
+            <p>Two traits define <code>{pair.method}</code> on <code>{pair.type}</code>. Only one override was removed.</p>
+            <div className="my-3 grid gap-1 rounded-lg border border-white/10 bg-[#0a101b] p-3">
+              {[pair.removed, pair.retained].map(method => <a key={method.id}
+                className="grid gap-1 py-1 hover:underline sm:grid-cols-[100px_minmax(0,1fr)]"
+                href={sourceUrl(report,a,method)} target="_blank" rel="noreferrer">
+                {method === pair.removed ? <span className="text-rose-200">Removed</span> : <span className="text-blue-200">Unchanged</span>}
+                <code className="text-xs leading-6">{method.name} ↗</code>
+              </a>)}
+            </div>
+            {a.guide?.traitNote && <p>{a.guide.traitNote}</p>}
+          </div>}
         </div>
-        <div className={panel}>
+        {!comments && <div className={panel}>
           <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-4 sm:px-5">
             <h2 className={title}><Network size={17} className="text-blue-300"/>Suggested reading order</h2>
             <button className={link} onClick={()=>inspect(path)}>Blast radius <ArrowRight size={15}/></button>
@@ -109,28 +141,36 @@ export function PRGuide({analysis:a,report,inspect,review,tests}:Props & {
             </ol>
             <p className="mt-2 text-xs text-slate-400">{path.revision === "base" ? "Before PR" : "PR head"} · Static call order</p>
             {compare && <button onClick={()=>inspect(compare)} className={link+" mt-3 max-w-full break-all text-left"}>Compare {compare.edges[0].from.name} before and after <ArrowRight size={15}/></button>}
-          </div> : <p className="p-5 text-sm text-slate-400">CGC could not trace a caller. Start with the edited code and tests.</p>}
-        </div>
+          </div> : <p className="p-5 text-sm text-slate-400">
+            {evidence ? "Start with the changed scenario, then check its step definitions and the CI workflow." :
+              pair ? "Read the removed override in the PR diff. Compare the retained implementation with the test at the PR head." :
+              "CGC could not trace a caller. Start with the edited code and tests."}</p>}
+        </div>}
       </div>
       <div className="grid min-w-0 gap-4">
-        <div className={panel+" p-4 sm:p-5"}>
+        {!comments && <div className={panel+" p-4 sm:p-5"}>
           <h2 className={title}><FlaskConical size={17} className="text-emerald-300"/>Test evidence</h2>
           <TestTotals analysis={a}/>
           {items.slice(0,3).map(item=><button onClick={tests} key={item.test.id} className={"mt-3 block w-full rounded-lg border border-white/10 bg-[#0b111d] p-3 text-left hover:border-emerald-300/60 "+long}>
             <TestLabel item={item}/>
             <span className="mt-2 block font-mono text-xs leading-5 text-slate-200">{item.test.name}</span>
             {item.example && <code className="mt-2 block text-xs leading-5 text-blue-200">{item.example}</code>}
-            {item.assertion && <code className="mt-1 block text-xs leading-5 text-emerald-200">{item.assertion}</code>}
+            {item.assertion && <code className="mt-1 block whitespace-pre-wrap text-xs leading-5 text-emerald-200">{item.assertion}</code>}
           </button>)}
           <button className={link+" mt-4"} onClick={tests}>Explore test evidence <ArrowRight size={15}/></button>
-        </div>
+        </div>}
         <div className={panel+" p-4 sm:p-5"}>
           <h2 className={title}><GitPullRequest size={17} className="text-violet-300"/>What to review</h2>
           {findings.length ? findings.map(f=><button key={f.id} onClick={()=>review(f)} className={"group mt-3 flex w-full items-center gap-2 border-t border-white/10 pt-3 text-left "+long}>
             <span className="min-w-0 flex-1"><span className={"text-xs font-medium "+tone[f.kind]}>{findingLabels[f.kind]}</span>
               <span className="mt-1 block text-sm text-slate-100 group-hover:text-violet-200">{f.title}</span></span>
             <ChevronRight className="shrink-0 text-slate-400" size={15}/>
-          </button>) : <p className="mt-2 text-sm leading-relaxed text-slate-400">No matching review rule. Check the changed functions and any unresolved tests before drawing conclusions.</p>}
+          </button>) : question ? <a className={"mt-3 block text-sm leading-6 text-slate-100 hover:text-violet-200 "+long}
+            href={questionSource} target="_blank" rel="noreferrer">
+            <span className="block text-xs font-medium text-violet-300">Question from the diff ↗</span>{question}</a> :
+            <p className="mt-2 text-sm text-slate-400">{comments ? "Confirm the wording agrees with the documented behavior." :
+              pair ? "Compare the two trait contracts with the test expectations. A test at the PR head cannot call the removed override." :
+              "No matching review rule. Check the changed functions and any unresolved tests before drawing conclusions."}</p>}
         </div>
       </div>
     </div>
@@ -164,7 +204,7 @@ export function PRTests({analysis:a,report,inspect}:Props) {
         {item.path ? <>
           <Trace path={item.path} report={report} analysis={a} targetLine={item.targetLine}/>
           <button className={link} onClick={()=>inspect(item.path)}>Inspect in blast radius <ArrowRight size={15}/></button>
-        </> : item.target && <a href={sourceUrl(report,a,item.target,item.targetLine)} className={source} target="_blank" rel="noreferrer">Likely match · {item.target.name} · {item.target.file}:{item.targetLine} ↗</a>}
+        </> : item.target && <a href={sourceUrl(report,a,item.target,item.targetLine)} className={source} target="_blank" rel="noreferrer">Likely match · {item.target.revision === "base" && "Before PR · "}{item.target.name} · {item.target.file}:{item.targetLine} ↗</a>}
       </article>)}
       {limit < map.edited.length && <button className={link+" mt-3"} onClick={()=>setLimit(limit+20)}>More edited tests</button>}
       <details className="mt-4 border-t border-white/10 pt-4">

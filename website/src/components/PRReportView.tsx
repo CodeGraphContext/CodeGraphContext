@@ -248,7 +248,7 @@ export default function PRReportView({ data, onExplore }: { data: PRGraphData; o
           ? <code className="font-mono text-[0.93em] text-slate-200" key={i}>{chunk.slice(1,-1)}</code> : chunk)}</h1>
         <div className="flex flex-wrap gap-2">
           <a className={secondary} href={report.github} target="_blank" rel="noreferrer"><Github size={16} /> GitHub <ArrowUpRight size={14} /></a>
-          {!!files.length && <ShareReport report={report} analysis={!showFiles && impact?.changed.length ? impact : undefined} selected={review ? finding : undefined} section={view} />}
+          {!!files.length && <ShareReport report={report} analysis={!showFiles && (impact?.changed.length || impact?.guide?.context) ? impact : undefined} selected={review ? finding : undefined} section={view} />}
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-slate-400">

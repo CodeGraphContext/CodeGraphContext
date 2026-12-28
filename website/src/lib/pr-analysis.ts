@@ -1,6 +1,8 @@
 import { parseFilesIntoGraph } from "./parser";
 import { loadPRSources, PR_SOURCE } from "./pr-sources";
 import { analyzeImpact } from "./pr-impact";
+import { enrichDispatch } from "./pr-dispatch";
+import { enrichPHP } from "./pr-php-dispatch";
 import { buildTestMap } from "./pr-test-map";
 import { buildGuide } from "./pr-guide";
 import { buildFindings } from "./pr-findings";
@@ -37,6 +39,8 @@ export async function indexPullRequest(
     const graph = await parseFilesIntoGraph(files, (_, percent) => {
       if (percent >= 50 && percent < 90) progress(label + " · " + Math.round((percent - 50) * 2.5) + "%");
     }, { prAnalysis: true, indexVariables: false, maxNodes: 70000, maxEdges: 90000, signal });
+    enrichDispatch(graph, files);
+    enrichPHP(graph, files);
     if (graph.truncated || graph.files.length < files.length) {
       partial = true;
       notes.add("Some sources or links were skipped due to parsing or index limits.");
@@ -63,8 +67,8 @@ export async function indexPullRequest(
   };
   progress("Checking paths for review findings…");
   report.testMap = buildTestMap(data, report, sources);
-  report.findings = buildFindings(data, report, sources);
   report.guide = buildGuide(data, report, sources);
+  report.findings = buildFindings(data, report, sources);
   if (!report.partial) {
     if (cache.size >= 4) cache.delete(cache.keys().next().value);
     cache.set(key, report);
