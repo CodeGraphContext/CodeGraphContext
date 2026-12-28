@@ -230,3 +230,18 @@ test("an edited test without a resolved path does not produce a generic missing 
   assert.deepEqual(items.map(i=>i.kind),["question"]);
   assert.match(items[0].detail,/client/);
 });
+
+test("guide questions require a real edit and a continuous path to that exact function",()=>{
+  const file="routes.js";
+  const handler=fn("route",{file,line:1,end:1,status:"modified",revision:"head"});
+  const testCase=fn("test binding",{file:"test/route.js",isTest:true,status:"added",revision:"head"});
+  const after="install(opts.handler.bind(this))", before="install(opts.handler)";
+  const data={nodes:[{type:"File",file,gitDiff:"@@ -1 +1 @@\n-"+before+"\n+"+after}]};
+  const sources={head:[{path:file,content:after}],base:[{path:file,content:before}]};
+  const build=(paths,line=1)=>buildFindings(data,{paths,changed:[handler,testCase],
+    guide:{edits:[{fn:handler,line,question:"Which instance receives the callback?",explanation:"The callback is bound."}]}},sources);
+  const chain=path(testCase,handler);
+  assert.equal(build([chain])[0].path,chain);
+  assert.equal(build([]).length,0);
+  assert.equal(build([chain],2).length,0);
+});

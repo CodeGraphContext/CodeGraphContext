@@ -7,11 +7,15 @@ export interface GuideEdit {
   before?: string;
   after: string;
   explanation: string;
+  question?: string;
+  testNote?: string;
   path?: ImpactPath;
 }
 export interface ReviewGuide {
   edits: GuideEdit[];
   path?: ImpactPath;
+  traitNote?: string;
+  context?: { summary:string; question?:string; evidence?:{file:string;line:number;text:string} };
 }
 type Source = { path: string; content: string };
 type Block = { line: number; removed: string[]; added: string[] };
@@ -48,7 +52,7 @@ function explain(fn: ImpactFunction, block: Block) {
   const rows = block.added;
   const current = rows.filter(code).join(" ");
   const match = (pattern: RegExp) => rows.findIndex(s => code(s) && pattern.test(s));
-  const item = (index: number, explanation: string, score: number) => {
+  const item = (index: number, explanation: string, score: number, question?:string) => {
     const line = block.line + index;
     if (index < 0 || line < fn.line || line > (fn.end ?? fn.line)) return;
     let after = rows[index];
@@ -58,10 +62,51 @@ function explain(fn: ImpactFunction, block: Block) {
         if (/\)[:{]?\s*$/.test(continuation)) break;
       }
     }
-    const edit: GuideEdit = {fn, line, after: concise(after), explanation};
+    const edit: GuideEdit = {fn, line, after: concise(after), explanation, question};
     if (before.length) edit.before = concise(before[0]);
     return {score, edit};
   };
+  // Require the previous call with the same arguments before explaining
+  // a receiver change. Binding a new, unrelated callback is different.
+  if (/\.[cm]?[jt]sx?$/.test(fn.file)) {
+    const bound = /\b([\w$.]+)\.bind\(this\)/.exec(current);
+    if (bound && old === current.replace(bound[0],bound[1])) {
+      return item(match(/\.bind\(this\)/), bound[1]+" now keeps the registering instance as its receiver when invoked later as a standalone callback.",96,
+        "If two instances register the same callback, does each invocation see the correct instance?");
+    }
+  }
+  if (fn.file.endsWith(".cs")) {
+    const defaults = [...current.matchAll(/\b(\w+)\s*\?\?\s*([\w.]+)(?=\s*[,)]|\s*$)/g)];
+    if (defaults.length && old === current.replace(/\b(\w+)\s*\?\?\s*([\w.]+)(?=\s*[,)]|\s*$)/g,"$1")) {
+      const [a,b] = defaults;
+      return item(match(/\?\?/), "Explicit arguments take precedence. For null arguments, "+
+        defaults.map(d=>d[1]+" falls back to "+d[2]).join(" and ")+".",92,
+        b ? "If a caller overrides only "+b[1]+", does "+a[1]+" still use "+a[2]+"?" :
+          "Do both an explicit "+a[1]+" and the fallback "+a[2]+" reach the underlying call?");
+    }
+  }
+  if (fn.file.endsWith(".java")) {
+    const cause = /catch\s*\((\w+)\s+(\w+)\)\s*\{\s*if\s*\(\2\.getCause\(\) instanceof (\w+)\)\s*\{\s*throw \(\3\)\s*\2\.getCause\(\);/.exec(current);
+    if (cause && before.length === 1 && current.includes("throw "+cause[2]+";") && old.includes("=") &&
+        current.includes(old.slice(old.indexOf("=")))) {
+      return item(match(/catch\s*\(/), "When the wrapped operation fails with "+cause[1]+", the caller now receives its cause directly if it is an instance of "+cause[3]+". Other causes keep their wrapper.",95,
+        "Does the catch cover only the intended operation, leaving exceptions from later user code intact?");
+    }
+  }
+  if (fn.file.endsWith(".php") && /(\$\w+) instanceof \\?UnitEnum && !\1 instanceof \\?BackedEnum\).*\1->name\b/.test(current)) {
+    return item(match(/instanceof \\?UnitEnum/), "Enums without a backing value now use their case name. Backed enums skip this branch.",97,
+      "When an enum case name differs from its backing value, which one appears in the output?");
+  }
+  const fallback = /(?:^|\s)(\w+)\s*=\s*(\w+)\(([^()]*),\s*-1\);/.exec(old);
+  if (/\.(?:cpp|cc|hpp|h)$/.test(fn.file) && fallback && /parse|read|scan/.test(fallback[2]) &&
+      old.replace(/,\s*-1\);/,", max_value<int>());") === current) {
+    return item(match(/max_value<int>/), fallback[2]+" now uses the largest int as the fallback for "+fallback[1]+" instead of −1.",93,
+      "If parsing overflows, does the caller reject the fallback before using it as a valid "+fallback[1]+"?");
+  }
+  if (before.length === 1 && rows.length === 1 && /^[\w .,?!-]+$/.test(current) &&
+      current !== old && current.replace(/ /g,"") === old.replace(/ /g,"")) {
+    return item(0,"Only the spacing in this line changes. Check whether any test compares the exact output.",1);
+  }
   const parsed = match(/\burlsplit\(/);
   if (parsed >= 0 && /\.partition\(["']:["']\)/.test(old) && current.includes(".hostname")) {
     if (/\.hostname\s+or\s+["']/.test(current)) {
@@ -96,12 +141,46 @@ function explain(fn: ImpactFunction, block: Block) {
   return item(index, summary, branch >= 0 ? 12 : 4);
 }
 
+function contextFor(data: PRGraphData, analysis: PRAnalysis) {
+  const files = data.nodes.filter(f=>f.type === "File");
+  if (files.length && analysis.commentOnly?.length === files.length && !analysis.partial) {
+    const lint = files.some(f=>/^[+-]\s*(?:\/\/|#|\/\*)\s*(?:nolint|noqa|eslint-disable|pylint:)/im.test(f.gitDiff ?? ""));
+    return lint ? {summary:"Only lint comments changed. No executable lines changed, so there is no runtime call path to review.",
+      question:"Is the suppression limited to the intended rule and line?"} :
+      {summary:"Only comments changed. Check the wording against the implementation. No executable lines changed."};
+  }
+  const workflows = files.filter(f=>/^\.github\/workflows\/.*\.ya?ml$/.test(f.file));
+  const features = files.filter(f=>f.file.endsWith(".feature"));
+  if (!workflows.length && !features.length) return;
+  const facts = [];
+  if (workflows.length) facts.push(workflows.length+" CI workflow file"+(workflows.length===1?"":"s"));
+  let count = 0, evidence: NonNullable<ReviewGuide["context"]>["evidence"];
+  for (const file of features) {
+    let line = 0;
+    for (const row of file.gitDiff?.split("\n") ?? []) {
+      const header = /^@@ -[\d,]+ \+(\d+)/.exec(row);
+      if (header) line = +header[1];
+      if (!line || !/^[+ ]/.test(row)) continue;
+      if (/^\+\s*(?:Given|When|Then|And|But)\s+/.test(row)) {
+        count++;
+        if (!evidence || row.length < evidence.text.length) evidence = {file:file.file,line,text:row.slice(1).trim()};
+      }
+      line++;
+    }
+  }
+  if (features.length) facts.push(count ? count+" added or revised Gherkin steps" : "changes to feature specifications");
+  return {summary:"This PR includes "+facts.join(" and ")+". Function counts exclude workflow files and Gherkin steps.", evidence,
+    question:evidence ? (workflows.length ? "Do the workflow environments exercise the conditions in the changed scenarios?" :
+      "Which step definitions verify the changed expectations?") : undefined};
+}
+
 export function buildGuide(data: PRGraphData, analysis: PRAnalysis, sources: {head: Source[]; base: Source[]}): ReviewGuide {
   const contents = (files: Source[]) => new Map(files.map(f => [f.path, f.content]));
   const head = contents(sources.head), base = contents(sources.base);
+  const context = contextFor(data,analysis);
   const changes = new Map<string, ImpactFunction[]>();
   for (const fn of analysis.changed) {
-    if (fn.revision !== "head" || fn.isTest) continue;
+    if (fn.revision !== "head" || fn.isTest || fn.testSupport) continue;
     if (!changes.has(fn.file)) changes.set(fn.file, []);
     changes.get(fn.file)!.push(fn);
   }
@@ -124,10 +203,25 @@ export function buildGuide(data: PRGraphData, analysis: PRAnalysis, sources: {he
       if (entry) candidates.push(entry);
     }
   }
+  for (const fn of analysis.changed) {
+    if (fn.isTest || fn.testSupport || fn.revision !== "head" || !fn.file.endsWith(".py") || !fn.name.endsWith(".__reduce__")) continue;
+    const lines = head.get(fn.file)?.split("\n").slice(fn.line-1,fn.end ?? fn.line);
+    const index = lines?.findIndex(text=>/^\s*return self\.\w+\s*$/.test(text)) ?? -1;
+    if (lines && index >= 0 && fn.status === "added") candidates.push({score:91,edit:{fn,line:fn.line+index,after:concise(lines[index].trim()),
+      explanation:"This class now tells Python how to reconstruct an object during copying or unpickling.",
+      question:"Do shallow copies, deep copies and pickle round trips preserve the identity that callers rely on?"}});
+  }
   const chosen = new Set<string>();
   const edits: GuideEdit[] = [];
-  for (const {edit,score} of candidates.sort((a,b) => b.score - a.score)) {
-    if (chosen.has(edit.fn.id) || (edits.length && score < 20 && candidates[0].score >= 20)) continue;
+  // A wording-only edit can be a real output change. Leave it in Blast
+  // radius but lead with the changed scenarios when they exist.
+  if (context?.evidence && candidates.every(c=>c.score <= 1))
+    return {edits,context};
+  const destinations = new Set(analysis.paths.map(p=>p.edges.at(-1)?.to.id));
+  for (const {edit,score} of candidates.sort((a,b) => b.score - a.score ||
+    Number(destinations.has(b.edit.fn.id))-Number(destinations.has(a.edit.fn.id)))) {
+    if (chosen.has(edit.fn.id) || (edits.length && score < 20 && candidates[0].score >= 20) ||
+        (edit.question && edits.some(e=>e.question === edit.question && e.explanation === edit.explanation))) continue;
     chosen.add(edit.fn.id);
     edits.push(edit);
     if (edits.length === 3) break;
@@ -147,5 +241,37 @@ export function buildGuide(data: PRGraphData, analysis: PRAnalysis, sources: {he
     }
     if (score > best) { best = score; path = p; }
   }
-  return {edits, path};
+  // Distinguish test reachability from evidence about the specific option.
+  // Count literal mentions in test source, without treating them as executions.
+  for (const edit of edits) {
+    const field = /\.(\w+)\.bind\(this\)/.exec(edit.after)?.[1];
+    if (!field || field.length > 80 || !edit.question) continue;
+    const seen = new Map<string, ImpactFunction>();
+    for (const p of analysis.paths) {
+      const test = p.edges[0]?.from;
+      if (test?.isTest && p.revision === "head" && p.edges.at(-1)?.to.id === edit.fn.id) seen.set(test.id,test);
+    }
+    if (seen.size < 2 || seen.size > 1000) continue;
+    const pattern = new RegExp("\\b"+field+"\\b");
+    const byFile = new Map<string,string[]>();
+    let mentions = 0, checked = 0;
+    for (const test of seen.values()) {
+      const file = head.get(test.file);
+      if (!file || !test.end || test.end-test.line > 500) continue;
+      if (!byFile.has(test.file)) byFile.set(test.file,file.split("\n"));
+      if (byFile.get(test.file)!.slice(test.line-1,test.end).some(row=>pattern.test(row))) mentions++;
+      checked++;
+    }
+    if (checked === seen.size) edit.testNote = "Of "+checked+" tests with a path to this function, "+mentions+" mention"+(mentions===1?"s":"")+" "+field+" in the test source. A mention alone cannot confirm branch coverage.";
+  }
+  const pair = analysis.traitChanges?.[0];
+  // The two library contracts have different units. Avoid assigning these
+  // semantics to an unrelated local trait that happens to be called Stream.
+  if (pair?.method === "size_hint" && pair.retainedTrait === "http_body::Body" &&
+      (pair.removedTrait === "futures_core::Stream" ||
+       (pair.removedTrait === "Stream" &&
+        /^use futures_core::(?:Stream|\{[^}]*\bStream\b[^}]*\});/m.test(head.get(pair.retained.file) ?? "")))) {
+    return {edits, path, traitNote: "Stream::size_hint estimates the number of items. The HTTP body reports bytes. A single stream item can carry several bytes, so the byte count cannot tell you the item count."};
+  }
+  return {edits, path, ...(context && {context})};
 }

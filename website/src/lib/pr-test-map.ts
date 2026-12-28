@@ -1,4 +1,4 @@
-import type { ImpactFunction, ImpactPath, PRAnalysis } from "./pr-impact-types";
+import type { ImpactFunction, ImpactPath, PRAnalysis, TraitChange } from "./pr-impact-types";
 import type { PRGraphData } from "./pr-mock-data";
 
 export interface TestEvidence {
@@ -145,11 +145,23 @@ function assertionIn(test: ImpactFunction, source: string[] = [], added?: Lines)
   let assertion: string | undefined, testLine = test.line, best = -1;
   const end = Math.min(test.end ?? test.line, test.line + 240, source.length);
   for (let line = test.line; line <= end; line++) {
-    const value = source[line-1].trim();
+    let value = source[line-1].trim();
     if (value.length > 200 || /^(?:#|\/\/|\*|\/\*|"""|''')/.test(value)) continue;
-    if (!/^(?:(?:await )?(?:assert\b|assert[A-Z]|self\.assert|expect\(|t\.(?:is|deepEqual|true|false|throws|equal)\b|require\.(?:Equal|True|False)\b))/.test(value)) continue;
+    const php = /\.php$/i.test(test.file) && /^(?:\$this->|(?:self|static|Assert)::)assert[A-Z]\w*\s*\(/.test(value);
+    const gtest = /\.(?:cc|cpp|hpp|h)$/i.test(test.file) && /^(?:EXPECT|ASSERT)_\w+\s*\(/.test(value);
+    if (php || gtest) {
+      // PHPUnit and GoogleTest often split expected values across lines.
+      // Show a bounded, complete statement at its actual starting line.
+      for (let at = line + 1; !value.endsWith(";") && at <= Math.min(end, line + 5); at++) {
+        const part = source[at-1].trim();
+        if (!part || value.length + part.length >= 512 || /^(?:[{}]|\/\/|#|\/\*)/.test(part)) break;
+        value += "\n" + part;
+      }
+      if (!value.endsWith(");")) continue;
+    } else if (!/^(?:(?:await )?(?:assert\b|assert[A-Z]|assert_(?:eq|ne)!\(|self\.assert|expect\(|t\.assert\.\w+\(|Assert\.\w+\(|(?:EXPECT|ASSERT)_\w+\(|t\.(?:is|deepEqual|true|false|throws|equal)\b|require\.(?:Equal|True|False)\b))/.test(value)) continue;
     if (/[({,]$/.test(value)) continue;
     const score = (added?.has(line) ? 3 : 0)
+      + (/\bis\s+(?:copy\.(?:deep)?copy|pickle\.loads)\(|assert\.strictEqual\(this,/.test(value) ? 3 : 0)
       + (/==|\bin\b|\b(?:Equal|is|deepEqual)\(|\.to[A-Z]/.test(value) ? 1 : 0)
       + (/^assert\s.*["']/.test(value) ? 1 : 0);
     if (score > best) { assertion = value; testLine = line; best = score; }
@@ -161,7 +173,12 @@ function assertionIn(test: ImpactFunction, source: string[] = [], added?: Lines)
     if (!assertion || n >= testLine || text.length > 170 || text.length < 5 ||
         /^(?:#|\/\/|\*|@|def |async def |func |test\(|it\(|assert|require\.|self\.assert|["']{3})/.test(text)) continue;
     if (!/["'\x60]|\b\d+\b/.test(text)) continue;
+    // Prefer associative input keys also present in the expected output
+    // over incidental literals such as fixture dates.
+    const expectedKey = /\.php$/i.test(test.file) && [...text.matchAll(/["'](\w+)["']\s*=>/g)]
+      .some(([,key]) => assertion.includes('"' + key + '"') || assertion.includes("'" + key + "'"));
     const weight = (/^\(.*[,)]$/.test(text) ? 6 : 0) + (/\w+\(.*\)\./.test(text) ? 6 : 0)
+      + (expectedKey ? 8 : 0)
       + (/[:=]/.test(text) ? 2 : 0) + (/["']/.test(text) ? 2 : 0) + (/\d/.test(text) ? 1 : 0)
       + (/\b(?:get|post|request|query|invoke|call|run)\b|[Rr]equest\(/.test(text) ? 2 : 0);
     const score = weight + (/^\(\s*[[(].*,.*[\])]/.test(text) ? 3 : 0);
@@ -170,17 +187,49 @@ function assertionIn(test: ImpactFunction, source: string[] = [], added?: Lines)
   return { assertion, testLine, ...(example && {example, exampleLine}) };
 }
 
+// Rust assertion macros contain token trees. Two explicit trait calls on
+// the same value are useful evidence, but can never connect a head test
+// to a removed override via a call edge. Use only consecutive added lines.
+function traitEvidence(test: ImpactFunction, rows: Lines, changes: TraitChange[]): TestEvidence | undefined {
+  let best: TestEvidence | undefined;
+  for (const [line, text] of rows) {
+    const check = /^assert_(?:eq|ne)!\(([\w:]+)\(&(\w+)\),/.exec(text);
+    const next = /^let (\w+) = ([\w:]+)\(&(\w+)\);$/.exec(rows.get(line+1) ?? "");
+    if (!check || !next || check[2] !== next[3]) continue;
+    const matches = changes.filter(c => c.retained.file === test.file &&
+      check[1] === c.removedTrait+"::"+c.method && next[2] === c.retainedTrait+"::"+c.method);
+    if (matches.length !== 1) continue;
+    const block = [text, next[0]];
+    for (let at = line+2; at <= line+4; at++) {
+      const assertion = rows.get(at);
+      if (!assertion || !/^assert_(?:eq|ne)!\(/.test(assertion) ||
+          !assertion.slice(assertion.indexOf("(")+1).startsWith(next[1]+".")) break;
+      block.push(assertion);
+    }
+    if (block.length < 3) continue;
+    const setup = rows.get(line-1);
+    const example = setup?.startsWith("let "+check[2]+" = ") ? setup : undefined;
+    // Prefer an example with a literal input over an empty constructor.
+    if (best && !example?.includes('"')) continue;
+    const target = matches[0].removed;
+    best = {test, kind:"related", target, targetLine:target.line, testLine:line,
+      example, exampleLine:example ? line-1 : undefined, assertion:block.join("\n"),
+      reason:"This test compares "+check[1]+" and "+next[2]+" on the same value. The removed override exists only before the PR."};
+  }
+  return best;
+}
+
 export function buildTestMap(data: PRGraphData, analysis: PRAnalysis, sources: {head: Source[]; base: Source[]}): TestMap {
   const changed = analysis.changed.filter(fn => fn.revision === "head" && (fn.status === "added" || fn.status === "modified"));
   const tests = changed.filter(fn => fn.isTest);
   const removed = analysis.changed.filter(fn => fn.isTest && fn.status === "deleted");
-  const targets = new Set(changed.filter(fn => !fn.isTest).map(fn => fn.id));
+  const targets = new Set(changed.filter(fn => !fn.isTest && !fn.testSupport).map(fn => fn.id));
   const paths = new Map<string, Map<string, ImpactPath>>();
   const unchanged = new Map<string, ImpactFunction>();
   const rank = (path: ImpactPath) => path.edges.length + path.edges.filter(e => e.inferred).length * 10;
   for (const path of analysis.paths) {
     const origin = path.edges[0]?.from, target = path.edges.at(-1)?.to;
-    if (!origin?.isTest || !target || !targets.has(target.id) || path.revision !== "head") continue;
+    if (!origin?.isTest || !target || target.isTest || target.testSupport || !targets.has(target.id) || path.revision !== "head") continue;
     if (path.edges.some((e,i) => e.from.revision !== "head" || e.to.revision !== "head" ||
       (i > 0 && e.from.id !== path.edges[i-1].to.id))) continue;
     if (origin.status === "unchanged") unchanged.set(origin.id, origin);
@@ -197,7 +246,7 @@ export function buildTestMap(data: PRGraphData, analysis: PRAnalysis, sources: {
   const index: Index = new Map();
   for (const fn of changed) {
     const rows = lines.get(fn.id);
-    if (!rows || fn.isTest || /(?:^|\/)(?:tests?|specs?|__tests__)\/|[._-](?:test|spec)\./i.test(fn.file)) continue;
+    if (!rows || fn.isTest || fn.testSupport || /(?:^|\/)(?:tests?|specs?|__tests__)\/|[._-](?:test|spec)\./i.test(fn.file)) continue;
     for (const [name,term] of terms(rows)) {
       if (!index.has(name)) index.set(name, []);
       const candidates = index.get(name)!;
@@ -219,8 +268,14 @@ export function buildTestMap(data: PRGraphData, analysis: PRAnalysis, sources: {
       const targetLine = matched ? hint!.targetLine : (edits && statements(edits).next().value?.line) ?? target.line;
       return { ...evidence, kind:"path", reason, target, path, targetLine };
     }
+    if (rows && analysis.traitChanges && test.file.endsWith(".rs")) {
+      const comparison = traitEvidence(test, rows, analysis.traitChanges);
+      if (comparison) return comparison;
+    }
     if (hint && evidence.assertion) return { ...evidence, kind:"related", ...hint };
     return { ...evidence, kind:"unresolved", reason:"No path to a changed function was resolved in this index." };
   });
+  const order = {path:0, related:1, unresolved:2};
+  edited.sort((a,b) => order[a.kind] - order[b.kind]);
   return { edited, unchanged: [...unchanged.values()], removed };
 }

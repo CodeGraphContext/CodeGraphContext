@@ -8,11 +8,15 @@ export interface CodeNode {
   line_number?: number;
   end_line?: number;
   isTest?: boolean;
+  testSupport?: boolean;
   sourceHash?: number;
+  rustImpl?: { type: string; trait: string };
+  signature?: { name:string; genericArity:number; parameters:string[]; required:number };
 }
 
 export interface CodeGraph {
   nodes: CodeNode[];
+  commentLines?: Map<string, Set<number>>;
   links: {
     source: number;
     target: number;
@@ -33,6 +37,7 @@ export interface ImpactFunction {
   end?: number;
   status: "added" | "modified" | "deleted" | "unchanged";
   isTest: boolean;
+  testSupport?: boolean;
   revision: "base" | "head";
 }
 
@@ -52,6 +57,9 @@ export interface ImpactPath {
 
 export interface ImpactReport {
   changed: ImpactFunction[];
+  /** Same Rust type and method, different traits. This comparison is not a call edge. */
+  traitChanges?: TraitChange[];
+  commentOnly?: string[];
   callers: ImpactFunction[]; // unchanged production callers
   tests: ImpactFunction[]; // linked tests only
   paths: ImpactPath[];
@@ -59,6 +67,15 @@ export interface ImpactReport {
   removedEdges: ImpactEdge[];
   nearby: ImpactEdge[];
   notes: string[];
+}
+
+export interface TraitChange {
+  removed: ImpactFunction;
+  retained: ImpactFunction;
+  type: string;
+  method: string;
+  removedTrait: string;
+  retainedTrait: string;
 }
 
 export interface ReviewFinding {
