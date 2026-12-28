@@ -7,6 +7,8 @@
     "dev": "vite",
     "build": "vite build",
     "build:dev": "vite build --mode development",
+    "test": "node --test tests/*.test.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.app.json",
     "test:summary": "node --test tests/summary-engine.test.mjs",
     "lint": "eslint .",
     "preview": "vite preview"

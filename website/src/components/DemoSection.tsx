@@ -2,7 +2,7 @@ import { useState } from "react";
 import { track } from "@vercel/analytics/react";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogTrigger } from "@/components/ui/dialog";
-import { motion } from "framer-motion";
+import { motion, type Variants } from "framer-motion";
 import GlassCard from "./GlassCard";
 import SectionDivider from "./SectionDivider";
 
@@ -43,7 +43,7 @@ const DemoSection = () => {
     },
   };
 
-  const itemVariants = {
+  const itemVariants: Variants = {
     hidden: { y: 40, opacity: 0 },
     visible: {
       y: 0,

@@ -1,4 +1,5 @@
 import JSZip from "jszip";
+import type { GraphTruncation } from "./graph-limits";
 
 /**
  * Parses files into a high-fidelity AST graph using a Web Worker.
@@ -12,7 +13,7 @@ export function parseFilesIntoGraph(
     maxNodes?: number;
     maxEdges?: number;
   } = { indexVariables: true }
-): Promise<{ nodes: any[], links: any[], files: string[] }> {
+): Promise<{ nodes: any[], links: any[], files: string[], truncation: GraphTruncation }> {
   return new Promise((resolve, reject) => {
     // Vite built-in worker support
     const worker = new Worker(new URL('./parser.worker.ts', import.meta.url), { type: 'module' });

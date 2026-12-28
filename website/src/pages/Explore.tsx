@@ -3,7 +3,8 @@ import { useSearchParams, useParams, useLocation } from "react-router-dom";
 const CodeGraphViewer = lazy(() => import("../components/CodeGraphViewer"));
 import LocalUploader from "../components/LocalUploader";
 import { motion, AnimatePresence } from "framer-motion";
-import { Loader2 } from "lucide-react";
+import { AlertTriangle, Loader2 } from "lucide-react";
+import { describeGraphTruncation } from "../lib/graph-limits";
 import { toast } from "sonner";
 import JSZip from "jszip";
 import { parseFilesIntoGraph } from "../lib/parser";
@@ -187,8 +188,15 @@ const Explore = () => {
     : repoRefFromRoute("github", owner, repo);
   const [graphData, setGraphData] = useState<any>(null);
   const graphDataRef = useRef<any>(null);
+  const truncationMessage = describeGraphTruncation(graphData?.truncation);
   useEffect(() => {
     graphDataRef.current = graphData;
+    if (graphData) {
+      const message = describeGraphTruncation(graphData.truncation);
+      if (message) {
+        toast.warning("Rendering limits reached. Graph truncated.", { description: message });
+      }
+    }
   }, [graphData]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1118,6 +1126,12 @@ const Explore = () => {
           </motion.div>
         ) : (
           <div className="w-full h-full relative">
+            {truncationMessage && (
+              <div role="status" className="mb-3 flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-foreground">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" aria-hidden="true" />
+                <div><strong>Rendering limits reached. Graph truncated.</strong> {truncationMessage}</div>
+              </div>
+            )}
             <Suspense fallback={
               <div className="w-full h-full flex flex-col items-center justify-center bg-black text-white font-mono text-sm gap-3">
                 <Loader2 className="h-8 w-8 animate-spin text-purple-500" />

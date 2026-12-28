@@ -1,4 +1,5 @@
 import { Parser, Language, Query } from "web-tree-sitter";
+import { GraphLimitTracker } from "./graph-limits";
 // Leverage Vite's asset pipeline to guarantee we receive the exact .wasm file that matches our NPM package version
 import treeSitterWasmUrl from "web-tree-sitter/tree-sitter.wasm?url";
 
@@ -606,7 +607,8 @@ const inheritances = new Map<number, string[]>();
 let nodeIdSequence = 1;
 let repoId = -1;
 let repoRootPrefix = ''; // common path prefix stripped before building folder hierarchy
-let indexOptions: { indexVariables?: boolean } = { indexVariables: true };
+let indexOptions: { indexVariables?: boolean; maxNodes?: number; maxEdges?: number } = { indexVariables: true };
+const graphLimits = new GraphLimitTracker();
 const MAX_PARSEABLE_FILE_CHARS = 1_000_000;
 const MAX_PARSEABLE_MINIFIED_FILE_CHARS = 200_000;
 
@@ -719,7 +721,7 @@ self.onmessage = async (e) => {
 
 const addNode = (name: string, type: string, file: string, val: number, extraProps: any = {}) => {
   const maxNodes = indexOptions.maxNodes || 100000;
-  if (nodes.length >= maxNodes && type !== 'Repository') {
+  if (type !== 'Repository' && !graphLimits.allowNode(nodes.length, maxNodes)) {
     return -1;
   }
   const id = nodeIdSequence++;
@@ -770,11 +772,7 @@ async function processNextBatch() {
     let callsAdded = 0;
     let callsScanned = 0;
     
-    for (const [callerId, calls] of fileCalls.entries()) {
-      if (callsAdded >= MAX_CALL_EDGES) {
-        console.warn(`[Diagnostic] [Warning] Reached MAX_CALL_EDGES (${MAX_CALL_EDGES}) limit! Truncating call relationships.`);
-        break;
-      }
+    callSites: for (const [callerId, calls] of fileCalls.entries()) {
       const callerFile = nodes[callerId - 1]?.file;
       for (const calledName of calls) {
         callsScanned++;
@@ -782,9 +780,12 @@ async function processNextBatch() {
           resolveSymbol(`Class:${calledName}`, callerFile) ||
           resolveSymbol(calledName, callerFile);
         if (targetId && targetId !== callerId) {
+          if (!graphLimits.allowCallEdge(callsAdded, MAX_CALL_EDGES)) {
+            console.warn(`[Diagnostic] [Warning] Reached MAX_CALL_EDGES (${MAX_CALL_EDGES}) limit! Truncating call relationships.`);
+            break callSites;
+          }
           links.push({ source: callerId, target: targetId, type: 'CALLS' });
           callsAdded++;
-          if (callsAdded >= MAX_CALL_EDGES) break;
         }
       }
     }
@@ -815,7 +816,7 @@ async function processNextBatch() {
 
     self.postMessage({ type: 'PROGRESS', payload: { msg: "Indexing complete! Transferring structures to UI...", percent: 100 } });
     const filePaths = Array.from(filePathToNodeId.keys());
-    self.postMessage({ type: 'DONE', payload: { nodes, links, files: filePaths } });
+    self.postMessage({ type: 'DONE', payload: { nodes, links, files: filePaths, truncation: graphLimits.truncation } });
     return;
   }
 

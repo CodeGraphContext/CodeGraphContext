@@ -720,14 +720,14 @@ export default function LocalUploader({ onComplete, plain }: { onComplete: (data
                   <div className="space-y-1.5">
                     <div className="flex justify-between items-center">
                       <label htmlFor="max-edges-slider" className="text-sm font-semibold text-white">
-                        Maximum Call / Import Edges
+                        Maximum Call Edges
                       </label>
                       <span className="text-xs font-mono text-purple-400 bg-purple-500/10 px-2 py-0.5 rounded-md">
                         {config.maxEdges.toLocaleString()}
                       </span>
                     </div>
                     <span className="text-[11px] text-gray-400 leading-normal block mb-2">
-                      Limits relationship lines to safeguard browser rendering performance. High edge density can slow down rendering.
+                      Limits call relationships to safeguard browser rendering performance. Import and containment relationships are governed by the node limit.
                     </span>
                     <input
                       id="max-edges-slider"
