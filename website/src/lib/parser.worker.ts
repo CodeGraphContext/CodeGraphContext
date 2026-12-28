@@ -1,4 +1,5 @@
 import { Parser, Language, Query } from "web-tree-sitter";
+import { PRLinker } from "./pr-linker";
 // Leverage Vite's asset pipeline to guarantee we receive the exact .wasm file that matches our NPM package version
 import treeSitterWasmUrl from "web-tree-sitter/tree-sitter.wasm?url";
 
@@ -61,9 +62,9 @@ async function getLanguageForFile(path: string) {
   let wasmName = '';
   switch (ext) {
     case 'py': wasmName = 'tree-sitter-python.wasm'; break;
-    case 'js':
+    case 'cjs': case 'mjs': case 'js':
     case 'jsx': wasmName = 'tree-sitter-javascript.wasm'; break;
-    case 'ts': wasmName = 'tree-sitter-typescript.wasm'; break;
+    case 'cts': case 'mts': case 'ts': wasmName = 'tree-sitter-typescript.wasm'; break;
     case 'tsx': wasmName = 'tree-sitter-tsx.wasm'; break;
     case 'java': wasmName = 'tree-sitter-java.wasm'; break;
     case 'c':
@@ -492,8 +493,8 @@ function getLanguageQueryKey(path: string): string | null {
   const ext = path.match(/\.([a-zA-Z0-9]+)$/)?.[1]?.toLowerCase();
   switch (ext) {
     case 'py': return 'python';
-    case 'js': case 'jsx': return 'javascript';
-    case 'ts': case 'tsx': return 'typescript';
+    case 'cjs': case 'mjs': case 'js': case 'jsx': return 'javascript';
+    case 'cts': case 'mts': case 'ts': case 'tsx': return 'typescript';
     case 'java': return 'java';
     case 'c': case 'h': return 'c';
     case 'cpp': case 'hpp': case 'cc': return 'cpp';
@@ -572,7 +573,9 @@ function valForLabel(label: string): number {
 const compiledQueryCache = new Map<string, Record<string, Query | null>>();
 
 function getCompiledQueries(lang: any, queryKey: string): Record<string, Query | null> {
-  if (compiledQueryCache.has(queryKey)) return compiledQueryCache.get(queryKey)!;
+  // TS and TSX use the same query text but different grammar instances.
+  const cacheKey = queryKey === 'typescript' && lang === wasmLanguageCache.get('tree-sitter-tsx.wasm') ? 'tsx' : queryKey;
+  if (compiledQueryCache.has(cacheKey)) return compiledQueryCache.get(cacheKey)!;
   const spec = QUERIES[queryKey];
   const compiled: Record<string, Query | null> = {};
   for (const [k, src] of Object.entries(spec)) {
@@ -584,7 +587,7 @@ function getCompiledQueries(lang: any, queryKey: string): Record<string, Query |
       compiled[k] = null;
     }
   }
-  compiledQueryCache.set(queryKey, compiled);
+  compiledQueryCache.set(cacheKey, compiled);
   return compiled;
 }
 
@@ -606,7 +609,8 @@ const inheritances = new Map<number, string[]>();
 let nodeIdSequence = 1;
 let repoId = -1;
 let repoRootPrefix = ''; // common path prefix stripped before building folder hierarchy
-let indexOptions: { indexVariables?: boolean; maxNodes?: number; maxEdges?: number } = { indexVariables: true };
+const prGraph = new PRLinker();
+let indexOptions: { prAnalysis?: boolean; indexVariables?: boolean; maxNodes?: number; maxEdges?: number } = { indexVariables: true };
 const MAX_PARSEABLE_FILE_CHARS = 1_000_000;
 const MAX_PARSEABLE_MINIFIED_FILE_CHARS = 200_000;
 
@@ -749,6 +753,11 @@ function resolveSymbol(key: string, callerFile?: string): number | undefined {
 
 async function processNextBatch() {
   if (pendingFileQueue.length === 0) {
+    if (indexOptions.prAnalysis) {
+      self.postMessage({ type: 'PROGRESS', payload: { msg: "Linking function calls…", percent: 95 } });
+      self.postMessage({ type: 'DONE', payload: prGraph.finish(indexOptions.maxEdges ?? 50000) });
+      return;
+    }
     // Cross-linking phase
     console.log(`[Diagnostic] ==========================================`);
     console.log(`[Diagnostic] ENTERING HIGH-FIDELITY SEMANTIC LINKING PHASE`);
@@ -841,7 +850,7 @@ async function processNextBatch() {
       });
     }
 
-    const isPathIgnored = f.path.split(/[\/\\]/).some(part => IGNORED_DIRS.has(part));
+    const isPathIgnored = !indexOptions.prAnalysis && f.path.split(/[\/\\]/).some(part => IGNORED_DIRS.has(part));
 
     const isLikelyMinified = /\.min\.[cm]?[jt]sx?$/.test(f.path) || /(^|[\/\\])(vendor|lib)[\/\\]/.test(f.path);
     const maxFileChars = isLikelyMinified ? MAX_PARSEABLE_MINIFIED_FILE_CHARS : MAX_PARSEABLE_FILE_CHARS;
@@ -859,6 +868,24 @@ async function processNextBatch() {
       await new Promise(r => setTimeout(r, 0));
     }
 
+    if (indexOptions.prAnalysis) {
+      const language = await getLanguageForFile(f.path);
+      const key = getLanguageQueryKey(f.path);
+      if (!language || !key) continue;
+      const { definitions, calls } = getCompiledQueries(language, key);
+      if (!definitions || !calls) continue;
+      let tree;
+      try {
+        parser.setLanguage(language);
+        tree = parser.parse(f.content);
+        if (tree) prGraph.addFile(f.path, tree.rootNode, key, definitions, calls, indexOptions.maxNodes ?? 100000);
+      } catch {
+        prGraph.truncated = true;
+      } finally {
+        tree?.delete();
+      }
+      continue;
+    }
     const fileName = f.path.split(/[\/\\]/).pop() || f.path;
     const fileId = addNode(fileName, 'File', f.path, 10);
     if (fileId === -1) {

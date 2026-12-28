@@ -56,12 +56,13 @@ function Loading() {
 }
 
 function PRContent() {
-  const { owner = "CodeGraphContext", repo = "CodeGraphContext", prNumber = "989" } = useParams();
-  const live = new URLSearchParams(useLocation().search).get("live") === "1";
+  const params = useParams();
+  const { owner = "psf", repo = "requests", prNumber = "1385" } = params;
+  const live = new URLSearchParams(useLocation().search).get("live") === "1" || !params.owner;
   const [data, setData] = useState<PRGraphData | null>(null);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
-  const [graph, setGraph] = useState(false);
+  const [graph, setGraph] = useState<PRGraphData | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -105,10 +106,10 @@ function PRContent() {
   if (!data) return <Loading />;
   return (
     <>
-      <div hidden={graph}><PRReportView data={data} onExplore={() => setGraph(true)} /></div>
+      <div hidden={!!graph}><PRReportView data={data} onExplore={view => setGraph(view || data)} /></div>
       {graph && (
         <Suspense fallback={<Loading />}>
-          <PRReviewer data={data} onClose={() => setGraph(false)} />
+          <PRReviewer data={graph} onClose={() => setGraph(null)} />
         </Suspense>
       )}
     </>
