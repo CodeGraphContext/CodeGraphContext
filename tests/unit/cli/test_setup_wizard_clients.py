@@ -292,3 +292,24 @@ def test_generated_mcp_json_has_only_common_keys(home, tmp_path, monkeypatch):
     setup_wizard.configure_mcp_client()
     entry = json.loads((tmp_path / "mcp.json").read_text())["mcpServers"]["CodeGraphContext"]
     assert set(entry) == {"command", "args", "env"}
+
+
+@pytest.mark.parametrize(
+    "previous,kept",
+    [
+        ({"mcpServers": {"CodeGraphContext": {"tools": {"disabledTools": ["delete_repository"]}}}}, ["delete_repository"]),
+        ({"mcpServers": {"CodeGraphContext": OLD_ENTRY}}, None),
+        ({"mcpServers": {"CodeGraphContext": {"tools": ["*"]}}}, None),
+        ([], None),
+        (None, None),
+    ],
+)
+def test_rerunning_setup_keeps_disabled_tools_out_of_client_files_only(home, tmp_path, monkeypatch, previous, kept):
+    monkeypatch.chdir(tmp_path)
+    write(tmp_path / "mcp.json", "not json" if previous is None else json.dumps(previous))
+    passed_on = []
+    monkeypatch.setattr(setup_wizard, "_configure_ide", passed_on.append)
+    setup_wizard.configure_mcp_client()
+    entry = json.loads((tmp_path / "mcp.json").read_text())["mcpServers"]["CodeGraphContext"]
+    assert entry.get("tools") == ({"disabledTools": kept} if kept else None)
+    assert "tools" not in passed_on[0]["mcpServers"]["CodeGraphContext"]

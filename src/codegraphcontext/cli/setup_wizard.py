@@ -166,6 +166,27 @@ def _build_mcp_config(env: dict) -> dict:
     return {"mcpServers": {SERVER_NAME: {"command": command, "args": args, "env": env}}}
 
 
+def _write_mcp_json(mcp_file: Path, mcp_config: dict) -> None:
+    """Write the reference file, keeping the tools the user disabled in it.
+
+    The server reads `tools.disabledTools` from this file, so dropping the list would
+    silently turn those tools back on. Client files never get it.
+    """
+    try:
+        previous = json.loads(mcp_file.read_text(encoding="utf-8"))
+        disabled_tools = previous["mcpServers"][SERVER_NAME]["tools"]["disabledTools"]
+    except (OSError, ValueError, KeyError, TypeError):
+        disabled_tools = None
+
+    server = dict(mcp_config["mcpServers"][SERVER_NAME])
+    if isinstance(disabled_tools, list) and disabled_tools:
+        server["tools"] = {"disabledTools": disabled_tools}
+        console.print(f"[dim]Kept {len(disabled_tools)} disabled tool(s) from the existing mcp.json.[/dim]")
+
+    with open(mcp_file, "w", encoding="utf-8") as f:
+        json.dump({"mcpServers": {SERVER_NAME: server}}, f, indent=2)
+
+
 def _generate_mcp_json(creds):
     """Generates and prints the MCP JSON configuration."""
     mcp_config = _build_mcp_config({
@@ -191,8 +212,7 @@ def _generate_mcp_json(creds):
         return
 
     try:
-        with open(mcp_file, "w") as f:
-            json.dump(mcp_config, f, indent=2)
+        _write_mcp_json(mcp_file, mcp_config)
     except PermissionError:
         console.print(
             f"[bold red]Permission denied while writing:[/bold red] {escape(str(mcp_file))}"
@@ -671,8 +691,7 @@ def configure_mcp_client():
         return
 
     try:
-        with open(mcp_file, "w") as f:
-            json.dump(mcp_config, f, indent=2)
+        _write_mcp_json(mcp_file, mcp_config)
     except PermissionError:
         console.print(
             f"[bold red]Permission denied while writing:[/bold red] {escape(str(mcp_file))}"
