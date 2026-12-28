@@ -508,8 +508,33 @@ class RepositoryEventHandler(FileSystemEventHandler):
             self._debounce(event.src_path, lambda: self._handle_modification(event.src_path))
 
     def on_deleted(self, event):
-        if not event.is_directory and self._is_supported_code_path(event.src_path):
-            self._debounce(event.src_path, lambda: self._handle_modification(event.src_path))
+        path = event.src_path
+        if not event.is_directory and self._is_supported_code_path(path):
+            self._debounce(path, lambda: self._handle_path_deletion(path))
+        elif not self._should_ignore(path):
+            self._debounce(path, lambda: self._queue_removed_children(path))
+
+    def _handle_path_deletion(self, path_str: str):
+        # A directory can be named like a source file ("chart.js/").
+        self._queue_removed_children(path_str)
+        self._handle_modification(path_str)
+
+    def _queue_removed_children(self, path_str: str):
+        """Queue every indexed file that disappeared together with a directory.
+
+        Moving a directory out of the repository, or to the trash, is a single
+        rename: the observer reports the directory and none of its files. On
+        Windows that event is not even marked as a directory, so the graph is
+        what tells a removed directory from a removed non-code file.
+        """
+        removed = Path(path_str)
+        if removed.absolute() == self.repo_path:
+            # Losing the root (e.g. an unmounted drive) must not empty the graph.
+            return
+        for indexed in self.graph_builder.get_repo_file_paths(removed):
+            child = str(Path(indexed))
+            if not os.path.exists(child):
+                self._debounce(child, lambda child=child: self._handle_modification(child))
 
     def on_moved(self, event):
         if event.is_directory:
