@@ -2922,6 +2922,46 @@ def analyze_chain(
     finally:
         db_manager.close_driver()
 
+@analyze_app.command("hotspots")
+def analyze_hotspots(
+    repo_path: Path = typer.Option(Path("."), "--repo-path", "-r", help="Indexed directory to analyze"),
+    group: str = typer.Option("function", "--group", help="Rank by function, class or file"),
+    limit: int = typer.Option(20, "--limit", "-n", min=1, max=100, help="Top results"),
+    context: Optional[str] = typer.Option(None, "--context", "-c", help="Specific context to use"),
+):
+    """Rank symbols by unique neighbors on indexed CALLS edges."""
+    from rich.text import Text
+    from ..tools.hotspots import rank_hotspots
+
+    if group not in ("function", "class", "file"):
+        raise typer.BadParameter("Choose function, class or file", param_hint="--group")
+    _load_credentials()
+    services = _initialize_services(context)
+    if not all(services[:3]):
+        raise typer.Exit(code=1)
+    db_manager, _, finder = services[:3]
+    try:
+        rows = rank_hotspots(finder.driver, repo_path, group, limit)
+        if not rows:
+            typer.echo("No calls between distinct groups in this directory. Check the index and --repo-path.")
+            return
+        table = Table(title=f"Call graph hotspots by {group}")
+        for column in ("Degree", "Centrality", "Symbol", "Location"):
+            table.add_column(column, overflow="fold")
+        for row in rows:
+            location = row["path"]
+            if row["line"]:
+                location += f":{row['line']}"
+            table.add_row(str(row["degree"]), f"{row['centrality']:.3f}",
+                          Text(row["name"]), Text(location))
+        analyze_result_console.print(table)
+    except ValueError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=1) from error
+    finally:
+        db_manager.close_driver()
+
+
 @analyze_app.command("kotlin-call-audit")
 def analyze_kotlin_call_audit(
     repo_path: Optional[str] = typer.Option(None, "--repo-path", "-r", help="Limit audit to paths under this repository root"),
