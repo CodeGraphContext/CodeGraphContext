@@ -3,19 +3,34 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>CodeGraphContext - AI-Powered Code Knowledge Graphs</title>
-    <meta name="description" content="Transform your codebase into an intelligent knowledge graph for AI assistants. Index Python code, analyze relationships, and provide context with CodeGraphContext MCP server." />
+    <title>CodeGraphContext | Explore code with a knowledge graph</title>
+    <meta name="description" content="Index a repository and trace calls, imports and inheritance with the CodeGraphContext CLI and MCP server." />
     <meta name="author" content="Shashank Shekhar Singh" />
-    <meta name="keywords" content="code analysis, knowledge graph, AI assistant, MCP server, Python, Neo4j, code indexing" />
+    <link rel="canonical" href="https://cgc.codes/" />
 
-    <meta property="og:title" content="CodeGraphContext - AI-Powered Code Knowledge Graphs" />
-    <meta property="og:description" content="Transform your codebase into an intelligent knowledge graph for AI assistants. Index Python code, analyze relationships, and provide context." />
+    <meta property="og:title" content="CodeGraphContext | Explore code with a knowledge graph" />
+    <meta property="og:description" content="Index a repository and trace calls, imports and inheritance with the CodeGraphContext CLI and MCP server." />
     <meta property="og:type" content="website" />
-    <meta name="twitter:card" content="summary_large_image" />
+    <meta property="og:url" content="https://cgc.codes/" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="CodeGraphContext | Explore code with a knowledge graph" />
+    <meta name="twitter:description" content="Index a repository and trace calls, imports and inheritance with the CodeGraphContext CLI and MCP server." />
   </head>
 
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <main>
+        <h1>CodeGraphContext</h1>
+        <p>Explore how functions, classes and modules fit together in a codebase.
+          Index a repository locally, trace callers in the CLI or connect an AI
+          assistant to the MCP server.</p>
+        <h2>Get started</h2>
+        <pre><code>pip install codegraphcontext
+cgc index .</code></pre>
+        <p>Read the <a href="https://codegraphcontext.github.io/">installation and usage guides</a>
+          or explore the <a href="https://github.com/CodeGraphContext/CodeGraphContext">source on GitHub</a>.</p>
+      </main>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
