@@ -40,7 +40,7 @@ jobs:
           EMAIL: ${{ github.event.inputs.email }}
         run: |
           # The website validates these too, but this workflow can also be
-          # dispatched directly. Keep in step with website/api/lib/security.js.
+          # dispatched directly. Keep in step with website/server/security.js.
           export LC_ALL=C
           url='^https?://(www\.)?github\.com/([A-Za-z0-9][A-Za-z0-9-]{0,38})/([A-Za-z0-9._-]{1,104})/?$'
           email='^[A-Za-z0-9_][A-Za-z0-9._%+-]{0,63}@([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.){1,8}[A-Za-z]{2,63}$'

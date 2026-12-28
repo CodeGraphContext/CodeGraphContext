@@ -4,16 +4,16 @@ import { beforeEach, test } from 'node:test';
 import ts from 'typescript';
 import {
   __resetSecurityStateForTests, isValidEmail, parseGitHubRepoUrl,
-} from '../api/lib/security.js';
+} from '../server/security.js';
 
-const securityUrl = new URL('../api/lib/security.js', import.meta.url).href;
+const securityUrl = new URL('../server/security.js', import.meta.url).href;
 
 async function loadHandler(name) {
   const source = await readFile(new URL(`../api/${name}.ts`, import.meta.url), 'utf8');
   const { outputText } = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 },
   });
-  const code = outputText.replace('./lib/security.js', securityUrl);
+  const code = outputText.replace('../server/security.js', securityUrl);
   return (await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`)).default;
 }
 

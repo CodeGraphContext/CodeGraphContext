@@ -858,7 +858,7 @@ Handlers sit between the MCP Server/CLI and the core tools. They handle argument
 │  ├── /api/bundle-status   → GitHub Actions run status           │
 │  ├── /api/trigger-bundle  → GitHub workflow dispatch             │
 │  ├── /api/pypi            → pypistats proxy                     │
-│  └── api/lib/security.js  → Rate limiting + origin checks       │
+│  └── server/security.js   → Rate limiting + origin checks       │
 └─────────────────────────────────────────────────────────────────┘
 ```
 

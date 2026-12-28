@@ -13,7 +13,7 @@ import {
     normalizeRepoKey,
     parseGitHubRepoUrl,
     setRepoCooldown,
-} from './lib/security.js';
+} from '../server/security.js';
 
 export default async function handler(req: any, res: any) {
     // Only allow POST requests
