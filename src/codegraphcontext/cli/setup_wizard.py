@@ -1,6 +1,7 @@
 # src/codegraphcontext/cli/setup_wizard.py
 from InquirerPy import prompt
 from rich.console import Console
+from rich.markup import escape
 import subprocess
 import platform
 import os
@@ -114,7 +115,7 @@ def _validate_neo4j_credentials(creds):
     )
 
     if not is_valid:
-        console.print(validation_error)
+        console.print(validation_error, markup=False)
         console.print("\n[red]❌ Invalid configuration. Please try again.[/red]\n")
         return False
 
@@ -128,7 +129,7 @@ def _validate_neo4j_credentials(creds):
     )
 
     if not is_connected:
-        console.print(error_msg)
+        console.print(error_msg, markup=False)
         console.print("\n[red]❌ Connection test failed.[/red]\n")
         return False
 
@@ -182,14 +183,14 @@ def _generate_mcp_json(creds):
 
     console.print("\n[bold green]Configuration successful![/bold green]")
     console.print("Copy the following JSON and add it to your MCP server configuration file:")
-    console.print(json.dumps(mcp_config, indent=2))
+    console.print(json.dumps(mcp_config, indent=2), markup=False)
 
     # Also save to a file for convenience
     mcp_file = Path.cwd() / "mcp.json"
 
     if not _check_write_access(mcp_file):
         console.print(
-            f"[bold red]Permission denied:[/bold red] Cannot write to {mcp_file}"
+            f"[bold red]Permission denied:[/bold red] Cannot write to {escape(str(mcp_file))}"
         )
         console.print(
             "[yellow]Please check file permissions or choose a writable directory.[/yellow]"
@@ -201,10 +202,10 @@ def _generate_mcp_json(creds):
             json.dump(mcp_config, f, indent=2)
     except PermissionError:
         console.print(
-            f"[bold red]Permission denied while writing:[/bold red] {mcp_file}"
+            f"[bold red]Permission denied while writing:[/bold red] {escape(str(mcp_file))}"
         )
         return
-    console.print(f"\n[cyan]For your convenience, the configuration has also been saved to: {mcp_file}[/cyan]")
+    console.print(f"\n[cyan]For your convenience, the configuration has also been saved to: {escape(str(mcp_file))}[/cyan]")
 
     # Also save credentials to .env using the proper function
     _save_neo4j_credentials(creds)
@@ -242,7 +243,7 @@ def convert_mcp_json_to_yaml():
             mcp_config = json.load(json_file)
         if not _check_write_access(yaml_path):
             console.print(
-                f"[bold red]Permission denied:[/bold red] Cannot write to {yaml_path}"
+                f"[bold red]Permission denied:[/bold red] Cannot write to {escape(str(yaml_path))}"
             )
             return
 
@@ -251,10 +252,10 @@ def convert_mcp_json_to_yaml():
                 yaml.dump(mcp_config, yaml_file, default_flow_style=False)
         except PermissionError:
             console.print(
-                f"[bold red]Permission denied while writing:[/bold red] {yaml_path}"
+                f"[bold red]Permission denied while writing:[/bold red] {escape(str(yaml_path))}"
             )
             return
-        console.print(f"[green]Generated devfile.yaml for Amazon Q Developer at {yaml_path}[/green]")
+        console.print(f"[green]Generated devfile.yaml for Amazon Q Developer at {escape(str(yaml_path))}[/green]")
 
 def _print_opencode_mcp_instructions(mcp_config: dict) -> None:
     """OpenCode manages MCP in its own UI; we only print the stdio snippet + doc link."""
@@ -267,7 +268,7 @@ def _print_opencode_mcp_instructions(mcp_config: dict) -> None:
         "\n[dim]Vendor guide:[/dim] https://opencode.ai/docs/ko/mcp-servers/#_top"
     )
     console.print("\n[bold]Suggested MCP server JSON:[/bold]")
-    console.print(json.dumps(mcp_config, indent=2))
+    console.print(json.dumps(mcp_config, indent=2), markup=False)
 
 def _configure_goose(mcp_config):
     """Configures Goose CLI with the MCP server."""
@@ -297,10 +298,10 @@ def _configure_goose(mcp_config):
         
         try:
             target_path.parent.mkdir(parents=True, exist_ok=True)
-            console.print(f"[green]Created new configuration directory at: {target_path.parent}[/green]")
+            console.print(f"[green]Created new configuration directory at: {escape(str(target_path.parent))}[/green]")
         except PermissionError:
             console.print(
-                f"[bold red]Permission denied:[/bold red] Cannot create {target_path.parent}"
+                f"[bold red]Permission denied:[/bold red] Cannot create {escape(str(target_path.parent))}"
             )
             console.print(
                 "[yellow]Please run with appropriate permissions or create the directory manually.[/yellow]"
@@ -308,12 +309,12 @@ def _configure_goose(mcp_config):
             return
             
         except Exception as e:
-             console.print(f"[yellow]Current paths checked: {[str(p) for p in paths]}[/yellow]")
-             console.print(f"[yellow]Could not create configuration directory: {e}[/yellow]")
+             console.print(f"[yellow]Current paths checked: {escape(str([str(p) for p in paths]))}[/yellow]")
+             console.print(f"[yellow]Could not create configuration directory: {escape(str(e))}[/yellow]")
              console.print("Please add the MCP configuration manually.")
              return
 
-    console.print(f"Using configuration file at: {target_path}")
+    console.print(f"Using configuration file at: {escape(str(target_path))}")
 
     try:
         # Load existing config or start fresh
@@ -322,7 +323,7 @@ def _configure_goose(mcp_config):
                 try:
                     config = yaml.safe_load(f) or {}
                 except yaml.YAMLError as e:
-                    console.print(f"[red]Error parsing existing Goose configuration: {e}[/red]")
+                    console.print(f"[red]Error parsing existing Goose configuration: {escape(str(e))}[/red]")
                     console.print("[yellow]Aborting to prevent data loss. Please fix your config.yaml and try again.[/yellow]")
                     return
         else:
@@ -368,7 +369,7 @@ def _configure_goose(mcp_config):
             
             if not _check_write_access(target_path):
                 console.print(
-                    f"[bold red]Permission denied:[/bold red] Cannot write to {target_path}"
+                    f"[bold red]Permission denied:[/bold red] Cannot write to {escape(str(target_path))}"
                 )
                 return
 
@@ -377,7 +378,7 @@ def _configure_goose(mcp_config):
                     yaml.dump(config, f, default_flow_style=False)
             except PermissionError:
                 console.print(
-                    f"[bold red]Permission denied while writing:[/bold red] {target_path}"
+                    f"[bold red]Permission denied while writing:[/bold red] {escape(str(target_path))}"
                 )
                 return
                 
@@ -386,7 +387,7 @@ def _configure_goose(mcp_config):
             console.print("[red]Error: Invalid MCP configuration structure.[/red]")
         
     except Exception as e:
-        console.print(f"[red]Failed to update Goose configuration: {e}[/red]")
+        console.print(f"[red]Failed to update Goose configuration: {escape(str(e))}[/red]")
 
 def _configure_ide(mcp_config):
     """Asks user for their IDE and configures it automatically."""
@@ -524,7 +525,7 @@ def _configure_ide(mcp_config):
             console.print("Please add the MCP configuration manually from the `mcp.json` file generated above.")
             return
 
-        console.print(f"Using configuration file at: {target_path}")
+        console.print(f"Using configuration file at: {escape(str(target_path))}")
         
         had_comments = False
         try:
@@ -539,7 +540,7 @@ def _configure_ide(mcp_config):
                     # Never fall back to {}: this file gets written back below, so
                     # treating an unreadable file as an empty one destroys it.
                     console.print(
-                        f"[bold red]Could not parse {target_path}.[/bold red] "
+                        f"[bold red]Could not parse {escape(str(target_path))}.[/bold red] "
                         "Leaving it untouched so nothing is lost."
                     )
                     console.print(
@@ -550,7 +551,7 @@ def _configure_ide(mcp_config):
             settings = {}
 
         if not isinstance(settings, dict):
-            console.print(f"[red]Error: Configuration file at {target_path} is not a valid JSON object.[/red]")
+            console.print(f"[red]Error: Configuration file at {escape(str(target_path))} is not a valid JSON object.[/red]")
             return
 
         if ide_choice == "Zed":
@@ -565,7 +566,7 @@ def _configure_ide(mcp_config):
         try:
             if not _check_write_access(target_path):
                 console.print(
-                    f"[bold red]Permission denied:[/bold red] Cannot write to {target_path}"
+                    f"[bold red]Permission denied:[/bold red] Cannot write to {escape(str(target_path))}"
                 )
                 console.print(
                     "[yellow]Please check file permissions or run with appropriate privileges.[/yellow]"
@@ -575,7 +576,7 @@ def _configure_ide(mcp_config):
             if target_path.exists():
                 backup_path = target_path.with_suffix(target_path.suffix + ".cgc-backup")
                 shutil.copy2(target_path, backup_path)
-                console.print(f"[dim]Backed up existing configuration to {backup_path}[/dim]")
+                console.print(f"[dim]Backed up existing configuration to {escape(str(backup_path))}[/dim]")
             if had_comments:
                 console.print(
                     "[yellow]Note: this file contained comments. JSON output cannot keep them, "
@@ -586,12 +587,12 @@ def _configure_ide(mcp_config):
                     json.dump(settings, f, indent=2)
             except PermissionError:
                 console.print(
-                    f"[bold red]Permission denied while writing:[/bold red] {target_path}"
+                    f"[bold red]Permission denied while writing:[/bold red] {escape(str(target_path))}"
                 )
                 return
             console.print(f"[green]Successfully updated {ide_choice} configuration.[/green]")
         except Exception as e:
-            console.print(f"[red]Failed to write to configuration file: {e}[/red]")
+            console.print(f"[red]Failed to write to configuration file: {escape(str(e))}[/red]")
 
 
 
@@ -612,7 +613,7 @@ def run_command(command, console, shell=False, check=True, input_text=None):
         import re
         cmd_str = re.sub(r'(set-initial-password\s+)(\S+)', r'\g<1>********', cmd_str)
         
-    console.print(f"[cyan]$ {cmd_str}[/cyan]")
+    console.print(f"[cyan]$ {escape(cmd_str)}[/cyan]")
     try:
         process = subprocess.run(
             command,
@@ -625,14 +626,14 @@ def run_command(command, console, shell=False, check=True, input_text=None):
         )
         return process
     except subprocess.CalledProcessError as e:
-        console.print(f"[bold red]Error executing command:[/bold red] {cmd_str}")
+        console.print(f"[bold red]Error executing command:[/bold red] {escape(cmd_str)}")
         if e.stdout:
-            console.print(f"[red]STDOUT: {e.stdout}[/red]")
+            console.print(f"[red]STDOUT: {escape(str(e.stdout))}[/red]")
         if e.stderr:
-            console.print(f"[red]STDERR: {e.stderr}[/red]")
+            console.print(f"[red]STDERR: {escape(str(e.stderr))}[/red]")
         return None
     except subprocess.TimeoutExpired:
-        console.print(f"[bold red]Command timed out:[/bold red] {cmd_str}")
+        console.print(f"[bold red]Command timed out:[/bold red] {escape(cmd_str)}")
         return None
 
 def run_neo4j_setup_wizard():
@@ -677,7 +678,7 @@ def configure_mcp_client():
         from codegraphcontext.cli.config_manager import load_config
         config = load_config()
     except Exception as e:
-        console.print(f"[yellow]Warning: Could not load configuration: {e}[/yellow]")
+        console.print(f"[yellow]Warning: Could not load configuration: {escape(str(e))}[/yellow]")
         config = {}
     
     # Build env section with all configuration values
@@ -752,14 +753,14 @@ def configure_mcp_client():
 
     console.print("\n[bold green]Configuration generated![/bold green]")
     console.print("Copy the following JSON and add it to your MCP server configuration file:")
-    console.print(json.dumps(mcp_config, indent=2))
+    console.print(json.dumps(mcp_config, indent=2), markup=False)
 
     # Save to file for convenience
     mcp_file = Path.cwd() / "mcp.json"
 
     if not _check_write_access(mcp_file):
         console.print(
-            f"[bold red]Permission denied:[/bold red] Cannot write to {mcp_file}"
+            f"[bold red]Permission denied:[/bold red] Cannot write to {escape(str(mcp_file))}"
         )
         return
 
@@ -768,10 +769,10 @@ def configure_mcp_client():
             json.dump(mcp_config, f, indent=2)
     except PermissionError:
         console.print(
-            f"[bold red]Permission denied while writing:[/bold red] {mcp_file}"
+            f"[bold red]Permission denied while writing:[/bold red] {escape(str(mcp_file))}"
         )
         return
-    console.print(f"\n[cyan]Configuration saved to: {mcp_file}[/cyan]")
+    console.print(f"\n[cyan]Configuration saved to: {escape(str(mcp_file))}[/cyan]")
     
     # Configure IDE automatically
     _configure_ide(mcp_config)
@@ -853,7 +854,7 @@ def setup_existing_db():
                             elif key == "NEO4J_PASSWORD":
                                 creds["password"] = value
             except Exception as e:
-                console.print(f"[red]❌ Failed to parse credentials file: {e}[/red]")
+                console.print(f"[red]❌ Failed to parse credentials file: {escape(str(e))}[/red]")
                 return
 
         if creds and not _validate_neo4j_credentials(creds):
@@ -959,7 +960,7 @@ def setup_hosted_db():
                             elif key == "NEO4J_PASSWORD":
                                 creds["password"] = value
             except Exception as e:
-                console.print(f"[red]❌ Failed to parse credentials file: {e}[/red]")
+                console.print(f"[red]❌ Failed to parse credentials file: {escape(str(e))}[/red]")
                 return
 
         if creds and not _validate_neo4j_credentials(creds):
@@ -1093,7 +1094,7 @@ volumes:
     )
 
     if not is_valid:
-        console.print(validation_error)
+        console.print(validation_error, markup=False)
         console.print("\n[red]❌ Configuration validation failed. Please fix the issues and try again.[/red]")
         return
 
@@ -1157,7 +1158,7 @@ volumes:
                     # Only show detailed error on last attempt
                     if attempt == max_attempts - 1:
                         console.print("\n[red]❌ Neo4j did not become ready within 2 minutes.[/red]")
-                        console.print(error_msg)
+                        console.print(error_msg, markup=False)
                         console.print("\n[cyan]Troubleshooting:[/cyan]")
                         console.print("  • Check logs: docker compose logs neo4j")
                         console.print("  • Verify container is running: docker ps")
@@ -1186,7 +1187,7 @@ volumes:
             console.print("  • View logs: docker compose logs neo4j")
             
     except Exception as e:
-        console.print(f"[bold red]❌ Failed to start Neo4j Docker container:[/bold red] {e}")
+        console.print(f"[bold red]❌ Failed to start Neo4j Docker container:[/bold red] {escape(str(e))}")
         console.print("[cyan]Try checking the logs with: docker compose logs neo4j[/cyan]")
 
 def setup_local_binary():
