@@ -112,13 +112,16 @@ test("removed definitions use only base call paths and never cite head snippets"
   assert.ok(items.every(f => f.path === oldPath && f.line === deleted.line && !f.snippet));
 });
 
-test("a resolved dependency at the edited call site is linked to an existing caller", () => {
+test("one question per resolved dependency and no alarm for an extracted local helper", () => {
   const edge = {from:target, to:fn("lookup"), line:2, inferred:false};
   const opts = {before:"result = url", after:"result = lookup(url)",paths:[direct]};
   const items = review({...opts,addedEdges:[edge]});
-  assert.deepEqual(items.map(f => f.kind),["regression","test","question"]);
+  assert.deepEqual(items.map(f => f.kind),["question"]);
   assert.ok(items.every(f => f.path === direct && f.snippet === opts.after && f.line === 2));
-  assert.match(items[2].title,/lookup/);
+  assert.match(items[0].title,/lookup/);
+  assert.match(items[0].detail,/client/);
+  const extracted = fn("helper",{file:target.file,status:"added"});
+  assert.deepEqual(review({...opts,addedEdges:[{...edge,to:extracted}]}),[]);
   for (const update of [{line:1},{inferred:true},{to:spec},{from:spec},{to:target},{to:fn("old",{revision:"base"})}]) {
     assert.deepEqual(review({...opts,addedEdges:[{...edge,...update}]}),[]);
   }
@@ -140,4 +143,90 @@ test("a single new required Python argument needs a resolved unchanged direct ca
   assert.deepEqual(check("url, mode",[viaTest]),[]);
   assert.deepEqual(check("url, mode",[path(fn("c",{status:"modified"}),target)]),[]);
   assert.deepEqual(check("url, mode",[{...direct,edges:[{...direct.edges[0],inferred:true}]}]),[]);
+});
+
+function replaceBlock(file, oldLines, newLines, context = [], {stale=false, testLine} = {}) {
+  const end = newLines.length + context.length;
+  const endpoint = fn("format", {file,status:"modified",end});
+  const upstream = fn("public", {file:"src/entry", end:1});
+  const helper = fn("internal", {file,line:end+1, end:end+2});
+  const lines = ["@@ -1," + oldLines.length + " +1," + newLines.length + " @@",
+    ...oldLines.map(l=>"-"+l), ...newLines.map(l=>"+"+l)];
+  const sources = {
+    head:[{path:file,content:[...newLines,...context].join("\n")}],
+    base:[{path:file,content:stale ? "missing" : oldLines.join("\n")}],
+  };
+  const nodes = [{file,gitDiff:lines.join("\n")}];
+  if (testLine) nodes.push({file:spec.file,gitDiff:"@@ -1 +1 @@\n+"+testLine});
+  return buildFindings({nodes},
+    {paths:[path(helper,endpoint), path(upstream,helper,endpoint)], changed:testLine ? [endpoint,spec] : [endpoint]},sources);
+}
+
+test("numeric object conversions use the actual field and keep zero distinct from override precedence", () => {
+  const lines = [
+    "if (slot === 'delay' && typeof previous[slot] === 'number') {",
+    "  previous = {...previous, [slot]: {seconds: previous[slot]}};",
+  ];
+  const items = replaceBlock("options.ts",["if (slot) {"],lines);
+  assert.deepEqual(items.map(i=>i.kind),["test","question"]);
+  assert.match(items[0].detail,/delay: 0/);
+  assert.match(items[0].detail,/delay.seconds/);
+  assert.equal(items[0].path.edges[0].from.name,"public");
+  assert.match(items[1].detail,/replace an inherited/);
+  assert.equal(items[1].line,1);
+  assert.equal(items[1].before,undefined);
+  const mismatched = [lines[0],lines[1].replace("previous[slot]","previous[other]")];
+  assert.deepEqual(replaceBlock("options.ts",["old"],mismatched),[]);
+  assert.deepEqual(replaceBlock("options.go",["old"],lines),[]);
+  assert.deepEqual(replaceBlock("options.ts",["old"],lines,[],{testLine:"check({delay: 0});"}).map(f=>f.kind),["question"]);
+});
+
+test("Go switch evidence distinguishes pointer and value and checks the receiver", () => {
+  const old = ["if _, ok := node.(*Item); ok {"];
+  const next = ["switch node.(type) {", "case *Item, Item:"];
+  const items = replaceBlock("store.go",old,next);
+  assert.equal(items.length,1);
+  assert.equal(items[0].line,2);
+  assert.match(items[0].title,/Item passed by value/);
+  assert.doesNotMatch(items[0].detail,/GET|HEAD|Status/);
+  const status = replaceBlock("store.go",old,next,["w.WriteHeader(http.StatusBadRequest)"]);
+  assert.match(status[0].detail,/http.StatusBadRequest/);
+  for (const wrong of [["if _, ok := fork.(*Item); ok {"],["if _, ok := node.(*Other); ok {"]]) {
+    assert.deepEqual(replaceBlock("store.go",wrong,next),[]);
+  }
+  assert.deepEqual(replaceBlock("store.go",old,next,[],{stale:true}),[]);
+  assert.deepEqual(replaceBlock("store.go",["if _, ok := node.(*Item); !ok {"],next),[]);
+});
+
+test("Python None changes distinguish empty values and surface nearby fallback controls", () => {
+  const old = ["if name is None:", "  if self.enabled:"];
+  const next = ["if not name and (", " self.enabled", " and ctx.prefix is not None", "):", ' name = f"{ctx.prefix}_{self.key}"'];
+  const item = replaceBlock("format.py",old,next)[0];
+  assert.match(item.title,/empty name/);
+  assert.match(item.detail,/prefix.*enabled/);
+  assert.equal(item.before,undefined);
+  assert.deepEqual(replaceBlock("format.py",old,next,[],{stale:true}),[]);
+  assert.deepEqual(replaceBlock("format.py",old,["if not name_extra:", " pass"]),[]);
+  const opposite = review({before:"if self.on and self.units is not None:",after:"if self.on and self.units:"});
+  assert.match(opposite[0].detail,/skips/);
+});
+
+test("Python address parsing distinguishes eager port validation from a hostname fallback", () => {
+  const prev = ['host, _, port = value.partition(":")'];
+  const next = ['parsed = urlsplit(value)', 'host = parsed.hostname', 'p = parsed.port'];
+  const issue = replaceBlock("host.py",prev,next,["if port:"])[0];
+  assert.match(issue.title,/override/);
+  assert.equal(issue.line,3);
+  assert.equal(issue.snippet,"p = parsed.port");
+  assert.doesNotMatch(replaceBlock("host.py",prev,next)[0].detail,/precedence/);
+  const fallback = replaceBlock("host.py",prev,['urlparse(value).hostname or "example.org"']);
+  assert.match(fallback[0].title,/example.org/);
+  assert.deepEqual(replaceBlock("host.py",prev,next,[],{stale:true}),[]);
+  assert.deepEqual(replaceBlock("host.py",prev,[...next.slice(0,2),"p = other.port"]),[]);
+});
+
+test("an edited test without a resolved path does not produce a generic missing test warning", () => {
+  const items = review({before:"return left",after:"return right",paths:[direct],changed:[target,spec]});
+  assert.deepEqual(items.map(i=>i.kind),["question"]);
+  assert.match(items[0].detail,/client/);
 });

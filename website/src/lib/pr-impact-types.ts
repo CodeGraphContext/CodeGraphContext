@@ -19,6 +19,7 @@ export interface CodeGraph {
     type: string;
     line_number?: number;
     confidence?: "resolved" | "inferred";
+    chained?: boolean;
   }[];
   files: string[];
   truncated?: boolean;
@@ -43,6 +44,8 @@ export interface ImpactEdge {
 }
 
 export interface ImpactPath {
+  /** Base trace for the same endpoints, or through the last existing function before a new helper. */
+  previous?: ImpactEdge[];
   edges: ImpactEdge[]; // caller first, ending at a changed function
   revision: "base" | "head";
 }
@@ -72,6 +75,8 @@ export interface ReviewFinding {
 
 export interface PRAnalysis extends ImpactReport {
   findings?: ReviewFinding[];
+  testMap?: import("./pr-test-map").TestMap;
+  guide?: import("./pr-guide").ReviewGuide;
   filesIndexed: number;
   functionsIndexed: number;
   callsIndexed: number;

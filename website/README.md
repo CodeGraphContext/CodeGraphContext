@@ -20,11 +20,17 @@ Vite emits `dist/`. `scripts/sync_viz_dist.sh` at the repository root copies a b
 
 ## PR Reviewer
 
-Open [PR Reviewer](https://cgc.codes/pr-reviewer) and paste a public GitHub PR URL. Try [Requests #1385](https://cgc.codes/pr-reviewer/psf/requests/pull/1385?live=1). In **Linked tests**, select the mixed-case URL test and follow its path through the unchanged `Session.send` to `Session.get_adapter`. Click a step to open the source. **Files** retains the changed file list, patches and import hints. **Load latest** runs live analysis for saved examples.
+Open [PR Reviewer](https://cgc.codes/pr-reviewer) and paste a public GitHub PR URL. Try [Requests #1385](https://cgc.codes/pr-reviewer/psf/requests/pull/1385?live=1). In **Blast radius → Linked tests**, select the mixed-case URL test and follow its path through the unchanged `Session.send` to `Session.get_adapter`. Click a step to open the source. **Files** retains the changed file list, patches and import hints. **Load latest** runs live analysis for saved examples.
 
 The landing page uses the saved Requests #1385 diff at `01993d21` to conserve GitHub API requests. Live links to that example use the same labeled fallback only when GitHub rate-limits the request. In both cases CGC downloads the matching source and computes the graph and findings in the browser. Other PRs always load their own data.
 
-When CGC finds a relevant change with a static call path, **Findings** opens first. Each item names a potential regression, suggests a test or asks a review question. Click a node to open the call site, or choose **Inspect in blast radius** to see the surrounding callers. Try the [mixed-case URL test](https://cgc.codes/pr-reviewer/psf/requests/pull/1385?live=1&finding=url-test-97tuq6).
+**Overview** starts with a source-backed explanation, a suggested reading order and review prompts. Choose a changed function to see its before and after lines. Select a path in **Blast radius** to compare the original and current call chains when both are available. New helpers can extend a previously shorter chain. Each revision is traced independently.
+
+**Tests** lists edited test functions first, with examples and assertions from the source where available. **Call path** and **Inferred path** both require a continuous chain in the index. **Likely related** uses shared identifiers and test assertions when a call chain is unavailable. **Unresolved** means the evidence is insufficient. Existing reachable tests and deleted tests are listed separately. These counts describe static evidence only.
+
+Try [Flask](https://cgc.codes/pr-reviewer/pallets/flask/pull/6096?live=1) for Python fixtures, [Gin](https://cgc.codes/pr-reviewer/gin-gonic/gin/pull/5030?live=1) for embedded Go types, [Ky](https://cgc.codes/pr-reviewer/sindresorhus/ky/pull/867?live=1) for a TypeScript factory and [Click](https://cgc.codes/pr-reviewer/pallets/click/pull/3884?live=1&view=tests) for indirect test evidence.
+
+**Findings** appears when CGC finds a relevant change with a static call path. Each item names a potential regression, suggests a test or asks a review question. Click a node to open the call site, or choose **Inspect in blast radius** to see the surrounding callers. Try the [mixed-case URL test](https://cgc.codes/pr-reviewer/psf/requests/pull/1385?live=1&finding=url-test-97tuq6).
 
 The rules look for changes such as comparison boundaries, new exits, removed functions, altered URL handling, new dependencies and simple Python signatures with an added required argument. CGC shows up to two items per category. A suggested test is a scenario to check. The graph cannot establish that a bug exists or that a test is missing. An empty result does not imply a safe change.
 

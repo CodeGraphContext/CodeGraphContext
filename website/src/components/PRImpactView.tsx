@@ -16,19 +16,20 @@ const tones = {
   changed: "text-amber-300", callers: "text-blue-300", tests: "text-emerald-300", calls: "text-violet-300",
 };
 
-function Trace({ path, report, analysis }: { path: ImpactPath; report: PRReport; analysis: PRAnalysis }) {
+export function Trace({ path, report, analysis, targetLine }: { targetLine?: number; path: ImpactPath; report: PRReport; analysis: PRAnalysis }) {
   const steps = chain(path);
   return (
     <ol className="flex flex-col gap-2 text-xs sm:flex-row sm:flex-wrap sm:items-center">
       {steps.map((fn, i) => {
         const call = path.edges[i];
-        const href = sourceUrl(report, analysis, fn, call?.line);
+        const line = call?.line ?? (!call && targetLine ? targetLine : fn.line);
+        const href = sourceUrl(report, analysis, fn, line);
         return <li key={fn.id + i} className="flex min-w-0 flex-col gap-1 sm:flex-row sm:items-center sm:gap-2">
           <a className="group flex min-w-0 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[.03] px-3 py-2 hover:border-violet-400"
             href={href} target="_blank" rel="noreferrer">
             <span className="min-w-0 break-all font-mono">
               <span className={tones[fn.isTest ? "tests" : fn.status === "unchanged" ? "callers" : "changed"]}>{fn.name}</span>
-              <span className="mt-1 block text-[11px] text-slate-400">{fn.file.split("/").pop()}:{call?.line ?? fn.line}</span>
+              <span className="mt-1 block text-[11px] text-slate-400">{fn.file.split("/").pop()}:{line}</span>
             </span>
             <ArrowUpRight size={13} className="shrink-0 text-slate-400 group-hover:text-white"/>
           </a>
@@ -90,7 +91,7 @@ function Summary({ report, analysis: a, explore, initialPath }: {
   const description = {
     changed: "Functions touched by the diff, including test functions.",
     callers: "Unchanged functions that can reach a changed function along a static call path.",
-    tests: "Tests with a call path to changed code. CGC did not run these tests.",
+    tests: "These tests can reach changed code. See Tests for edited cases and likely matches. Static paths do not measure branch coverage.",
     calls: "Added and removed caller–callee relationships between the two revisions.",
   };
   const selectedStyle = "border-violet-400/50 bg-violet-400/10";
@@ -148,6 +149,13 @@ function Summary({ report, analysis: a, explore, initialPath }: {
       <div className="border-t border-white/10 bg-[#111827] p-4 sm:p-5">
         {path ? <>
           <p className="mb-3 text-xs font-medium text-slate-300">Execution path · {path.revision === "base" && !a.baseCommit ? "Open the PR diff on GitHub" : "Open a call site on GitHub"}</p>
+          {path.previous && <div className="mb-3 space-y-2 border-b border-white/10 pb-3">
+            <span className="block text-xs font-semibold text-slate-400">Before PR · {a.baseCommit ? "Original source" : "Reconstructed from diff"}</span>
+            <Trace path={{revision:"base", edges:path.previous}} report={report} analysis={a}/>
+          </div>}
+          {path.revision === "head" && <span className="mb-2 block text-xs font-semibold text-emerald-300">
+            PR head{path.edges[0].from.status==="added" ? " · New entry point" : ""}
+          </span>}
           <Trace path={path} report={report} analysis={a}/>
         </> : <>
           <a className="break-all font-mono text-sm text-violet-300 hover:underline" href={sourceUrl(report,a,selected)} target="_blank" rel="noreferrer">

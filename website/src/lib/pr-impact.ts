@@ -10,7 +10,7 @@ const MAX_PATHS = 10000;
 // A helper in a tests/ directory is not necessarily a test. Prefer the
 // parser's test annotations and framework registrations over filename guesses.
 function isTest(node: CodeNode) {
-  if (node.isTest) return true;
+  if (node.isTest != null) return node.isTest;
   if (/\.py$/i.test(node.file)) return /^test(?:_|$|[A-Z])/.test(node.name);
   if (/_test\.go$/i.test(node.file)) return /^Test(?:[A-Z_]|$)/.test(node.name);
   return /(?:^|\/)(?:tests?|specs?|__tests__)\/|[._-](?:test|spec)\.|(?:Test|Tests)\./i.test(node.file)
@@ -44,11 +44,13 @@ function indexGraph(graph: CodeGraph, revision: Revision, renames: Map<string, s
   }
 
   const edges = new Map<string, ImpactEdge>();
+  const chained = new Set<string>();
   for (const link of graph.links) {
     if (link.type !== "CALLS") continue;
     const from = byNode.get(link.source);
     const to = byNode.get(link.target);
     if (!from || !to) continue;
+    if (link.chained) chained.add(to.id);
     // Count each caller/callee relationship once, even after line shifts.
     const key = from.id + "\n" + to.id;
     const current = edges.get(key);
@@ -60,6 +62,11 @@ function indexGraph(graph: CodeGraph, revision: Revision, renames: Map<string, s
   for (const edge of edges.values()) {
     if (!incoming.has(edge.to.id)) incoming.set(edge.to.id, []);
     incoming.get(edge.to.id)!.push(edge);
+  }
+  // Break shortest-path ties in favour of a chained operation over the
+  // initial factory call, retaining both edges for graph exploration.
+  if (chained.size) for (const paths of incoming.values()) {
+    paths.sort((a,b) => Number(chained.has(b.from.id)) - Number(chained.has(a.from.id)));
   }
   return { byFile, symbols, hashes, edges, incoming, files: new Set(graph.files), revision, truncated: graph.truncated };
 }
@@ -144,7 +151,7 @@ function classify(data: PRGraphData, head: GraphIndex, base: GraphIndex, notes: 
 
 // Multi-source reverse BFS. Never splice a base edge into a head path. One
 // shortest chain per origin/target suffices to explain a possible impact.
-function trace(graph: GraphIndex, result: ImpactReport, seen: Map<string, Set<string>>, skipped: Set<string>) {
+function trace(graph: GraphIndex, result: ImpactReport, seen: Map<string, Set<string>>, skipped: Set<string>, prior?: Map<string, ImpactEdge[]>) {
   const reached = new Map<string, Set<string>>();
   const queue: { fn: ImpactFunction; target: string; edges: ImpactEdge[] }[] = [];
   for (const fn of graph.symbols.values()) {
@@ -166,6 +173,7 @@ function trace(graph: GraphIndex, result: ImpactReport, seen: Map<string, Set<st
       reached.set(caller.id, targets);
       const path = [edge, ...edges];
       if (!caller.isTest) queue.push({ fn: caller, target, edges: path });
+      if (prior && prior.size < MAX_PATHS) prior.set(caller.id + "\n" + target, path);
       if (shown.has(target)) continue;
       if (!shown.size) {
         if (caller.isTest) result.tests.push(caller);
@@ -229,7 +237,21 @@ export function analyzeImpact(data: PRGraphData, headGraph: CodeGraph, baseGraph
   const seen = new Map<string, Set<string>>();
   const skipped = new Set<string>();
   trace(head, result, seen, skipped);
-  trace(base, result, seen, skipped);
+  const prior = new Map<string, ImpactEdge[]>();
+  trace(base, result, seen, skipped, prior);
+  for (const path of result.paths) {
+    if (path.revision !== "head") continue;
+    const origin = path.edges[0].from;
+    if (origin.status === "added") continue;
+    // Look up a separate trace. Never join a base call to a head call.
+    for (let i = path.edges.length - 1; i >= 0; i--) {
+      const to = path.edges[i].to;
+      if (to.status === "added") continue;
+      const original = prior.get(origin.id + "\n" + to.id);
+      if (original) path.previous = original;
+      break;
+    }
+  }
   if ([...skipped].some(id => !seen.has(id))) {
     notes.add(`Some callers fall outside the limit of ${MAX_HOPS} calls or ${MAX_PATHS.toLocaleString("en-US")} paths.`);
   }

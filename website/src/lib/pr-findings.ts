@@ -6,9 +6,13 @@ type Edit = { line: number; snippet: string; before?: string };
 type Group = {
   target: ImpactFunction;
   caller?: ImpactPath;
+  entry?: ImpactPath;
   test?: ImpactPath;
   testFiles: Set<string>;
   edits: Edit[];
+  // Keep the verified start of a replacement for multi-line conditions.
+  // It is not a one-to-one preimage and must not appear as one in the UI.
+  replaced: Map<number,string>;
 };
 
 const origin = (path: ImpactPath) => path.edges[0].from;
@@ -24,7 +28,8 @@ const rank = (path: ImpactPath) => {
 // A missing patch, stale snapshot or uncertain owner is not a basis for a
 // line-specific claim. Pair old/new snippets only for one-for-one edits.
 function collectEdits(file: PRNode, groups: Group[], head: string[], base: string[]) {
-  let old = 0, line = 0, removed = 0, previous = -1;
+  let old = 0, line = 0, removed = 0;
+  let first: string | undefined;
   let next = 0;
   const active: Group[] = [];
   groups.sort((a,b) => a.target.line - b.target.line || (b.target.end ?? 0) - (a.target.end ?? 0));
@@ -38,11 +43,13 @@ function collectEdits(file: PRNode, groups: Group[], head: string[], base: strin
     } else if (raw.startsWith(" ")) {
       line++; old++; removed = 0;
     } else if (raw.startsWith("-")) {
+      if (!removed) first = base[old - 1]?.trim();
       removed++;
-      previous = base[old - 1]?.trim() === raw.slice(1).trim() ? old - 1 : -1;
+      if (base[old - 1]?.trim() !== raw.slice(1).trim()) first = undefined;
       old++;
     } else if (raw.startsWith("+") && line > 0) {
-      const before = removed === 1 && !lines[i + 1]?.startsWith("+") ? base[previous]?.trim() : undefined;
+      const prior = removed && first && first.length <= 240 ? first : undefined;
+      const before = removed === 1 && !lines[i + 1]?.startsWith("+") ? prior : undefined;
       removed = 0;
       const pos = line++;
       const snippet = head[pos - 1]?.trim();
@@ -52,7 +59,8 @@ function collectEdits(file: PRNode, groups: Group[], head: string[], base: strin
       while (active.length && (active.at(-1)!.target.end ?? active.at(-1)!.target.line) < pos) active.pop();
       const owner = active.at(-1);
       if (!owner || owner.edits.length >= 80) continue;
-      owner.edits.push({line:pos, snippet, before: before && before.length <= 240 ? before : undefined});
+      if (prior) owner.replaced.set(pos,prior);
+      owner.edits.push({line:pos, snippet, before});
     }
   }
 }
@@ -62,7 +70,7 @@ function indexTargets(analysis: PRAnalysis) {
   const files = new Map<string, Group[]>();
   for (const target of analysis.changed) {
     if (target.isTest || !changed(target)) continue;
-    const group: Group = {target, testFiles:new Set(), edits:[]};
+    const group: Group = {target, testFiles:new Set(), edits:[], replaced:new Map()};
     groups.set(target.id, group);
     if (!files.has(target.file)) files.set(target.file, []);
     files.get(target.file)!.push(group);
@@ -77,6 +85,8 @@ function indexTargets(analysis: PRAnalysis) {
     if (key === "test") group.testFiles.add(origin(path).file);
     const current = group[key];
     if (!current || rank(path) < rank(current)) group[key] = path;
+    if (key === "caller" && !changed(origin(path)) && origin(path).file !== endpoint.file &&
+      (!group.entry || rank(path) < rank(group.entry))) group.entry = path;
   }
   return {groups, files};
 }
@@ -102,6 +112,74 @@ function appendedParameter(target: ImpactFunction, edit: Edit) {
     b.every(arg => /^[a-zA-Z_]\w*$/.test(arg))) return b.at(-1);
 }
 
+// Only mention a particular field if both the guard and the conversion
+// refer to that field. A new local wrapper by itself is not evidence of risk.
+function numericOption(group: Group) {
+  if (!/\.[cm]?[jt]sx?$/i.test(group.target.file)) return;
+  for (const [i, edit] of group.edits.entries()) {
+    if (!/^if\s*\(/.test(edit.snippet) || !edit.snippet.includes("typeof")) continue;
+    const key = /\b(\w+)\s*===?\s*["']([a-zA-Z_]\w{0,39})["']/.exec(edit.snippet);
+    const check = /\btypeof\s+(\w+)\[(\w+)\]\s*===?\s*["']number["']/.exec(edit.snippet);
+    const next = group.edits[i+1];
+    if (!key || !check || key[1] !== check[2] || next?.line !== edit.line + 1) continue;
+    const wrap = /\[(\w+)\]\s*:\s*\{\s*(\w{1,40})\s*:\s*(\w+)\[(\w+)\]\s*[,}]/.exec(next.snippet);
+    if (wrap && wrap[1] === key[1] && wrap[3] === check[1] && wrap[4] === key[1]) {
+      return {edit, field:key[2], property:wrap[2]};
+    }
+  }
+}
+
+// A type switch may broaden an existing pointer-only assertion to values
+// as well. Verify the receiver and both concrete types before describing it.
+function typeSwitch(group: Group) {
+  if (!group.target.file.endsWith(".go")) return;
+  for (const [i, edit] of group.edits.entries()) {
+    const match = /^switch\s+(\w+)\.\(type\)\s*\{/.exec(edit.snippet);
+    const next = group.edits[i+1];
+    if (!match || next?.line !== edit.line + 1) continue;
+    const pair = /^case\s+(\*?)([\w.]+),\s*(\*?)\2:/.exec(next.snippet);
+    if (!pair || pair[1] === pair[3]) continue;
+    const old = /^if\s+\w+,\s*(\w+)\s*:=\s*(\w+)\.\(\*([\w.]+)\);\s*\1\s*\{/.exec(group.replaced.get(edit.line) ?? "");
+    if (!old || old[2] !== match[1] || old[3] !== pair[2]) continue;
+    return {edit:next, type:pair[2]};
+  }
+}
+
+// Match the same operand on both sides. Empty strings and empty collections
+// are false in Python, so changing a None guard can change a public result.
+function emptyValue(group: Group) {
+  if (!group.target.file.endsWith(".py")) return;
+  for (const [i,edit] of group.edits.entries()) {
+    const old = /^((?:el)?if\s+(?:[\w.]+ and )*)([\w.]+) is (not )?None:/.exec(group.replaced.get(edit.line) ?? "");
+    if (!old) continue;
+    const predicate = old[1] + (old[3] ? "" : "not ") + old[2];
+    const rest = edit.snippet.slice(predicate.length);
+    if (!edit.snippet.startsWith(predicate) || !/^(?::|\s+and\b)/.test(rest)) continue;
+    const following = group.edits.slice(i+1,i+8).filter(e => e.line <= edit.line+7);
+    const fallback = following.find(e => e.snippet.startsWith(old[2]+" = f"));
+    const prefix = fallback && /\{(?:\w+\.)*(\w+)\}/.exec(fallback.snippet)?.[1];
+    const flag = /^self\.(\w+)$/.exec(following[0]?.snippet ?? "")?.[1];
+    return {edit, name:old[2].split(".").pop()!, positive:!!old[3], prefix, flag};
+  }
+}
+
+// URL parsing validates port syntax when .port is read. Compare only with
+// a verified prior split on a colon, never an unrelated parsing expression.
+function addressParsing(group: Group) {
+  if (!group.target.file.endsWith(".py")) return;
+  for (const [i, edit] of group.edits.entries()) {
+    const old = group.replaced.get(edit.line);
+    if (!old || !/\.(?:partition|split)\(["']:["']/.test(old)) continue;
+    const split = /^(?:(\w+)\s*=\s*)?(?:[\w.]+\.)?(?:urlsplit|urlparse)\(/.exec(edit.snippet);
+    if (!split) continue;
+    const fallback = /\)\.hostname\s+or\s+["']([\w.-]{1,60})["']/.exec(edit.snippet);
+    if (fallback) return {edit, fallback:fallback[1]};
+    if (!split[1]) continue;
+    const port = group.edits.slice(i+1,i+4).find(e => e.line <= edit.line + 3 && e.snippet.endsWith("= " + split[1] + ".port"));
+    if (port) return {edit:port};
+  }
+}
+
 // A shared link must not quietly select the next result matching a rule
 // after its original call chain or patch has changed.
 function stableId(finding: ReviewFinding) {
@@ -118,16 +196,25 @@ export function buildFindings(
   data: PRGraphData, analysis: PRAnalysis, sources: {head: Source[]; base: Source[]},
 ): ReviewFinding[] {
   const {groups, files} = indexTargets(analysis);
+  const testFiles = new Set(analysis.changed.filter(n => n.isTest && n.revision === "head").map(n => n.file));
+  const zeroOptions = new Set<string>();
   const dependencies = new Map<string, Map<number, string>>();
   for (const {from, to, inferred, line} of analysis.addedEdges ?? []) {
     if (inferred || !line || from.id === to.id || from.isTest || to.isTest ||
       from.revision !== "head" || to.revision !== "head" || from.status !== "modified") continue;
+    if (to.status === "added" && from.file === to.file) continue;
     if (!dependencies.has(from.id)) dependencies.set(from.id, new Map());
     dependencies.get(from.id)!.set(line, to.name);
   }
   const head = new Map(sources.head.map(s => [s.path,s.content]));
   const base = new Map(sources.base.map(s => [s.path,s.content]));
   for (const file of data.nodes) {
+    if (testFiles.has(file.file)) {
+      for (const line of file.gitDiff?.split("\n") ?? []) {
+        if (line[0] !== "+") continue;
+        for (const match of line.matchAll(/\b([a-zA-Z_]\w{0,39})["']?\s*:\s*0\s*[,}]/g)) zeroOptions.add(match[1]);
+      }
+    }
     const targets = files.get(file.file);
     if (!targets || !targets.some(g => g.test || g.caller)) continue;
     collectEdits(file,targets,head.get(file.file)?.split("\n") ?? [],base.get(file.previousFilename ?? file.file)?.split("\n") ?? []);
@@ -140,8 +227,8 @@ export function buildFindings(
     const {target,caller,test,edits} = group;
     const path = caller ?? test;
     if (!path) continue;
-    function add(rule:string, score:number, kind:ReviewFinding["kind"], title:string, detail:string, edit?:Edit) {
-      const evidence = kind === "test" ? test ?? caller : caller ?? test;
+    function add(rule:string, score:number, kind:ReviewFinding["kind"], title:string, detail:string, edit?:Edit, trace?:ImpactPath) {
+      const evidence = trace ?? (kind === "test" ? test ?? caller : caller ?? test);
       if (!evidence) return;
       const id = rule + "-" + kind;
       const current = best.get(id);
@@ -194,6 +281,60 @@ export function buildFindings(
       continue;
     }
 
+    const numeric = numericOption(group);
+    if (numeric) {
+      const {field, property, edit} = numeric;
+      if (!zeroOptions.has(field)) add("numeric",85,"test",`Keep a zero value when merging ${field}`,
+        `Start with {${field}: 0} and apply {${field}: {}}. Check that ${field}.${property} stays 0 after the number becomes an object.`,
+        edit,group.entry);
+      add("override",82,"question",`Which ${property} wins for ${field}?`,
+        `The new branch copies a number into ${field}.${property}. If a later object explicitly sets ${property} to 1, should that replace an inherited value of 3?`,edit);
+      continue;
+    }
+
+    const parsed = addressParsing(group);
+    if (parsed) {
+      if (parsed.fallback) {
+        add("hostname",85,"question",`When should the host default to ${parsed.fallback}?`,
+          `For http://[::1]:8080/ the parser extracts ::1. If the URL has no hostname, ${target.name} now uses ${parsed.fallback}. Is that the intended fallback?`,parsed.edit);
+      } else {
+        const lines = head.get(target.file)?.split("\n") ?? [];
+        const override = lines.slice(parsed.edit.line,Math.min(target.end ?? 0,parsed.edit.line+20))
+          .some(line => /^\s*if port(?:\s+or port == 0)?:/.test(line));
+        add("port",90,"regression",override ? "An invalid port can block an explicit override" : "Reading the port can raise an error",
+          `The URL parser keeps IPv6 hosts such as [::1] intact. Reading .port can raise ValueError for localhost:bad. ` +
+          (override ? "Should an explicit port of 8000 take precedence here?" : `How should ${target.name} handle invalid ports?`),parsed.edit);
+      }
+      continue;
+    }
+
+    const pair = typeSwitch(group);
+    if (pair) {
+      const next = head.get(target.file)?.split("\n")[pair.edit.line] ?? "";
+      const status = /\.WriteHeader\((http\.Status\w+|\d{3})\)/.exec(next)?.[1];
+      const source = caller?.edges.at(-1)?.from;
+      const body = source ? head.get(source.file)?.split("\n").slice(source.line-1,source.end).join("\n") : "";
+      const methods = body?.includes(".GET(") && body.includes(".HEAD(");
+      add("pointer",85,"question",`What changes for ${pair.type} passed by value?`,
+        `Previously only *${pair.type} matched. ` +
+        (status ? `Both forms now write ${status}. ` : "The value now enters the same branch. ") +
+        (status && methods ? "Do GET and HEAD still succeed for a valid resource?"
+          : "Should the caller see the same result for both forms?"),pair.edit,
+        test && changed(origin(test)) ? test : caller);
+      continue;
+    }
+
+    const empty = emptyValue(group);
+    if (empty) {
+      const {name, positive, edit, prefix, flag} = empty;
+      const fallback = prefix && flag && !positive;
+      add("empty",fallback ? 85 : 80,"question",`Should an empty ${name} behave like None?`,
+        `An empty string or list now ${positive ? "skips this branch" : "passes the first check"}. ` +
+        (fallback ? `With ${prefix} set, should turning off ${flag} always suppress the generated ${name}?`
+          : `Compare how ${target.name} handles an omitted value and an explicitly empty one.`),edit);
+      continue;
+    }
+
     const separator = edits.find(e => /^if\b/.test(e.snippet) && /[=!]={1,2}\s*['"]\/['"]/.test(e.snippet)
       && /[=!]={1,2}\s*['"]\?['"]/.test(e.snippet) && !e.snippet.includes("#"));
     if (separator) {
@@ -239,24 +380,21 @@ export function buildFindings(
     const call = calls && edits.find(edit => calls.has(edit.line));
     if (call) {
       const name = calls.get(call.line)!;
-      add("dependency",60,"regression","A new dependency may affect this caller",
-        `The edited function now calls ${name}. Check whether an error from that call could change the result seen upstream.`,call);
-      add("dependency",60,"question",`What if ${name} fails?`,
-        "Should the new call stop the operation, use a fallback or propagate the failure to the linked caller?",call);
-      if (!test || !changed(origin(test))) add("dependency",60,"test","Exercise the dependency’s failure path",
-        `Simulate a failure in ${name} and check the outcome at the linked call site.`,call);
+      add("dependency",60,"question",`What happens if ${name} fails?`,
+        `${target.name} now calls ${name}. If it fails, should ${origin(caller).name} receive an error or a fallback value?`,call);
       continue;
     }
 
-    const condition = edits.find(e => /^(?:if|elif|else if|while|case)\b/.test(e.snippet));
+    const condition = edits.find(e => /^(?:if|elif|else if|while|case)\b/.test(e.snippet) && !!e.before);
     const result = edits.find(e => /^return\s+/.test(e.snippet) && e.before?.startsWith("return "));
     const relevant = condition ?? result;
     if (!relevant) continue;
-    add("behavior",30,"question",condition ? "Which inputs should take this branch?" : "Does the new result match caller expectations?",
-      condition ? "Compare the caller’s output when this condition is true and when it is false."
-        : "Compare the previous and current return values for the same input at the linked call site.",relevant);
-    if (!test && !analysis.partial) add("unlinked",30,"test","Check the caller’s behavior",
-      "CGC found no static test path to this function in the indexed code. Check existing tests or add a case through this caller.",relevant);
+    const source = origin(path);
+    add("behavior",30,"question",condition ? `Who sees the new branch in ${target.name}?` : `What should ${target.name} return?`,
+      (condition ? "Choose an input that passes only one of these conditions. " : "Use the same input on both revisions. ") +
+      (source.isTest ? `Which assertion in ${source.name} checks the result?` : `What difference would ${source.name} observe?`),relevant);
+    if (!test && !testFiles.size && !analysis.partial) add("unlinked",30,"test",`Check ${target.name} through ${source.name}`,
+      "CGC found no static test path in the indexed code. Look for an existing assertion first, then check the result through this caller.",relevant);
   }
   const ranked = [...best.values()].sort((a,b) => b.score-a.score);
   const kinds = ["regression","test","question"] as const;

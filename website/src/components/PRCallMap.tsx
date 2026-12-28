@@ -187,7 +187,7 @@ function FindingContent({ finding, analysis }: { finding: ReviewFinding; analysi
     </text>
     <FindingPath finding={finding}/>
     <text x="44" y="582" fontSize="18" fill="#bfcee4">
-      {analysis.changed.length} changed functions · {analysis.callers.length} unchanged callers · {analysis.tests.length} linked tests
+      {analysis.changed.length} changed functions · {analysis.callers.length} unchanged callers · {analysis.tests.length} tests with paths · {analysis.testMap?.edited.length ?? 0} edited tests
     </text>
   </>;
 }
@@ -223,7 +223,8 @@ export const PRImpactCard = forwardRef<SVGSVGElement, CardProps>(({report, analy
     <text x="44" y="158" fontSize="21" fontWeight="600">
       <tspan fill={ink.changed.line}>{analysis.changed.length} changed functions</tspan>
       <tspan dx="32" fill={ink.caller.line}>{analysis.callers.length} unchanged callers</tspan>
-      <tspan dx="32" fill={ink.test.line}>{analysis.tests.length} linked tests</tspan>
+      <tspan dx="32" fill={ink.test.line}>{analysis.tests.length} tests with paths</tspan>
+      {analysis.testMap && <tspan dx="32" fill="#c3b3fc">{analysis.testMap.edited.length} edited tests</tspan>}
     </text>
     <rect x="38" y="184" width="1124" height="356" fill="url(#call-grid)" />
     <g transform="translate(60 198)"><PRCallMap analysis={analysis} path={path} print/></g>

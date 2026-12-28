@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } 
 import { usePRAnalysis } from "../hooks/usePRAnalysis";
 import { PRImpactView } from "./PRImpactView";
 import { PRImpactCard } from "./PRCallMap";
+import { PRGuide, PRTests } from "./PRGuide";
 import { PRFindings } from "./PRFindings";
 import { findingLabels } from "../lib/pr-traces";
 import type { PRAnalysis, ReviewFinding, ImpactPath } from "../lib/pr-impact-types";
@@ -22,7 +23,7 @@ const secondary = `${button} border border-white/15 bg-white/[0.03] hover:bg-whi
 const primary = `${button} border border-violet-400/50 bg-violet-600 text-white hover:bg-violet-500`;
 const modal = "max-h-[94dvh] w-[94vw] overflow-auto rounded-xl border-white/15 bg-[#101520] text-slate-100";
 
-function ShareReport({ report, analysis, selected }: { report: PRReport; analysis?: PRAnalysis; selected?: ReviewFinding }) {
+function ShareReport({ report, analysis, selected, section }: { section:string; report: PRReport; analysis?: PRAnalysis; selected?: ReviewFinding }) {
   const card = useRef<SVGSVGElement>(null);
   const [copied, setCopied] = useState("");
   const [fallback, setFallback] = useState("");
@@ -31,7 +32,8 @@ function ShareReport({ report, analysis, selected }: { report: PRReport; analysi
   const base = new URL(report.route, window.location.origin);
   const entries = analysis?.findings ?? [];
   const picked = entries.find(f => f.id === choice);
-  const url = picked ? findingUrl(base.href, picked.id) : base.href + (entries.length ? "&view=impact" : "");
+  const url = picked ? findingUrl(base.href, picked.id) : base.href +
+    (analysis && (section === "impact" || section === "tests" || section==="review") ? "&view=" + (section==="tests" ? "tests" : "impact") : "");
 
   async function copy(value: string, kind: string) {
     try {
@@ -186,8 +188,9 @@ export default function PRReportView({ data, onExplore }: { data: PRGraphData; o
   const live = meta.source === "github";
   const state = usePRAnalysis(data);
   const query = new URLSearchParams(window.location.search);
-  const [view, setView] = useState<"review" | "impact" | "files">(
-    !live ? "files" : query.get("view") === "impact" ? "impact" : "review"
+  const [view, setView] = useState<"guide" | "tests" | "review" | "impact" | "files">(
+    !live ? "files" : query.has("finding") ? "review" : query.get("view") === "impact" ? "impact" :
+      query.get("view") === "tests" ? "tests" : "guide"
   );
   const [selection, setSelection] = useState(query.get("finding") ?? "");
   const [focusPath, setFocusPath] = useState<ImpactPath>();
@@ -195,11 +198,14 @@ export default function PRReportView({ data, onExplore }: { data: PRGraphData; o
   const entries = impact?.findings ?? [];
   const finding = entries.find(f => f.id === selection) ?? entries[0];
   const stale = !!selection && !!impact && selection !== finding?.id;
+  const guide = impact?.guide && (view === "guide" || (view === "review" && !finding));
+  const tests = view === "tests" && impact?.testMap;
   const showFiles = view === "files";
   const review = view === "review" && !!finding;
   function openImpact(path?: ImpactPath) {
     setFocusPath(path);
     setView("impact");
+    jump();
   }
   async function exploreCalls() {
     const { explorerData } = await import("../lib/pr-analysis");
@@ -210,6 +216,11 @@ export default function PRReportView({ data, onExplore }: { data: PRGraphData; o
   const [selected, setSelected] = useState(files[0]?.path);
   const current = files.find(f => f.path === selected);
   const details = useRef<HTMLDivElement>(null);
+  const navigation = useRef<HTMLDivElement>(null);
+  function jump() {
+    if (navigation.current && navigation.current.getBoundingClientRect().top < 0)
+      navigation.current.scrollIntoView({block:"start"});
+  }
   const outsideTop = current && files.indexOf(current) >= MAP_LIMIT;
   function select(path: string) {
     setSelected(path);
@@ -233,10 +244,11 @@ export default function PRReportView({ data, onExplore }: { data: PRGraphData; o
         {meta.source === "snapshot" && <Link to={report.route + "?live=1"} className="text-xs text-slate-400 underline underline-offset-4 hover:text-white">Load latest</Link>}
       </div>
       <div className="mb-3 mt-3 flex flex-wrap items-center justify-between gap-4">
-        <h1 className="min-w-0 flex-1 basis-96 break-words text-2xl font-semibold leading-tight tracking-tight text-white lg:text-3xl">{meta.prTitle}</h1>
+        <h1 className="min-w-0 flex-1 basis-96 break-words text-2xl font-semibold leading-tight tracking-tight text-white lg:text-3xl">{meta.prTitle.split(/(`[^`\n]+`)/g).map((chunk,i) => i%2
+          ? <code className="font-mono text-[0.93em] text-slate-200" key={i}>{chunk.slice(1,-1)}</code> : chunk)}</h1>
         <div className="flex flex-wrap gap-2">
           <a className={secondary} href={report.github} target="_blank" rel="noreferrer"><Github size={16} /> GitHub <ArrowUpRight size={14} /></a>
-          {!!files.length && <ShareReport report={report} analysis={!showFiles && impact?.changed.length ? impact : undefined} selected={review ? finding : undefined} />}
+          {!!files.length && <ShareReport report={report} analysis={!showFiles && impact?.changed.length ? impact : undefined} selected={review ? finding : undefined} section={view} />}
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-slate-400">
@@ -254,20 +266,25 @@ export default function PRReportView({ data, onExplore }: { data: PRGraphData; o
         <span className="font-mono font-semibold text-rose-300">−{report.deletions.toLocaleString("en-US")}</span>
         {report.fromPatches && <span className="text-xs text-amber-200">Visible patches only</span>}
       </div>
-      {live && <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-white/10 text-sm font-semibold sm:gap-x-6">
+      {live && <div ref={navigation} className="mb-4 flex scroll-mt-3 flex-wrap items-center gap-x-3 gap-y-2 border-b border-white/10 text-xs font-semibold sm:gap-x-6 sm:text-sm">
+        {impact?.guide && <button className="flex items-center gap-1.5 border-b-2 border-transparent pb-3 text-slate-400 aria-pressed:border-violet-400 aria-pressed:text-violet-200" aria-pressed={!!guide} onClick={()=>setView("guide")}>Overview</button>}
         {!!entries.length && <button className="flex items-center gap-1.5 border-b-2 border-transparent pb-3 text-slate-400 aria-pressed:border-violet-400 aria-pressed:text-violet-200" aria-pressed={review} onClick={() => setView("review")}>
           <ListChecks className="hidden sm:block" size={17}/>Findings <span className="rounded-md bg-violet-400/15 px-1.5 text-xs leading-5 text-violet-200">{entries.length}</span>
         </button>}
-        <button className="flex items-center gap-2 border-b-2 border-transparent pb-3 text-slate-400 aria-pressed:border-violet-400 aria-pressed:text-violet-200" aria-pressed={!review && !showFiles} onClick={() => openImpact()}>
+        <button className="flex items-center gap-2 border-b-2 border-transparent pb-3 text-slate-400 aria-pressed:border-violet-400 aria-pressed:text-violet-200" aria-pressed={view==="impact"} onClick={() => openImpact()}>
           <Network className="hidden sm:block" size={17}/>Blast radius
         </button>
+        {impact?.testMap && <button className="flex items-center gap-1.5 border-b-2 border-transparent pb-3 text-slate-400 aria-pressed:border-violet-400 aria-pressed:text-violet-200" aria-pressed={!!tests} onClick={()=>setView("tests")}>Tests</button>}
         <button className="flex items-center gap-2 border-b-2 border-transparent pb-3 text-slate-400 aria-pressed:border-violet-400 aria-pressed:text-violet-200" aria-pressed={showFiles} onClick={() => setView("files")}>
           <Files className="hidden sm:block" size={16}/>Files
         </button>
       </div>}
       {stale && !showFiles && <p role="status" className="mb-3 text-sm text-amber-200">The linked finding is unavailable on this revision. Showing the latest analysis.</p>}
-      {!showFiles && impact && !entries.length && !stale && <p className="mb-3 text-sm text-slate-400">No review rule matched a traceable change in this index. Other risks may still exist.</p>}
-      {review ? <PRFindings report={report} analysis={impact} finding={finding}
+      {view === "impact" && impact && !entries.length && !stale && <p className="mb-3 text-sm text-slate-400">No review rule matched a traceable change in this index. Other risks may still exist.</p>}
+      {guide ? <PRGuide analysis={impact} report={report} inspect={openImpact} tests={()=>{setView("tests");jump();}}
+        review={f=>{setSelection(f.id);setView("review");jump();}}/>
+        : tests ? <PRTests analysis={impact} report={report} inspect={openImpact}/>
+        : review ? <PRFindings report={report} analysis={impact} finding={finding}
         onSelect={setSelection} inspect={() => openImpact(finding.path)} />
         : !showFiles ? <PRImpactView state={state} report={report} files={() => setView("files")} explore={exploreCalls} initialPath={focusPath} /> : current ? (
         <div className="grid overflow-hidden rounded-2xl border border-white/[.13] bg-[#0d121d] lg:grid-cols-[minmax(0,1fr)_320px]">

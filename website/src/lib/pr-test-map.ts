@@ -1,0 +1,226 @@
+import type { ImpactFunction, ImpactPath, PRAnalysis } from "./pr-impact-types";
+import type { PRGraphData } from "./pr-mock-data";
+
+export interface TestEvidence {
+  test: ImpactFunction;
+  kind: "path" | "related" | "unresolved";
+  target?: ImpactFunction;
+  path?: ImpactPath;
+  reason: string;
+  assertion?: string;
+  example?: string;
+  exampleLine?: number;
+  testLine?: number;
+  targetLine?: number;
+}
+
+export interface TestMap {
+  edited: TestEvidence[];
+  unchanged: ImpactFunction[];
+  removed: ImpactFunction[];
+}
+
+type Source = { path: string; content: string };
+type Lines = Map<number, string>;
+type Term = { line: number; key: boolean; argument: boolean };
+type Match = { target: ImpactFunction; term: Term };
+type Index = Map<string, Match[]>;
+
+// Keep the patch and source in agreement. Only new lines in a changed
+// definition can supply lexical evidence. A removed option is not a new link.
+function edits(data: PRGraphData, head: Map<string, string[]>, functions: ImpactFunction[]) {
+  const files = new Map<string, ImpactFunction[]>();
+  for (const fn of functions) {
+    if (!files.has(fn.file)) files.set(fn.file, []);
+    files.get(fn.file)!.push(fn);
+  }
+  const result = new Map<string, Lines>();
+  for (const file of data.nodes) {
+    const source = head.get(file.file), spans = files.get(file.file);
+    if (!source || !spans || !file.gitDiff || file.type !== "File") continue;
+    spans.sort((a,b) => a.line - b.line || (b.end ?? b.line) - (a.end ?? a.line));
+    const active: ImpactFunction[] = [];
+    let line = 0, next = 0;
+    for (const row of file.gitDiff.split("\n")) {
+      const header = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(row);
+      if (header) { line = Number(header[1]); continue; }
+      if (!line) continue;
+      if (row.startsWith(" ")) { line++; continue; }
+      if (!row.startsWith("+")) continue;
+      const pos = line++;
+      const text = source[pos-1]?.trim();
+      if (!text || text.length > 600 || row.slice(1).trim() !== text) continue;
+      while (next < spans.length && spans[next].line <= pos) active.push(spans[next++]);
+      while (active.length && (active.at(-1)!.end ?? active.at(-1)!.line) < pos) active.pop();
+      const fn = active.at(-1);
+      if (!fn) continue;
+      if (!result.has(fn.id)) result.set(fn.id, new Map());
+      const lines = result.get(fn.id)!;
+      if (lines.size < 180) lines.set(pos, text);
+    }
+  }
+  return result;
+}
+
+const generic = new Set(("assert async await catch class const create default delete describe error except export extends false finally format function " +
+  "import include input instance instanceof isinstance lambda length match message module number object option options output param params print " +
+  "public raise request require response result return runner server should static string super switch throw throws undefined unknown value values while " +
+  "context status expected actual equal equals assertequal expect client config command headers boolean interface").split(" "));
+
+// Look past documentation, decorators and bare declaration lines when
+// choosing a source destination. Keep the actual coordinates in the PR.
+function* statements(lines: Lines): Generator<{line: number; text: string}, undefined> {
+  let block = "";
+  for (const [line, text] of lines) {
+    if (block) {
+      if (text.includes(block)) block = "";
+      continue;
+    }
+    const marker = /^(?:\/\*|"""|''')/.exec(text)?.[0];
+    if (marker) {
+      const end = marker === "/*" ? "*/" : marker;
+      if (!text.includes(end, marker.length)) block = end;
+      continue;
+    }
+    if (/^(?:#|\/\/|\*|@|[{}()[\];,]+$)/.test(text)) continue;
+    if (/^(?:(?:async )?def |func |(?:export )?(?:async )?function )/.test(text) && /[:{]$/.test(text)) continue;
+    if (/=>\s*\{?$/.test(text)) continue;
+    yield { line, text };
+  }
+}
+
+// Ignore test descriptions and ordinary string contents. Quoted keys in
+// guards and lookups can pair with actual object fields in tests.
+function terms(lines: Lines) {
+  const found = new Map<string, Term>();
+  for (const {line, text} of statements(lines)) {
+    for (const part of text.matchAll(/\/\/.*|#.*|\/\*.*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`[^`]*`|[\w$]+/g)) {
+      const token = part[0];
+      if (token.startsWith("#") || token.startsWith("/")) continue;
+      const quoted = /^['"`]/.test(token);
+      const name = quoted ? token.slice(1,-1) : token;
+      if (!/^[a-zA-Z_]\w{4,59}$/.test(name) || generic.has(name.toLowerCase())) continue;
+      const before = text.slice(0,part.index), after = text.slice(part.index! + token.length);
+      const key = quoted && /(?:[=!]==?|\[)\s*$/.test(before);
+      const argument = /^\s*(?::|=(?!=|>))/.test(after);
+      if (quoted && !key && !argument) continue;
+      const prev = found.get(name);
+      if (!prev || (key && !prev.key) || (argument && !prev.argument)) {
+        found.set(name, { line, key: key || !!prev?.key, argument: argument || !!prev?.argument });
+      }
+      if (found.size >= 96) return found;
+    }
+  }
+  return found;
+}
+
+// Evidence for runner-driven tests is explicitly separate from CALLS. Require
+// an assertion and either two shared identifiers or a named, exercised key.
+// A common name or an equally plausible alternative stays unresolved.
+function related(test: ImpactFunction, rows: Lines, index: Index) {
+  const scores = new Map<string, { target: ImpactFunction; line: number; score: number; names: string[]; distinctive: boolean }>();
+  for (const [name, usage] of terms(rows)) {
+    const candidates = index.get(name);
+    if (!candidates || candidates.length > 6) continue;
+    for (const {target, term} of candidates) {
+      const item = scores.get(target.id) ?? { target, line: term.line, names: [], score: 0, distinctive: false };
+      const named = test.name.toLowerCase().includes(name.toLowerCase());
+      const keyed = term.key && usage.argument;
+      item.distinctive ||= candidates.length === 1 && named && (keyed || (name.length >= 9 && /[a-z][A-Z]/.test(name)));
+      item.score += (keyed ? 5 : 0) + (candidates.length === 1 ? 3 : 1) + (name.length >= 12 ? 2 : 0);
+      if (keyed || candidates.length === 1) item.line = term.line;
+      item.names.push(name);
+      scores.set(target.id,item);
+    }
+  }
+  const [first, second] = [...scores.values()].sort((a,b) => b.score - a.score);
+  if (!first || first.score === second?.score || (!first.distinctive && (first.names.length < 2 || first.score < 4))) return;
+  return {
+    target: first.target, targetLine: first.line,
+    reason: "The edited test and implementation both reference " + first.names.slice(0,3).join(", ") + ". No call path was resolved.",
+  };
+}
+
+function assertionIn(test: ImpactFunction, source: string[] = [], added?: Lines) {
+  let assertion: string | undefined, testLine = test.line, best = -1;
+  const end = Math.min(test.end ?? test.line, test.line + 240, source.length);
+  for (let line = test.line; line <= end; line++) {
+    const value = source[line-1].trim();
+    if (value.length > 200 || /^(?:#|\/\/|\*|\/\*|"""|''')/.test(value)) continue;
+    if (!/^(?:(?:await )?(?:assert\b|assert[A-Z]|self\.assert|expect\(|t\.(?:is|deepEqual|true|false|throws|equal)\b|require\.(?:Equal|True|False)\b))/.test(value)) continue;
+    if (/[({,]$/.test(value)) continue;
+    const score = (added?.has(line) ? 3 : 0)
+      + (/==|\bin\b|\b(?:Equal|is|deepEqual)\(|\.to[A-Z]/.test(value) ? 1 : 0)
+      + (/^assert\s.*["']/.test(value) ? 1 : 0);
+    if (score > best) { assertion = value; testLine = line; best = score; }
+  }
+  // Show a real changed setup or parameter case alongside the assertion.
+  // It is a source excerpt, never an inferred runtime observation.
+  let example: string | undefined, exampleLine: number | undefined, top = 0;
+  for (const [n, text] of added ?? []) {
+    if (!assertion || n >= testLine || text.length > 170 || text.length < 5 ||
+        /^(?:#|\/\/|\*|@|def |async def |func |test\(|it\(|assert|require\.|self\.assert|["']{3})/.test(text)) continue;
+    if (!/["'\x60]|\b\d+\b/.test(text)) continue;
+    const weight = (/^\(.*[,)]$/.test(text) ? 6 : 0) + (/\w+\(.*\)\./.test(text) ? 6 : 0)
+      + (/[:=]/.test(text) ? 2 : 0) + (/["']/.test(text) ? 2 : 0) + (/\d/.test(text) ? 1 : 0)
+      + (/\b(?:get|post|request|query|invoke|call|run)\b|[Rr]equest\(/.test(text) ? 2 : 0);
+    const score = weight + (/^\(\s*[[(].*,.*[\])]/.test(text) ? 3 : 0);
+    if (score > top) { top = score; example = text; exampleLine = n; }
+  }
+  return { assertion, testLine, ...(example && {example, exampleLine}) };
+}
+
+export function buildTestMap(data: PRGraphData, analysis: PRAnalysis, sources: {head: Source[]; base: Source[]}): TestMap {
+  const changed = analysis.changed.filter(fn => fn.revision === "head" && (fn.status === "added" || fn.status === "modified"));
+  const tests = changed.filter(fn => fn.isTest);
+  const removed = analysis.changed.filter(fn => fn.isTest && fn.status === "deleted");
+  const targets = new Set(changed.filter(fn => !fn.isTest).map(fn => fn.id));
+  const paths = new Map<string, Map<string, ImpactPath>>();
+  const unchanged = new Map<string, ImpactFunction>();
+  const rank = (path: ImpactPath) => path.edges.length + path.edges.filter(e => e.inferred).length * 10;
+  for (const path of analysis.paths) {
+    const origin = path.edges[0]?.from, target = path.edges.at(-1)?.to;
+    if (!origin?.isTest || !target || !targets.has(target.id) || path.revision !== "head") continue;
+    if (path.edges.some((e,i) => e.from.revision !== "head" || e.to.revision !== "head" ||
+      (i > 0 && e.from.id !== path.edges[i-1].to.id))) continue;
+    if (origin.status === "unchanged") unchanged.set(origin.id, origin);
+    if (!paths.has(origin.id)) paths.set(origin.id, new Map());
+    const endpoints = paths.get(origin.id)!;
+    const prior = endpoints.get(target.id);
+    if (!prior || rank(path) < rank(prior)) endpoints.set(target.id, path);
+  }
+  if (!tests.length) return { edited: [], removed, unchanged: [...unchanged.values()] };
+
+  const files = new Set(changed.map(fn => fn.file));
+  const head = new Map(sources.head.filter(s => files.has(s.path)).map(s => [s.path,s.content.split("\n")]));
+  const lines = edits(data, head, changed);
+  const index: Index = new Map();
+  for (const fn of changed) {
+    const rows = lines.get(fn.id);
+    if (!rows || fn.isTest || /(?:^|\/)(?:tests?|specs?|__tests__)\/|[._-](?:test|spec)\./i.test(fn.file)) continue;
+    for (const [name,term] of terms(rows)) {
+      if (!index.has(name)) index.set(name, []);
+      const candidates = index.get(name)!;
+      if (candidates.length < 7) candidates.push({target:fn,term});
+    }
+  }
+  const edited = tests.map((test): TestEvidence => {
+    const endpoints = paths.get(test.id), rows = lines.get(test.id);
+    const evidence = { test, ...assertionIn(test, head.get(test.file), rows) };
+    // A wrapper may be closer to the test than the branch it exercises.
+    // Use a shared key to choose among existing paths, never to add an edge.
+    const hint = rows && related(test, rows, index);
+    const matched = hint && endpoints?.get(hint.target.id);
+    const path = matched ?? (endpoints && [...endpoints.values()].sort((a,b) => rank(a) - rank(b))[0]);
+    if (path) {
+      const target = path.edges.at(-1)!.to;
+      const reason = path.edges.some(e => e.inferred) ? "Static path includes an inferred call." : "Static call path found.";
+      const edits = lines.get(target.id);
+      const targetLine = matched ? hint!.targetLine : (edits && statements(edits).next().value?.line) ?? target.line;
+      return { ...evidence, kind:"path", reason, target, path, targetLine };
+    }
+    if (hint && evidence.assertion) return { ...evidence, kind:"related", ...hint };
+    return { ...evidence, kind:"unresolved", reason:"No path to a changed function was resolved in this index." };
+  });
+  return { edited, unchanged: [...unchanged.values()], removed };
+}
