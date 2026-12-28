@@ -29,11 +29,12 @@ const HeroSection = () => {
   const [graphData, setGraphData] = useState<any>(null);
 
   useEffect(() => {
-    fetch("https://api.github.com/repos/CodeGraphContext/CodeGraphContext")
-      .then((response) => response.json())
+    fetch("/api/github-stats")
+      .then((response) => (response.ok ? response.json() : null))
       .then((data) => {
-        setStars(data.stargazers_count);
-        setForks(data.forks_count);
+        if (!data) return;
+        if (typeof data.stargazers_count === "number") setStars(data.stargazers_count);
+        if (typeof data.forks_count === "number") setForks(data.forks_count);
       })
       .catch((error) => console.error("Error fetching GitHub stats:", error));
   }, []);

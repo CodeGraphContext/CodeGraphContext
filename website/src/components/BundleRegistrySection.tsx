@@ -34,6 +34,8 @@ const BundleRegistrySection = () => {
     const [selectedCategory, setSelectedCategory] = useState('all');
     const [copiedBundleIndex, setCopiedBundleIndex] = useState<number | null>(null);
     const [downloadingUrls, setDownloadingUrls] = useState<Record<string, boolean>>({});
+    const [isUsingMockData, setIsUsingMockData] = useState(false);
+    const [loadError, setLoadError] = useState<string | null>(null);
 
     useEffect(() => {
         fetchBundles();
@@ -41,28 +43,40 @@ const BundleRegistrySection = () => {
 
     const fetchBundles = async () => {
         setLoading(true);
+        setLoadError(null);
+        setIsUsingMockData(false);
 
         try {
-            // First, try to fetch from Vercel API `/api/bundles`
-            try {
-                const response = await fetch('/api/bundles');
-                if (response.ok) {
-                    const data = await response.json();
-                    if (data.bundles && data.bundles.length > 0) {
-                        setBundles(data.bundles);
-                        setLoading(false);
-                        return;
-                    }
-                }
-            } catch (apiErr) {
-                console.warn('Local Vercel api/bundles endpoint unavailable, attempting direct fetch:', apiErr);
+            // Fetch live bundles from the Vercel API `/api/bundles`
+            const response = await fetch('/api/bundles');
+            if (!response.ok) {
+                throw new Error(`Registry API returned HTTP ${response.status}`);
+            }
+            const data = await response.json();
+            if (Array.isArray(data.bundles) && data.bundles.length > 0) {
+                setBundles(data.bundles);
+                return;
             }
 
-            // Fallback to local mock bundles if offline or rate-limited
-            setBundles(getMockBundles());
+            if (import.meta.env.DEV) {
+                setBundles(getMockBundles());
+                setIsUsingMockData(true);
+            } else {
+                setBundles([]);
+            }
         } catch (error) {
-            console.error('Error fetching bundles:', error);
-            setBundles(getMockBundles());
+            console.warn('Unable to load bundles from /api/bundles:', error);
+            if (import.meta.env.DEV) {
+                setBundles(getMockBundles());
+                setIsUsingMockData(true);
+            } else {
+                setBundles([]);
+                setLoadError(
+                    error instanceof Error
+                        ? error.message
+                        : 'Could not reach the bundle registry.'
+                );
+            }
         } finally {
             setLoading(false);
         }
@@ -314,12 +328,28 @@ const BundleRegistrySection = () => {
                     </div>
                 </div>
 
-                {import.meta.env.DEV && (
+                {isUsingMockData && (
                     <Alert className="mb-6 border-purple-500 bg-purple-50 dark:bg-purple-950/20">
                         <AlertDescription className="text-purple-800 dark:text-purple-200">
-                            <strong>Development Mode:</strong> Showing mock bundle data.
-                            Deploy to production to see real bundles from the Hugging Face registry.
+                            <strong>Development Mode:</strong> Showing sample mock bundle data.
+                            Production builds load live bundles from the Hugging Face registry.
                         </AlertDescription>
+                    </Alert>
+                )}
+
+                {loadError && !isUsingMockData && (
+                    <Alert className="mb-6 border-amber-500/60 bg-amber-950/30 text-amber-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                        <AlertDescription className="text-amber-200">
+                            <strong>Registry unavailable:</strong> {loadError}. Sample data is hidden in production so live availability is never misrepresented.
+                        </AlertDescription>
+                        <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={fetchBundles}
+                            className="shrink-0 border-amber-400/50 text-amber-100 hover:bg-amber-500/20"
+                        >
+                            Retry
+                        </Button>
                     </Alert>
                 )}
 
@@ -369,9 +399,13 @@ const BundleRegistrySection = () => {
                 {!loading && filteredBundles.length === 0 && (
                     <div className="text-center py-20">
                         <Package className="h-16 w-16 mx-auto text-muted-foreground mb-4" />
-                        <p className="text-xl text-muted-foreground">No bundles found</p>
+                        <p className="text-xl text-muted-foreground">
+                            {loadError ? 'Live registry bundles are currently unavailable' : 'No bundles found'}
+                        </p>
                         <p className="text-sm text-muted-foreground mt-2">
-                            Try adjusting your search or filters
+                            {loadError
+                                ? 'Retry in a moment or index any public repository directly in the Graph Explorer.'
+                                : 'Try adjusting your search or filters'}
                         </p>
                     </div>
                 )}
