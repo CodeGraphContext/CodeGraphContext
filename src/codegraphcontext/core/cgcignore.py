@@ -29,6 +29,11 @@ def parse_cgcignore_lines(lines: Iterable[str]) -> list[str]:
     return patterns
 
 
+def _read_ignore_lines(path: Path) -> list[str]:
+    """Read an ignore file like git does: skip a leading BOM, accept non-UTF-8 bytes."""
+    return path.read_text(encoding="utf-8-sig", errors="surrogateescape").splitlines()
+
+
 def find_cgcignore(ignore_root: Path, explicit_path: Optional[str] = None) -> Optional[Path]:
     """Find a repository-local .cgcignore, with explicit path fallback."""
 
@@ -108,7 +113,7 @@ def read_cgcignore_patterns(path: Path, default_patterns: list[str]) -> list[str
     if not path.exists():
         return list(default_patterns)
 
-    user_patterns = parse_cgcignore_lines(path.read_text(encoding="utf-8").splitlines())
+    user_patterns = parse_cgcignore_lines(_read_ignore_lines(path))
     # Defaults first, user patterns last: matching is last-match-wins, so the
     # trailing list is the one that takes precedence.
     return list(default_patterns) + user_patterns
@@ -279,7 +284,7 @@ def build_ignore_spec(
 
     merged_user_patterns: list[str] = []
     merged_user_patterns.extend(
-        parse_cgcignore_lines(local_cgcignore_path.read_text(encoding="utf-8").splitlines())
+        parse_cgcignore_lines(_read_ignore_lines(local_cgcignore_path))
     )
 
     if (
@@ -288,16 +293,14 @@ def build_ignore_spec(
         and explicit_cgcignore_path != local_cgcignore_path
     ):
         merged_user_patterns.extend(
-            parse_cgcignore_lines(explicit_cgcignore_path.read_text(encoding="utf-8").splitlines())
+            parse_cgcignore_lines(_read_ignore_lines(explicit_cgcignore_path))
         )
 
     gitignore_patterns: list[str] = []
     gitignore_path = find_gitignore(ignore_root)
     if gitignore_path is not None:
         try:
-            gitignore_patterns = parse_cgcignore_lines(
-                gitignore_path.read_text(encoding="utf-8").splitlines()
-            )
+            gitignore_patterns = parse_cgcignore_lines(_read_ignore_lines(gitignore_path))
         except OSError as e:
             warning_logger(f"Failed to read {gitignore_path}: {e}")
 
