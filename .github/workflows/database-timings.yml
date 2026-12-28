@@ -8,13 +8,27 @@ on:
       - 'benchmarks/databases/**'
       - '.github/workflows/database-timings.yml'
   workflow_dispatch:
+    inputs:
+      architecture:
+        description: Linux runner architecture for embedded graph and query parity
+        type: choice
+        default: x64
+        options:
+          - x64
+          - arm64
 
 jobs:
   embedded-timings:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.architecture == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     env:
       PYTHONUTF8: '1'
     steps:
+      - name: Verify the runner architecture
+        env:
+          EXPECTED: ${{ inputs.architecture == 'arm64' && 'ARM64' || 'X64' }}
+        run: |
+          echo "Expected $EXPECTED, running on $RUNNER_ARCH ($(uname -m))"
+          test "$RUNNER_ARCH" = "$EXPECTED"
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -32,7 +46,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: database-timings-${{ github.run_id }}
+          name: database-timings-${{ github.run_id }}-${{ runner.arch }}
           path: |
             ${{ runner.temp }}/database-timings/*.json
             ${{ runner.temp }}/database-timings/*.md
