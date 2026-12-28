@@ -95,7 +95,7 @@ test('finding copy bounds output and protects Markdown from symbols, paths and s
 test('edited tests and inferred links stay separate from likely matches in share text', () => {
   const testMap = {edited:[{test:spec,kind:'related',target:subject,assertion:'secret-test-source'}],unchanged:[],removed:[]};
   const body = reviewMarkdown(report,'https://cgc.codes/pr-reviewer?live=1&finding=old',{...analysis,testMap});
-  assert.match(body,/1 edited · 0 with paths · 1 likely related · 0 unresolved/);
+  assert.match(body,/1 edited test function · 0 with paths · 1 likely related · 0 unresolved/);
   assert.match(body,/\?live=1&view=tests/);
   assert.match(body,/Likely related by identifier/);
   assert.doesNotMatch(body,/secret-test-source/);

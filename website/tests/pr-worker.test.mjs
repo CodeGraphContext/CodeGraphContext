@@ -270,3 +270,201 @@ test('does not connect a shadowed parameter to the imported instance',async()=>{
   });
   assert.deepEqual(paths(graph).map(([caller,target])=>[caller,target]),[['real','make.obj.run']]);
 });
+
+test('Rust keeps separate trait implementations through a deletion and traces the field receiver', async () => {
+  const { analyzeImpact } = await import('data:text/javascript;base64,' + Buffer.from(
+    ts.transpileModule(readFileSync(new URL('../src/lib/pr-impact.ts', import.meta.url), 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 },
+    }).outputText).toString('base64'));
+  const file = 'src/body.rs';
+  const override = '    fn size_hint(&self) -> usize { self.inner.size_hint() }';
+  const lines = [
+    'struct Body(External);',
+    'impl http_body::Body for Body { fn size_hint(&self) -> usize { self.0.size_hint() } }',
+    'struct StreamView { inner: Body }',
+    'impl Stream for StreamView {',
+    override,
+    '}',
+    'impl http_body::Body for StreamView {',
+    override,
+    '}',
+    'impl StreamView { fn size_hint(&self) -> usize { 0 } }',
+  ];
+  const base = await parse({[file]:lines.join('\n')});
+  const head = await parse({[file]:lines.filter((_,i)=>i!==4).join('\n')});
+  const source = '<StreamView as Stream>::size_hint';
+  const http = '<StreamView as http_body::Body>::size_hint';
+  const inner = '<Body as http_body::Body>::size_hint';
+  assert.deepEqual(paths(base), [[source,inner,5,'inferred'],[http,inner,8,'inferred']]);
+  assert.deepEqual(paths(head), [[http,inner,7,'inferred']]);
+  assert.ok(head.nodes.some(n => n.qualifiedName === 'StreamView.size_hint'));
+  const diff = {type:'File',prZone:'direct',file,status:'modified',gitDiff:'@@ -5 +4,0 @@\n-'+override};
+  const report = analyzeImpact({nodes:[diff]},head,base);
+  assert.deepEqual(report.changed.map(n => [n.name,n.status,n.line,n.revision]), [[source,'deleted',5,'base']]);
+  assert.deepEqual(report.traitChanges.map(c=>[c.removed.name,c.retained.name,c.retained.line]),[[source,http,7]]);
+  assert.equal(report.addedEdges.length,0);
+  assert.deepEqual(report.removedEdges.map(e => [e.from.name,e.to.name]),[[source,inner]]);
+  assert.equal(report.paths.length,0);
+  // An altered body must never receive the unchanged label.
+  head.nodes.find(n => n.qualifiedName === http).sourceHash++;
+  assert.equal(analyzeImpact({nodes:[diff]},head,base).traitChanges,undefined);
+});
+
+test('Rust qualified calls resolve by trait and type, with unknown fields and shadowed parameters left alone', async () => {
+  const graph = await parse({'dispatch.rs':[
+    'struct Reader;',
+    'impl inputs::Read for Reader { fn poll(&self) {} }',
+    'impl outputs::Read for Reader { fn poll(&self) {} }',
+    'impl Reader { fn poll(&self) {} }',
+    'fn explicit(r: &Reader) { <Reader as inputs::Read>::poll(r) }',
+    'fn typed(r: &Reader) { outputs::Read::poll(r) }',
+    'fn shadowed(r: &Reader) { let r = other(); outputs::Read::poll(r) }',
+    'fn unknown(r: &Other) { r.poll() }',
+    'struct Wrap { inner: Reader }',
+    'impl Wrap { fn poll(&self) { self.inner.poll() } }',
+    'impl Wrap { fn retry(&self) { self.retry() } }',
+  ].join('\n')});
+  assert.deepEqual(paths(graph),[
+    ['explicit','<Reader as inputs::Read>::poll',5,'resolved'],
+    ['typed','<Reader as outputs::Read>::poll',6,'resolved'],
+    ['Wrap.retry','Wrap.retry',11,'inferred'],
+  ]);
+});
+
+test('PHPUnit identifies public test methods and displays complete assertions without linking helpers', async () => {
+  const file = 'tests/ThingTest.php';
+  const lines = [
+    '<?php',
+    'class ThingTest extends CustomTestCase {',
+    '  public function testExpectedValue() {',
+    "    $this->assertSame([",
+    "      'label' => 'case',",
+    "    ], $actual);",
+    '  }',
+    '  #[Test] public function handlesEmpty() {',
+    '    self::assertEmpty($values);',
+    '  }',
+    '  /** @test */ public function acceptsZero() {}',
+    '  private function testHelper() {}',
+    '  protected function testInternal() {}',
+    '  public static function testProvider() {}',
+    '  public function setupHelper() {}',
+    '}',
+    'class Helper { public function testConnection() {} }',
+    'function testUtility() {}',
+  ];
+  const content = lines.join('\n');
+  const graph = await parse({
+    [file]: content,
+    'src/Client.php': '<?php class Client extends Transport { public function testConnection() {} }',
+  });
+  assert.deepEqual(Array.from(graph.nodes.filter(n => n.isTest), n => n.qualifiedName),
+    ['ThingTest.testExpectedValue', 'ThingTest.handlesEmpty', 'ThingTest.acceptsZero']);
+  const api = {};
+  runInNewContext(compile('pr-test-map'), {exports:api});
+  const changed = graph.nodes.map(n => ({ ...n, line:n.line_number, end:n.end_line, revision:'head', status:'added' }));
+  const patch = '@@ -0,0 +1,' + lines.length + ' @@\n+' + lines.join('\n+');
+  const result = api.buildTestMap({nodes:[{type:'File',file,gitDiff:patch}]},
+    {changed,paths:[]}, {head:[{path:file,content}],base:[]});
+  assert.equal(result.edited.length,3);
+  assert.equal(result.edited[0].testLine,4);
+  assert.equal(result.edited[0].assertion,lines.slice(3,6).map(s=>s.trim()).join('\n'));
+  assert.equal(result.edited[1].assertion,'self::assertEmpty($values);');
+  assert.equal(result.edited[2].assertion,undefined);
+  assert.ok(result.edited.every(row=>row.kind==='unresolved'));
+});
+
+test('C++ headers expose template calls and stable GoogleTest identities across an insertion', async () => {
+  const head = {
+    'include/render/render.h': [
+      'namespace render {',
+      'namespace detail {',
+      'template<class View> int parse(View text) { return text[0]; }',
+      '}',
+      'template<class... Args> int print(string_view fmt, const Args&... args) { return detail::parse(fmt); }',
+      'template<class... Args> int print(wstring_view fmt, const Args&... args) { return detail::parse(fmt); }',
+      '}',
+    ].join('\n'),
+    'test/print-test.cc': [
+      '#include "render/render.h"',
+      'template<class... T> int wrapper(render::string_view fmt, const T&... args) { return render::print(fmt, args...); }',
+      'template<class... T> int wrapper(render::wstring_view fmt, const T&... args) { return render::print(fmt, args...); }',
+      'TEST(formatting, added) { EXPECT_EQ(1, wrapper("abc", 5)); }',
+      'TEST(formatting, existing) { EXPECT_EQ(2, wrapper(L"abc", 5)); }',
+    ].join('\n'),
+    'other/render.h': 'namespace render { int print(string_view fmt, int value) { return 3; } }',
+  };
+  const graph = await parse(head);
+  const tests = graph.nodes.filter(n => n.isTest);
+  assert.deepEqual(Array.from(tests, n => n.qualifiedName), ['formatting.added','formatting.existing']);
+  const first = 'wrapper(render::string_view,const T&...)';
+  const second = 'wrapper(render::wstring_view,const T&...)';
+  const narrow = 'render::print(string_view,const Args&...)';
+  const wide = 'render::print(wstring_view,const Args&...)';
+  assert.deepEqual(paths(graph), [
+    [first,narrow,2,'inferred'],
+    [second,wide,3,'inferred'],
+    ['formatting.added',first,4,'inferred'],
+    ['formatting.existing',second,5,'inferred'],
+    [narrow,'render::detail::parse',5,'resolved'],
+    [wide,'render::detail::parse',6,'resolved'],
+  ]);
+  const base = await parse({ ...head, 'test/print-test.cc': head['test/print-test.cc'].replace(/TEST\(formatting, added\).*\n/, '') });
+  assert.deepEqual(paths(base).map(([from,to])=>[from,to]),paths(graph).filter(([from])=>from!=='formatting.added').map(([from,to])=>[from,to]));
+});
+
+test('C# distinguishes generic arities and same-arity parameter types without guessing unknown values', async () => {
+  const graph = await parse({'Database.cs': [
+    'class Database {',
+    '  int Query(int n) => n;',
+    '  int Query(string query) => 0;',
+    '  int Query<T>(string query, int timeout = 10) => timeout;',
+    '  int Query<T,U>(string query, int timeout = 10) => timeout;',
+    '  int Single() => Query(1);',
+    '  int Typed() => Query<long, int>("sql");',
+    '  int Unknown(dynamic input) => Query(input);',
+    '}',
+  ].join('\n')});
+  const query = graph.nodes.filter(n=>n.name==='Query');
+  assert.deepEqual(Array.from(query,n=>n.qualifiedName),['Database.Query(int)','Database.Query(string)','Database.Query<T>','Database.Query<T,U>']);
+  assert.deepEqual(JSON.parse(JSON.stringify(query[3].signature)),{
+    name:'Database.Query',genericArity:2,parameters:['string','int'],required:1,
+  });
+  assert.deepEqual(paths(graph).map(([from,to]) => [from,to]),[
+    ['Database.Single','Database.Query(int)'],
+    ['Database.Typed','Database.Query<T,U>'],
+  ]);
+});
+
+test('Self::method forwarding to external Rust inherent code is not trait recursion', async () => {
+  const graph = await parse({'listener.rs': [
+    'impl Listener for net::Socket { fn accept(&self) { Self::accept(self); } }',
+    'struct Local;',
+    'impl Local { fn accept(&self) {} }',
+    'impl Listener for Local { fn accept(&self) { Self::accept(self); } }',
+  ].join('\n')});
+  assert.deepEqual(paths(graph),[['<Local as Listener>::accept','Local.accept',4,'inferred']]);
+});
+
+test('named JS object handlers remain addressable by their declared function names', async () => {
+  const graph = await parse({'app.js': 'function build(){ return { get: function _get() { return setup() } } } function setup(){}'});
+  assert.deepEqual(paths(graph),[['build._get','setup',1,'resolved']]);
+});
+
+test('PR comment classification uses syntax, excluding directives and comment-like string contents', async () => {
+  const code = [
+    'package demo',
+    'func log() {',
+    '  //nolint:gosec',
+    '  msg := "text" // ordinary trailing comment',
+    '  _ = msg',
+    '  _ = ' + String.fromCharCode(96),
+    '// part of a raw string',
+    String.fromCharCode(96),
+    '}',
+    '//go:noinline',
+    'func read() {}',
+  ].join('\n');
+  const result = await parse({'debug.go':code});
+  assert.deepEqual(Array.from(result.commentLines.get('debug.go')), [3]);
+});

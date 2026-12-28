@@ -7,6 +7,12 @@ const DEFAULT_RATE_LIMIT_MAX = 10;
 const DEFAULT_REPO_COOLDOWN_MS = 5 * 60 * 1000;
 const DEFAULT_ACTIVE_JOB_TTL_MS = 45 * 60 * 1000;
 
+// Whitelists for values that are passed on to the bundle workflow. The workflow
+// repeats these checks because it can also be dispatched directly; keep
+// .github/workflows/generate-bundle-on-demand.yml in step with any change here.
+const GITHUB_REPO_URL = /^https?:\/\/(?:www\.)?github\.com\/([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9._-]{1,104})\/?$/;
+const EMAIL_ADDRESS = /^[A-Za-z0-9_][A-Za-z0-9._%+-]{0,63}@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.){1,8}[A-Za-z]{2,63}$/;
+
 function parsePositiveInt(rawValue, fallback) {
   const parsedValue = Number.parseInt(String(rawValue ?? ""), 10);
   return Number.isFinite(parsedValue) && parsedValue > 0 ? parsedValue : fallback;
@@ -128,6 +134,30 @@ function normalizeRepoKey(owner, repo) {
   return `${String(owner || "").toLowerCase()}/${String(repo || "").toLowerCase()}`;
 }
 
+/**
+ * Parse a GitHub repository URL into its owner, repository name and canonical URL.
+ * Returns null for anything else. Callers should use the returned `url`, never the input.
+ */
+function parseGitHubRepoUrl(value) {
+  const match = typeof value === "string" ? GITHUB_REPO_URL.exec(value) : null;
+  if (!match) {
+    return null;
+  }
+
+  const owner = match[1];
+  const repo = match[2].replace(/\.git$/, "");
+  if (repo.length === 0 || repo.length > 100 || repo === "." || repo === ".." || repo.endsWith(".git")) {
+    return null;
+  }
+
+  return { owner, repo, url: `https://github.com/${owner}/${repo}` };
+}
+
+/** Accepts exactly one plain email address, so no lists, display names or headers. */
+function isValidEmail(value) {
+  return typeof value === "string" && value.length <= 254 && EMAIL_ADDRESS.test(value);
+}
+
 function isAllowedOrigin(originHeader) {
   const allowListRaw = process.env.BUNDLE_TRIGGER_ALLOWED_ORIGINS;
   if (!allowListRaw || allowListRaw.trim().length === 0) {
@@ -170,8 +200,10 @@ export {
   getClientIp,
   isAllowedOrigin,
   isAuthorizedRequest,
+  isValidEmail,
   markRepoJobActive,
   normalizeRepoKey,
+  parseGitHubRepoUrl,
   setRepoCooldown,
   __resetSecurityStateForTests,
 };
