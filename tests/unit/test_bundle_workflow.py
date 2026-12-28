@@ -210,6 +210,30 @@ def test_publish_keeps_other_entries_and_replaces_its_own(script, tmp_path):
     assert base64.b64decode(commit["bundles/cgc__o__r__main__abc1234.cgc.base64"]) == b"bundle"
 
 
+def test_merge_adds_many_entries_and_replaces_older_ones(script):
+    old = {"bundles": [OTHER, {"repo": "O/R", "version": "main", "size": "old"}, {"repo": "o/r", "version": "v1"}], "other": 1}
+    before = json.dumps(old)
+    new = [{"repo": "o/r", "version": "main", "size": "first"}, {"repo": "a/b", "version": "main"},
+           {"repo": "o/r", "version": "main", "size": "last"}]
+    assert script.merge_entries(old, new) == {
+        "bundles": [OTHER, {"repo": "o/r", "version": "v1"}, {"repo": "o/r", "version": "main", "size": "last"},
+                    {"repo": "a/b", "version": "main"}],
+        "other": 1,
+    }
+    assert script.merge_entries(old, []) == old
+    assert json.dumps(old) == before
+
+
+def test_publish_sends_many_bundles_in_one_commit(script, tmp_path):
+    api = FakeHub(tmp_path, manifest(OTHER))
+    entries = [script.make_entry(REGISTRY, "o", f"r{n}", "main", "1M", f"cgc__o__r{n}__main__abc1234.cgc") for n in range(3)]
+    files = {f"bundles/{entry['bundle_name']}": b"x" for entry in entries}
+    script.publish(api, REGISTRY, entries, files)
+    assert [b["repo"] for b in api.bundles] == ["someone/else", "o/r0", "o/r1", "o/r2"]
+    (commit,) = api.commits
+    assert set(commit) == {*files, "manifest.json"}
+
+
 def test_publish_starts_a_manifest_only_for_a_new_registry(script, tmp_path):
     script.api = FakeHub(tmp_path, {"README.md": b""})
     script.main()
