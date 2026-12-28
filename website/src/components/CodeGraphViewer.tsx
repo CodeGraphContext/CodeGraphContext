@@ -1629,7 +1629,7 @@ export default function CodeGraphViewer({ data: rawData, onClose }: { data: any,
                     <button
                       onClick={() => setCollapsed(true)}
                       title="Collapse sidebar"
-                      className="p-1.5 rounded-lg text-gray-500 hover:text-white hover:bg-purple-500/10 transition-colors"
+                      className="p-2 md:p-1.5 rounded-lg text-gray-500 hover:text-white hover:bg-purple-500/10 transition-colors"
                     >
                       <PanelLeftClose className="w-4 h-4" />
                     </button>
@@ -1990,7 +1990,7 @@ export default function CodeGraphViewer({ data: rawData, onClose }: { data: any,
               </div>
 
               {/* Footer stats */}
-              <div className={`px-4 py-3 text-[10px] flex justify-between uppercase tracking-widest font-black flex-shrink-0 ${isDark ? 'border-t border-white/5 bg-black/40 text-gray-500' : 'border-t border-black/5 bg-gray-50 text-gray-500'}`}>
+              <div className={`px-4 py-3 text-[10px] flex flex-wrap justify-between gap-2 uppercase tracking-widest font-black flex-shrink-0 ${isDark ? 'border-t border-white/5 bg-black/40 text-gray-500' : 'border-t border-black/5 bg-gray-50 text-gray-500'}`}>
                 <span>{filteredData.nodes.length} Visible</span>
                 <span>{filteredData.links.length} Edges</span>
               </div>
@@ -2015,7 +2015,7 @@ export default function CodeGraphViewer({ data: rawData, onClose }: { data: any,
         <button
           onClick={() => setCollapsed(false)}
           title="Expand sidebar"
-          className={`absolute left-0 top-1/2 -translate-y-1/2 z-[80] transition-all rounded-r-xl p-2 shadow-2xl ${isDark ? 'bg-[#0d0d0d] border border-white/10 hover:border-purple-500/40 hover:bg-purple-500/10 text-gray-400 hover:text-white' : 'bg-white border border-black/10 hover:border-purple-500/40 hover:bg-black/5 text-gray-500 hover:text-black'}`}
+          className={`absolute left-0 top-1/2 -translate-y-1/2 z-[80] transition-all rounded-r-xl p-3 md:p-2 shadow-2xl ${isDark ? 'bg-[#0d0d0d] border border-white/10 hover:border-purple-500/40 hover:bg-purple-500/10 text-gray-400 hover:text-white' : 'bg-white border border-black/10 hover:border-purple-500/40 hover:bg-black/5 text-gray-500 hover:text-black'}`}
         >
           <PanelLeftOpen className="w-4 h-4" />
         </button>
@@ -2203,7 +2203,7 @@ export default function CodeGraphViewer({ data: rawData, onClose }: { data: any,
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: -10, scale: 0.95 }}
                 transition={{ duration: 0.15 }}
-                className={`absolute right-0 top-full mt-2 backdrop-blur-2xl border rounded-2xl shadow-2xl overflow-hidden min-w-[200px] p-3 z-[100] flex flex-col gap-2.5 ${isDark ? 'bg-black/90 border-white/10' : 'bg-white/95 border-black/10'}`}
+                className={`absolute right-0 top-full mt-2 backdrop-blur-2xl border rounded-2xl shadow-2xl max-h-[calc(100dvh-5rem)] overflow-y-auto min-w-[200px] p-3 z-[100] flex flex-col gap-2.5 ${isDark ? 'bg-black/90 border-white/10' : 'bg-white/95 border-black/10'}`}
               >
                 {/* Mobile Export HTML */}
                 <button
@@ -2325,9 +2325,21 @@ export default function CodeGraphViewer({ data: rawData, onClose }: { data: any,
           </AnimatePresence>
         </div>
 
-        <div className="absolute top-20 left-1/2 -translate-x-1/2 z-[50] w-full flex justify-center px-4">
-          <RepositorySummary graphData={data} isIndexed={true} />
-        </div>
+        {dimensions.width >= 768 ? (
+          <div className="absolute top-20 left-1/2 -translate-x-1/2 z-[50] w-full flex justify-center px-4">
+            <RepositorySummary graphData={data} isIndexed={true} />
+          </div>
+        ) : (
+          <div
+            role="group"
+            aria-label="Visible graph counts"
+            className="absolute top-20 right-6 z-[50] flex max-w-[calc(100%-7rem)] flex-wrap justify-end gap-x-3 gap-y-1 rounded-xl px-3 py-2 font-mono text-xs tabular-nums pointer-events-none"
+            style={{ backgroundColor: pal.panelBg, color: pal.text }}
+          >
+            <span className="whitespace-nowrap">{filteredData.nodes.length} nodes</span>
+            <span className="whitespace-nowrap">{filteredData.links.length} edges</span>
+          </div>
+        )}
 
         {graphMode === 'city3d' ? (
           <>
@@ -2352,7 +2364,7 @@ export default function CodeGraphViewer({ data: rawData, onClose }: { data: any,
             />
             {/* Navigation controls overlay */}
             <div
-              className="absolute bottom-6 right-6 z-[60] rounded-xl px-5 py-4 text-[11px] font-mono select-none pointer-events-none"
+              className="hidden md:block absolute bottom-6 right-6 z-[60] rounded-xl px-5 py-4 text-[11px] font-mono select-none pointer-events-none"
               style={{ backgroundColor: isDark ? 'rgba(0,0,0,0.75)' : 'rgba(255,255,255,0.85)', border: `1px solid ${pal.border}`, backdropFilter: 'blur(8px)' }}
             >
               <div className="text-[10px] font-black uppercase tracking-[0.15em] mb-3" style={{ color: pal.mutedText }}>Navigation Controls</div>
@@ -2462,7 +2474,7 @@ export default function CodeGraphViewer({ data: rawData, onClose }: { data: any,
         {/* Floating Controls Overlay (Bottom Right) */}
         {!showConfig && (
           <div
-            className="absolute bottom-6 z-[60] flex flex-col gap-4 pointer-events-none items-end max-w-xs md:max-w-sm"
+            className="absolute bottom-6 z-[60] flex flex-col gap-4 pointer-events-none items-end max-w-[calc(100%-3rem)] md:max-w-sm"
             style={{ right: (selectedFile && dimensions.width >= 768) ? codePanelWidth + 24 : 24 }}
           >
             {/* Legend Overlay */}
@@ -2492,7 +2504,7 @@ export default function CodeGraphViewer({ data: rawData, onClose }: { data: any,
                 </div>
               </div>
               {!legendCollapsed && (
-                <div className="flex flex-wrap gap-x-5 gap-y-3 justify-end px-5 pb-4 max-w-lg">
+                <div className="flex flex-wrap gap-x-5 gap-y-3 justify-end px-5 pb-4 max-w-lg max-h-[40dvh] overflow-y-auto md:max-h-none">
                   {Object.keys(DEFAULT_NODE_COLORS).map(type => (
                     <div key={type} className="flex items-center gap-2">
                       {graphMode === 'icon' ? (
