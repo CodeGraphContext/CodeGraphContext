@@ -245,3 +245,18 @@ test("guide questions require a real edit and a continuous path to that exact fu
   assert.equal(build([]).length,0);
   assert.equal(build([chain],2).length,0);
 });
+
+test("one question for a surviving caller, none for a deleted, inferred, incomplete or replaced dependency",()=>{
+  const old = fn("retired",{revision:"base",status:"deleted"});
+  const current = fn("invoke",{revision:"base"});
+  const removed = fn("oldTest",{revision:"base",status:"deleted",isTest:true});
+  const trace = path(current,old);
+  const check = (paths,options={}) => review({paths, changed:[old,removed],...options});
+  const question = check([path(removed,old),trace]);
+  assert.deepEqual(question.map(f=>f.kind),["question"]);
+  assert.equal(question[0].path,trace);
+  assert.deepEqual(check([path(removed,old),path(current,removed,old)]),[]);
+  assert.deepEqual(check([trace],{partial:true}),[]);
+  assert.deepEqual(check([{...trace,edges:[{...trace.edges[0],inferred:true}]}]),[]);
+  assert.deepEqual(check([trace],{addedEdges:[{from:fn("invoke"),to:fn("replacement"),line:2}]}),[]);
+});

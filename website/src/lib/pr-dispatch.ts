@@ -30,7 +30,6 @@ export function enrichDispatch(graph: CodeGraph, sources: Source[]) {
       token => (token[0] === "/" ? " " : token[0].repeat(2)) + "\n".repeat(token.split("\n").length - 1)).split("\n");
   }
   for (const [key, file] of files) if (!file.lines.length) files.delete(key);
-  if (!files.size) return;
   const pairs = new Map(graph.links.filter(e => e.type === "CALLS").map(e => [e.source + ":" + e.target, e]));
   const link: Link = (from, to, line) => {
     const key = from.id + ":" + to.id;
@@ -46,6 +45,8 @@ export function enrichDispatch(graph: CodeGraph, sources: Source[]) {
     graph.links.push({ source: from.id, target: to.id, line_number: line, type: "CALLS", confidence: "inferred" });
     pairs.set(key, graph.links[graph.links.length - 1]);
   };
+  python(sources, graph, link);
+  if (!files.size) return;
   javascript(files, graph, link);
   java(files, graph, link);
   csharp(files, graph, link);
@@ -310,9 +311,59 @@ function csharp(files: Map<string, File>, graph: CodeGraph, link: Link) {
     }
     if (!depth && candidate.signature.required <= args && args <= candidate.signature.parameters.length) return candidate;
   }
+  // A field declared with an interface type can have several implementations.
+  // Require a single class-local initializer or unconditional constructor write,
+  // and match the interface signature to the concrete public method.
+  const owners = new Map<string, { kind: string; bases: string[] } | null>();
+  for (const [path, file] of files) {
+    if (!path.endsWith(".cs")) continue;
+    for (const [, kind, type, bases] of file.lines.join("\n").matchAll(/\b(class|interface)\s+(\w+)(?:\s*:\s*(\w+(?:\s*,\s*\w+)*))?\s*\{/g)) {
+      owners.set(type, owners.has(type) ? null : {kind, bases: bases?.trim().split(/\s*,\s*/) ?? []});
+    }
+  }
+  function fieldCalls(file: File, text: string) {
+    const [first, next] = text.matchAll(/\bclass\s+(\w+)/g);
+    const cls = first?.[1];
+    if (!cls || !owners.get(cls) || text.length > 256000 || /"""|@"/.test(file.raw.join("\n"))) return;
+    const constructor = only(methods.get(cls + "." + cls) ?? []);
+    const header = text.slice(first.index, next?.index);
+    for (const field of header.matchAll(/\bprivate\s+(?:readonly\s+)?(\w+)\s+(\w+)\s*(?:=\s*new\s+(\w+)\s*\([^;{}]*\))?\s*;/g)) {
+      const [, declared, receiver, init] = field;
+      if (receiver.length > 128 || !owners.get(declared)) continue;
+      const writes = new RegExp("\\b" + receiver + "\\s*(?:=(?!=|>)|\\?\\?=)|\\b(?:ref|out)\\s+" + receiver + "\\b", "g");
+      if (!only([...text.matchAll(writes)])) continue;
+      // Accept a direct statement in the constructor, never a conditional or
+      // a field on some other object, and never infer from a different test.
+      const ctor = constructor?.signature?.parameters.length === 0 && body(file, constructor);
+      const assign = ctor ? new RegExp("^[^{]*\\{\\s*(?:this\\.)?" + receiver + "\\s*=\\s*new\\s+(\\w+)\\s*\\([^;{}]*\\)\\s*;").exec(ctor) : undefined;
+      const type = init ?? assign?.[1];
+      const impl = type && owners.get(type);
+      if (!impl || impl.kind !== "class") continue;
+      if (type !== declared && (owners.get(declared)?.kind !== "interface" || !impl.bases.includes(declared))) continue;
+      const shadow = new RegExp("\\b" + receiver + "\\b(?!\\s*\\.)");
+      const call = new RegExp("(?<![\\w.])(?:this\\.)?" + receiver + "\\.\\w+(?:<[\\w, ]+>)?\\s*\\(");
+      for (const fn of file.nodes) {
+        if (!fn.isTest || fn.signature?.name !== cls + "." + fn.name) continue;
+        const source = body(file, fn);
+        if (shadow.test(source)) continue;
+        for (const [offset, line] of source.split("\n").entries()) {
+          const site = call.exec(line);
+          if (!site) continue;
+          const expr = line.slice(site.index);
+          const contract = invoke(expr, receiver, declared);
+          const target = invoke(expr, receiver, type);
+          if (!contract || !target || contract.signature.parameters.join(",") !== target.signature.parameters.join(",")) continue;
+          if (methods.has(type + "." + declared + "." + target.name)) continue;
+          const unit = files.get(target.file);
+          if (unit && /\bpublic\b/.test(body(unit, target).split("{", 1)[0])) link(fn, target, fn.line_number! + offset);
+        }
+      }
+    }
+  }
   for (const [path, file] of files) {
     if (!path.endsWith(".cs") || !file.nodes.some(n => n.isTest)) continue;
     const text = file.lines.join("\n");
+    fieldCalls(file, text);
     for (const fn of file.nodes.filter(n => n.isTest)) {
       const test = body(file,fn);
       for (const [, receiver, type, create] of test.matchAll(/\bvar\s+(\w+)\s*=\s*(\w+)\.(\w+)\(/g)) {
@@ -360,6 +411,111 @@ function csharp(files: Map<string, File>, graph: CodeGraph, link: Link) {
             link(callback, target, i+1);
           }
           link(fn, callbacks.get(id)!, location(fn,test,lookup.index));
+        }
+      }
+    }
+  }
+}
+
+// Resolve a test-local single-inheritance subclass to its imported base.
+// The class name alone is not a receiver: require construction at the call
+// site or a unique local initialized from that exact class in the same test.
+function python(sources: Source[], graph: CodeGraph, link: Link) {
+  const tests = new Map<string, CodeNode[]>();
+  const methods = new Map<string, CodeNode[]>();
+  for (const fn of graph.nodes) {
+    if (fn.type !== "Function" || !fn.file.endsWith(".py") || !fn.line_number || !fn.end_line) continue;
+    if (fn.isTest) {
+      if (!tests.has(fn.file)) tests.set(fn.file, []);
+      tests.get(fn.file)!.push(fn);
+    } else if (fn.qualifiedName?.split(".").length === 2) {
+      if (!methods.has(fn.qualifiedName)) methods.set(fn.qualifiedName, []);
+      methods.get(fn.qualifiedName)!.push(fn);
+    }
+  }
+  if (!tests.size) return;
+  type Import = { module: string; name: string };
+  type Module = { imports: Map<string, Import | null>; lines: string[] };
+  const modules = new Map<string, Module>();
+  const packages = new Map<string, Module | null>();
+  for (const { path, content } of sources) {
+    if (!tests.has(path) && !/(?:^|\/)__init__\.py$/.test(path)) continue;
+    // Keep line numbers while excluding docstrings, comments and string examples.
+    const text = content.replace(/#[^\n]*|"""(?:\\[\s\S]|(?!""")[^\\])*"""|'''(?:\\[\s\S]|(?!''')[^\\])*'''|"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'/g,
+      token => (token.startsWith("#") ? "" : "''") + "\n".repeat(token.split("\n").length - 1));
+    const unit: Module = { imports:new Map(), lines:text.split("\n") };
+    for (const [, scope, names] of text.matchAll(/^from[ \t]+([\w.]+)[ \t]+import[ \t]+(\([^)]*\)|[^\n]+)/gm)) {
+      for (const item of names.replace(/[()]/g, "").split(",")) {
+        const alias = /^(\w+)(?:\s+as\s+(\w+))?$/.exec(item.trim());
+        if (!alias) continue;
+        const key = alias[2] ?? alias[1];
+        unit.imports.set(key, unit.imports.has(key) ? null : { module: scope.replace(/\./g, "/"), name: alias[1] });
+      }
+    }
+    // Star imports and module-level rebindings defeat an otherwise unique import.
+    if (/^from[ \t]+[\w.]+[ \t]+import[ \t]+\*/m.test(text)) unit.imports.clear();
+    for (const [, declaration, name] of text.matchAll(/^(?:(?:class|def)\s+(\w+)|(?=\w+\s*=)(\w+))/gm)) {
+      unit.imports.delete(declaration ?? name);
+    }
+    modules.set(path, unit);
+    if (path.endsWith("/__init__.py")) {
+      const key = path.slice(0, -"/__init__.py".length);
+      packages.set(key, packages.has(key) ? null : unit);
+    }
+  }
+  function target(base: Import, member: string) {
+    const matches = (type: Import) => (methods.get(type.name + "." + member) ?? [])
+      .filter(fn => ("/" + fn.file).endsWith("/" + type.module + ".py"));
+    const packageUnit = only([...packages].filter(([path]) => ("/" + path).endsWith("/" + base.module)))?.[1];
+    const exported = packageUnit?.imports.get(base.name);
+    const declarations = matches(base);
+    if (exported) {
+      const module = exported.module.startsWith("/") ? base.module + exported.module : exported.module;
+      declarations.push(...matches({...exported, module}));
+    }
+    return only(declarations);
+  }
+  for (const [path, functions] of tests) {
+    const unit = modules.get(path);
+    if (!unit?.imports.size) continue;
+    for (const fn of functions) {
+      if (fn.end_line! - fn.line_number! > 300) continue;
+      const lines = unit.lines.slice(fn.line_number! - 1, fn.end_line);
+      const code = lines.join("\n");
+      if (code.length > 24000 || !code.includes("class ")) continue;
+      const header = /^ *def\s+\w+\s*\(([^)]*)\)[^:]*:\s*$/m.exec(code);
+      if (!header || /\b(?:exec|setattr|delattr)\s*\(/.test(code)) continue;
+      for (const [i, line] of lines.entries()) {
+        const cls = /^( *)class\s+(\w+)\s*\(\s*(\w+)\s*\)\s*:\s*$/.exec(line);
+        if (!cls || cls[2].length > 128 || cls[3].length > 128 || lines[i-1]?.trim().startsWith("@")) continue;
+        const [, indent, child, parent] = cls;
+        const base = unit.imports.get(parent);
+        if (!base || base.module.startsWith("/") || child === parent || new RegExp("\\b" + parent + "\\b").test(header[1])) continue;
+        let end = i+1;
+        while (end < lines.length && (!lines[end].trim() || lines[end].startsWith(indent + " "))) end++;
+        const definition = lines.slice(i+1, end).join("\n");
+        if (/\b(?:def\s+|__getattr__|__getattribute__)/.test(definition)) continue;
+        const rest = lines.slice(end).join("\n");
+        const shadow = new RegExp("\\b(?:(?:class|def|as|import)\\s+(?:" + child + "|" + parent + ")\\b|(?:" + child + "|" + parent + ")\\s*=)");
+        if (shadow.test(lines.slice(0, i).join("\n")) || shadow.test(rest) || /\b(?:class|def|lambda)\b/.test(rest)) continue;
+        if (new RegExp("\\b" + child + "\\b(?!\\s*\\()").test(rest)) continue;
+        const creation = "(?<![.\\w])" + child + "\\s*\\([^()\\n]*\\)";
+        const calls = new RegExp(creation + "\\s*\\.\\s*(\\w+)\\s*\\(", "g");
+        const dispatch = (method: string, offset: number) => {
+          if (method.length > 128 || new RegExp("\\b" + method + "\\s*[:=]").test(definition)) return;
+          const callee = target(base, method);
+          if (callee) link(fn, callee, fn.line_number! + end + rest.slice(0, offset).split("\n").length - 1);
+        };
+        for (const hit of rest.matchAll(calls)) dispatch(hit[1], hit.index);
+        const assigned = new RegExp("^" + indent + "(\\w+)\\s*=\\s*" + creation + "[ \\t]*$", "gm");
+        for (const hit of rest.matchAll(assigned)) {
+          const name = hit[1];
+          if (name.length > 128) continue;
+          const tail = rest.slice(hit.index + hit[0].length);
+          if (new RegExp("\\b" + name + "\\b(?!\\s*\\.\\w+\\s*\\()").test(tail)) continue;
+          for (const call of tail.matchAll(new RegExp("(?<![.\\w])" + name + "\\.(\\w+)\\s*\\(", "g"))) {
+            dispatch(call[1], hit.index + hit[0].length + call.index);
+          }
         }
       }
     }

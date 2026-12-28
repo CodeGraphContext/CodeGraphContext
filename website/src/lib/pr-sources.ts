@@ -7,6 +7,9 @@ export interface PRSources {
   /** Only the preimages of changed and deleted files. Reuse unchanged head files. */
   base: Source[];
   baseCommit?: string;
+  typePaths?: Record<string,string>;
+  typePathExclusions?: string[];
+  recoveredTests?: {found: number; loaded: number};
   partial: boolean;
   notes: string[];
 }
@@ -57,29 +60,71 @@ function raw(repo: string, sha: string, path: string, signal: AbortSignal) {
 
 type Entry = { path: string; size: number; bytes: () => Promise<Uint8Array> };
 
+// Support unambiguous, local aliases in a single root TS project. Never
+// load extends, execute a config, or fetch anything from paths in the config.
+function localTypePaths(text: string) {
+  try {
+    const json = text.replace(/"(?:\\.|[^"\\])*"|\/\/[^\n]*|\/\*[\s\S]*?\*\//g,
+      token => token.startsWith("/") ? " " : token);
+    const config = JSON.parse(json);
+    const {paths,baseUrl} = config.compilerOptions;
+    if (config.extends || config.references || (baseUrl && ![".","./"].includes(baseUrl)) ||
+        !paths || typeof paths !== "object" || Array.isArray(paths)) return;
+    const aliases: Record<string,string> = Object.create(null);
+    const entries = Object.entries(paths);
+    if (entries.length>64) return;
+    for (const [key,values] of entries) {
+      if (!/^[\w@.-][\w@./-]*(?:\/\*)?$/.test(key) || !Array.isArray(values) ||
+          values.length !== 1 || typeof values[0] !== "string" || key.length>200) return;
+      const value = values[0].replace(/^\.\//,"");
+      if (value.length>300 || !safePath(value) || !/^[\w@./*-]+$/.test(value) ||
+        (value.split("*").length !== key.split("*").length)) return;
+      aliases[key] = value;
+    }
+    if (Object.keys(aliases).length) return aliases;
+  } catch { /* Unsupported config. Keep relative imports only. */ }
+}
+
 async function archive(repo: string, sha: string, signal: AbortSignal) {
   const bytes = await read(`/api/github-zip/${repo}/${sha}`, signal, 20 * MiB, 12_000);
   const zip = await JSZip.loadAsync(bytes) as JSZip & { comment?: string };
   if (zip.comment && zip.comment !== sha) throw new Error("Archive revision mismatch.");
   const entries: Entry[] = [];
+  let attributes: Entry | undefined, config: Entry | undefined;
+  const typePathExclusions: string[] = [];
   zip.forEach((name, entry) => {
     if (entry.dir || !name.includes("/") || entry.unsafeOriginalName !== name) return;
     const path = name.slice(name.indexOf("/") + 1);
-    if (!PR_SOURCE.test(path) || !safePath(path)) return;
+    if (path.endsWith("/tsconfig.json") && !SKIP.test(path)) typePathExclusions.push(path.slice(0,-"tsconfig.json".length));
+    if ((!PR_SOURCE.test(path) && path !== ".gitattributes" && path !== "tsconfig.json") || !safePath(path)) return;
     // Read GitHub's central directory length *before* inflating. JSZip exposes
     // this through CompressedObject but omits it from the public type.
     // Empty entries are converted to a promise of the empty string.
     const data = (entry as JSZip.JSZipObject & { _data?: { uncompressedSize?: number } | Promise<unknown> })._data;
     const size = data instanceof Promise ? 0 : data?.uncompressedSize;
     if (size == null) throw new Error("Missing file size.");
-    entries.push({ path, size, bytes: () => entry.async("uint8array") });
+    const source = { path, size, bytes: () => entry.async("uint8array") };
+    if (path === ".gitattributes") attributes = source;
+    else if (path === "tsconfig.json") config = source;
+    else entries.push(source);
   });
-  return entries;
+  // Some archives omit .gitattributes itself. Check for a missing test
+  // suite independently, even when there is no policy file to inspect.
+  let excluded = false;
+  try {
+    excluded = !!attributes && attributes.size < 64 * 1024 &&
+      /^[^#\n]*?(?:test|spec)[^\n]*?\s+export-ignore\b/im.test(decoder.decode(await attributes.bytes()));
+  } catch { /* A malformed attributes file does not invalidate the archive. */ }
+  let typePaths: Record<string,string> | undefined;
+  if (config && typePathExclusions.length<=64 && config.size < 64 * 1024) {
+    try { typePaths = localTypePaths(decoder.decode(await config.bytes())); } catch { /* Ignore unreadable config. */ }
+  }
+  return {entries, excluded, typePaths, typePathExclusions};
 }
 
 const family = (path: string) => path.split(".").pop()?.toLowerCase()
   .replace(/^[cm]?[jt]sx?$/, "js").replace(/^(c|h|cc|cpp|hpp)$/, "cpp");
-const isTest = /(^|\/)(__tests__|tests?|specs?)\/|(^|\/)test_|[._-](test|spec)\.|(Tests?|Spec)\./i;
+const isTest = (path:string) => /\.(?:Tests?|Specs?)\/|(^|\/)(__tests__|tests?|specs?)\/|(^|\/)test_|[._-](test|spec)\./i.test(path) || /(?:Tests?|Specs?)\./.test(path);
 const stem = (path: string) => path.split("/").pop()!.replace(/\.[^.]+$/, "")
   .replace(/^test_|[._-]?(tests?|spec)$/gi, "").toLowerCase();
 
@@ -105,7 +150,7 @@ function prioritize(entries: Entry[], changes: PRNode[]) {
     const key = rank(entry.path);
     if (!groups.has(key)) groups.set(key, { code: [], tests: [] });
     const { code, tests } = groups.get(key)!;
-    (isTest.test(entry.path) ? tests : code).push(entry);
+    (isTest(entry.path) ? tests : code).push(entry);
   }
   const sorted: Entry[] = [];
   for (const [, { code, tests }] of [...groups].sort(([a], [b]) => a - b)) {
@@ -175,7 +220,7 @@ export async function loadPRSources(
   const unavailable = (paths: string[], revision: string) => {
     const missing = [...new Set(paths)];
     if (!missing.length) return;
-    const tests = missing.filter(path => isTest.test(path)).length;
+    const tests = missing.filter(path => isTest(path)).length;
     const count = (n: number) => n === 1 ? "file" : "files";
     note(`${missing.length} changed source ${count(missing.length)} unavailable at the ${revision}` +
       (tests ? ` (${tests} test ${count(tests)}).` : "."));
@@ -191,12 +236,29 @@ export async function loadPRSources(
     ({ path, size, bytes: () => raw(origin, commit, path, signal) });
   let entries: Entry[] = [];
   let limit = MAX_FILES;
+  const extraTests = new Set<string>();
+  const treeFiles = async () => {
+    const bytes = await read(`https://api.github.com/repos/${repo}/git/trees/${commit}?recursive=1`, signal, 16 * MiB);
+    const tree = JSON.parse(decoder.decode(bytes));
+    if (tree.truncated) note("GitHub truncated the repository tree.");
+    const files = new Map<string, number>();
+    for (const item of tree.tree) {
+      if (item.type === "blob" && typeof item.path === "string" && PR_SOURCE.test(item.path)
+          && safePath(item.path) && Number.isSafeInteger(item.size) && item.size >= 0) files.set(item.path, item.size);
+    }
+    return files;
+  };
   try {
     if (headSizeKB > 150 * 1024) throw new Error("Use a bounded source selection.");
-    entries = await archive(repo, commit, signal);
+    const bundle = await archive(repo, commit, signal);
+    entries = bundle.entries;
+    if (bundle.typePaths && !data.nodes.some(n => n.file.endsWith("tsconfig.json") || n.previousFilename?.endsWith("tsconfig.json"))) {
+      result.typePaths = bundle.typePaths;
+      result.typePathExclusions = bundle.typePathExclusions;
+    }
     if (!entries.length) throw new Error("Empty source archive.");
     // Git archives omit paths marked export-ignore, including entire test
-    // suites. Recover only missing PR files at the same head SHA. Rank them
+    // suites. Recover missing PR files first at the same head SHA. Rank them
     // with the archive so changed files share the usual byte and file limits.
     const present = new Set(entries.map(e => e.path));
     const omitted = new Set(current.map(n => n.file).filter(path => !present.has(path)));
@@ -205,18 +267,42 @@ export async function loadPRSources(
       const extra = Array.from(omitted, path => headEntry(path, 0));
       entries.push(...prioritize(extra, changes).slice(0, RAW_LIMIT));
     }
+    const families = new Set(changes.map(c => family(c.file)));
+    const hasTests = entries.some(e => !omitted.has(e.path) && !SKIP.test(e.path) && isTest(e.path) && families.has(family(e.path)));
+    if ((bundle.excluded || !hasTests || [...omitted].some(path => isTest(path))) && omitted.size < RAW_LIMIT) {
+      progress("Checking for tests excluded from the source archive");
+      try {
+        const tree = await treeFiles();
+        const missing: Entry[] = [];
+        for (const [path,size] of tree) {
+          if (present.has(path) || omitted.has(path) || !isTest(path) || SKIP.test(path) || !families.has(family(path))) continue;
+          extraTests.add(path);
+          if (size <= MAX_FILE) missing.push(headEntry(path,size));
+        }
+        // Prefer matching modules, their contracts and their public entry
+        // points. Stop after two batches even if an entire suite is absent.
+        const stems = new Set(changes.map(c => stem(c.file).replace(/interface$/,"")));
+        const affinity = (path: string) => {
+          const name = stem(path);
+          if (stems.has(name)) return 0;
+          if (name.length >= 3 && [...stems].some(v => v.startsWith(name))) return 1;
+          return 2;
+        };
+        const candidates = prioritize(missing,changes).map(e=>({e,rank:affinity(e.path)}));
+        candidates.sort((a,b)=>a.rank-b.rank);
+        entries.push(...candidates.slice(0,Math.min(16,RAW_LIMIT-omitted.size)).map(c=>c.e));
+      } catch {
+        signal.throwIfAborted();
+        note("Could not check the pinned tree for tests excluded from the archive.");
+      }
+    }
   } catch {
     signal.throwIfAborted();
     progress("Finding related sources and tests");
     limit = RAW_LIMIT;
-    const files = new Map<string, number>();
+    let files = new Map<string, number>();
     try {
-      const bytes = await read(`https://api.github.com/repos/${repo}/git/trees/${commit}?recursive=1`, signal, 16 * MiB);
-      const tree = JSON.parse(decoder.decode(bytes));
-      if (tree.truncated) note("GitHub truncated the repository tree.");
-      for (const item of tree.tree) {
-        if (item.type === "blob" && PR_SOURCE.test(item.path) && safePath(item.path)) files.set(item.path, item.size);
-      }
+      files = await treeFiles();
     } catch {
       signal.throwIfAborted();
       note("Repository tree unavailable. Only changed files could be requested.");
@@ -251,6 +337,11 @@ export async function loadPRSources(
   await collect(ranked, limit, head);
   if (head.size < ranked.length) note(`Read ${head.size} of ${ranked.length} eligible source files within browser limits.`);
   unavailable(current.map(n => n.file).filter(path => !head.has(path)), "PR head");
+  if (extraTests.size) {
+    const loaded = [...extraTests].filter(path => head.has(path)).length;
+    result.recoveredTests = {found:extraTests.size, loaded};
+    if (loaded < extraTests.size) note(`Recovered ${loaded} of ${extraTests.size} additional test files excluded from the archive. Test paths may be incomplete.`);
+  }
   result.head = Array.from(head, ([path, content]) => ({ path, content }));
 
   const missing: string[] = [];

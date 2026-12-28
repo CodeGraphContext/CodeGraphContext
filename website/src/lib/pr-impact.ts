@@ -27,9 +27,125 @@ function inTestTree(file: string) {
     || /(?:Tests?|Spec)\.(?:cs|java|php|kt)$/.test(file);
 }
 
+type Sources = { head: {path:string; content:string}[]; base: {path:string; content:string}[] };
+
+function identity(node: CodeNode, file = node.file) {
+  const sig = node.signature;
+  return sig ? [file, sig.name, sig.genericArity, sig.parameters] : [file, node.qualifiedName || node.name];
+}
+
+// Preserve exact identities first. A secondary key must select precisely one
+// definition in each revision, including overloaded names and repeated bodies.
+function continuity(data: PRGraphData, head: CodeGraph, base: CodeGraph, renames: Map<string,string>, sources?: Sources) {
+  const corresponding = new Map<number,CodeNode>();
+  const moved = new Map<number,CodeNode>();
+  if (head.truncated || base.truncated) return { corresponding, moved };
+  const beforeFiles = new Set(base.files), afterFiles = new Set(head.files);
+  const edited = new Set(data.nodes.filter(f => f.type === "File" && f.prZone === "direct" &&
+    (f.status === "added" || beforeFiles.has(f.previousFilename ?? f.file)) &&
+    (f.status === "deleted" || afterFiles.has(f.file))).map(f => f.file));
+  type Candidates = Map<string,CodeNode|null>;
+  function record(map: Candidates, key: string, node: CodeNode) {
+    map.set(key, map.has(key) ? null : node);
+  }
+  function candidates(graph:CodeGraph, old:boolean) {
+    const keys = new Map<string, CodeNode|null>(), scopes = new Map<string,CodeNode|null>();
+    for (const node of graph.nodes) {
+      if (node.type !== "Function" || !node.line_number) continue;
+      const file = old ? renames.get(node.file) ?? node.file : node.file;
+      if (!edited.has(file)) continue;
+      record(keys,JSON.stringify(identity(node,file)),node);
+      const sig = node.signature;
+      const prefix = sig?.name.match(/^(\w+)::/)?.[1];
+      if (!sig || !prefix || !/\.(?:h|hpp|hh|hxx|cc|cpp|cxx|ipp|inl)$/i.test(file)) continue;
+      // e.g. project::draw(project::Color) vs project::draw(Color).
+      // Keep nested, external and conflicting overloads separate.
+      const params = sig.parameters.map(p => p.replace(/(?<![\w:])(\w+)::/g,
+        (token,scope) => scope === prefix ? "" : token));
+      record(scopes,JSON.stringify([file,sig.name,sig.genericArity,params]),node);
+    }
+    return { keys, scopes };
+  }
+  const before = candidates(base,true), after = candidates(head,false);
+  const oldOnly = new Set<CodeNode>(), newOnly = new Set<CodeNode>();
+  for (const [key,value] of before.keys) if (value && !after.keys.has(key)) oldOnly.add(value);
+  for (const [key,value] of after.keys) if (value && !before.keys.has(key)) newOnly.add(value);
+  for (const [key,old] of before.scopes) {
+    const next = after.scopes.get(key);
+    if (old && next && oldOnly.has(old) && newOnly.has(next)) {
+      corresponding.set(old.id,next);
+      oldOnly.delete(old); newOnly.delete(next);
+    }
+  }
+  if (!sources || !oldOnly.size || !newOnly.size) return { corresponding,moved };
+
+  // If a method moved onto a receiver field, normalize that field only when
+  // the caller switches to it in the same replacement block. Do not equate
+  // arbitrary receiver changes in otherwise similar implementations.
+  const redirects = new Map<string,{name:string;receiver:string}|null>();
+  for (const file of data.nodes) {
+    const blocks = (file.gitDiff ?? "").split(/^(?![+-]).*$/m);
+    for (const block of blocks) {
+      if (block.length > 2048) continue;
+      const pair = /^-.*\b(self|this)\.(\w+)\(([^\n]*)\n(?=\+)/m.exec(block);
+      if (!pair) continue;
+      const updated = block.slice(pair.index+pair[0].length).split("\n-",1)[0]
+        .replace(/^\+/gm,"").replace(/\s/g,"");
+      const call = /\b(self|this)\.(\w+)\.(\w+)\((.*)/.exec(updated);
+      if (!call || pair[1] !== call[1] || pair[3].replace(/\s/g,"") !== call[4]) continue;
+      const name = call[3], receiver = call[1]+"."+call[2];
+      const key = (file.previousFilename ?? file.file)+"\n"+pair[2];
+      const prior = redirects.get(key);
+      redirects.set(key, prior === null || prior && (prior.name !== name || prior.receiver !== receiver)
+        ? null : {name,receiver});
+    }
+  }
+  function bodies(nodes:Set<CodeNode>, files:Sources["head"], old:boolean) {
+    const contents = new Map(files.map(f=>[f.path,f.content]));
+    const lines = new Map<string,string[]>();
+    const results = new Map<string, CodeNode|null>();
+    for (const node of nodes) {
+      if (!node.end_line || node.end_line - node.line_number! > 400 || node.rustImpl || node.typeOnly ||
+          node.testSupport || isTest(node) || inTestTree(node.file) || !/^\w+$/.test(node.name)) continue;
+      if (!lines.has(node.file)) lines.set(node.file,contents.get(node.file)?.split("\n") ?? []);
+      const text = lines.get(node.file)!.slice(node.line_number!-1,node.end_line).join("\n");
+      if (text.length < 32 || text.length > 24000) continue;
+      const name = /\b(\w+)\s*\(/.exec(text);
+      if (!name || name[1] !== node.name) continue;
+      const parts: string[] = (text.slice(0,name.index)+"("+text.slice(name.index+name[0].length))
+        .match(/"(?:\\[^\n]|[^"\\\n])*"|\w+|[^\s]/g) ?? [];
+      if (parts.length < 14) continue;
+      const sig = node.signature;
+      const key = JSON.stringify([node.file.split(".").pop(),sig?.genericArity,sig?.parameters]);
+      // The formatter may add a trailing comma to a multiline Rust declaration.
+      if (node.file.endsWith(".rs")) {
+        const end = parts.indexOf(")");
+        if (parts[end-1] === ",") parts.splice(end-1,1);
+      }
+      const body = parts.join(" ");
+      const redirect = old && redirects.get(node.file+"\n"+node.name);
+      if (redirect) {
+        const [root,field] = redirect.receiver.split(".");
+        record(results,key+body.split(root+" . "+field+" . ").join(root+" . "),node);
+      } else record(results,key+body,node);
+    }
+    return results;
+  }
+  const previous = bodies(oldOnly,sources.base,true), current = bodies(newOnly,sources.head,false);
+  for (const [key,old] of previous) {
+    const next = current.get(key);
+    if (!old || !next || corresponding.has(old.id)) continue;
+    const redirect = redirects.get(old.file+"\n"+old.name);
+    if (redirect && redirect.name !== next.name) continue;
+    corresponding.set(old.id,next);
+    moved.set(next.id,old);
+  }
+  return { corresponding,moved };
+}
+
 // Parser ids are local to a worker. Match definitions by qualified name within
 // the same logical file, preserving overloads and GitHub's explicit renames.
-function indexGraph(graph: CodeGraph, revision: Revision, renames: Map<string, string>) {
+function indexGraph(graph: CodeGraph, revision: Revision, renames: Map<string, string>, pairs: ReturnType<typeof continuity>) {
   const byNode = new Map<number, ImpactFunction>();
   const byFile = new Map<string, Span[]>();
   const symbols = new Map<string, ImpactFunction>();
@@ -40,15 +156,19 @@ function indexGraph(graph: CodeGraph, revision: Revision, renames: Map<string, s
     if (node.type !== "Function" || !node.line_number) continue;
     const file = renames.get(node.file) ?? node.file;
     const name = node.qualifiedName || node.name;
-    const sig = node.signature;
-    const identity = sig ? [file,sig.name,sig.genericArity,sig.parameters] : [file,name];
-    const key = JSON.stringify(identity);
+    const previous = revision === "head" && pairs.moved.get(node.id);
+    const current = revision === "base" && pairs.corresponding.get(node.id);
+    const keyParts = current ? identity(current) : identity(node,file);
+    const key = JSON.stringify(keyParts);
     const ordinal = ordinals.get(key) ?? 0;
     ordinals.set(key, ordinal + 1);
     const test = isTest(node);
     const fn: ImpactFunction = {
-      id: JSON.stringify([...identity, ordinal]), name, file: node.file, line: node.line_number,
+      id: JSON.stringify([...keyParts, ordinal]), name, file: node.file, line: node.line_number,
       status: "unchanged", isTest: test, revision, end: node.end_line,
+      ...(previous && {movedFrom:{name:previous.qualifiedName ?? previous.name,file:previous.file,line:previous.line_number!}}),
+      ...(node.typedValue && {typedValue:true}),
+      ...(node.typeOnly && {typeOnly:true}),
       ...(!test && (node.testSupport || inTestTree(node.file)) && {testSupport:true}),
     };
     byNode.set(node.id, fn);
@@ -66,7 +186,7 @@ function indexGraph(graph: CodeGraph, revision: Revision, renames: Map<string, s
     if (link.type !== "CALLS") continue;
     const from = byNode.get(link.source);
     const to = byNode.get(link.target);
-    if (!from || !to) continue;
+    if (!from || !to || from.typeOnly || to.typeOnly) continue;
     if (link.chained) chained.add(to.id);
     // Count each caller/callee relationship once, even after line shifts.
     const key = from.id + "\n" + to.id;
@@ -192,7 +312,8 @@ function classify(data: PRGraphData, head: GraphIndex, base: GraphIndex, notes: 
       if (complete) comparable.add(fn.id);
       const previous = base.symbols.get(fn.id);
       const current = head.symbols.get(fn.id);
-      if (complete && !previous && (!base.truncated || file.status === "added")) fn.status = "added";
+      if (current?.movedFrom) fn.status = "modified";
+      else if (complete && !previous && (!base.truncated || file.status === "added")) fn.status = "added";
       else if (complete && !current && (!head.truncated || file.status === "deleted")) fn.status = "deleted";
       else if (touched.has(fn.id)) fn.status = "modified";
       if (fn.status !== "unchanged") changed.set(fn.id, current ?? fn);
@@ -229,8 +350,10 @@ function trace(graph: GraphIndex, result: ImpactReport, seen: Map<string, Set<st
       if (prior && prior.size < MAX_PATHS) prior.set(caller.id + "\n" + target, path);
       if (shown.has(target)) continue;
       if (!shown.size) {
-        if (caller.isTest) result.tests.push(caller);
-        else if (caller.status === "unchanged") result.callers.push(caller);
+        if (caller.isTest) {
+          // Historical paths remain inspectable, but only current tests count.
+          if (graph.revision === "head") result.tests.push(caller);
+        } else if (caller.status === "unchanged") result.callers.push(caller);
       }
       shown.add(target);
       seen.set(caller.id, shown);
@@ -246,12 +369,13 @@ function priority(path: ImpactPath) {
   return source.status === "unchanged" ? 2 : 3;
 }
 
-export function analyzeImpact(data: PRGraphData, headGraph: CodeGraph, baseGraph: CodeGraph): ImpactReport {
+export function analyzeImpact(data: PRGraphData, headGraph: CodeGraph, baseGraph: CodeGraph, sources?: Sources): ImpactReport {
   const notes = new Set<string>();
   const renames = new Map<string, string>();
   for (const file of data.nodes) if (file.previousFilename) renames.set(file.previousFilename, file.file);
-  const head = indexGraph(headGraph, "head", new Map());
-  const base = indexGraph(baseGraph, "base", renames);
+  const pairs = continuity(data, headGraph, baseGraph, renames, sources);
+  const head = indexGraph(headGraph, "head", new Map(),pairs);
+  const base = indexGraph(baseGraph, "base", renames,pairs);
   const { changed, comparable, commentOnly } = classify(data, head, base, notes);
   const result: ImpactReport = {
     changed: [...changed.values()].sort((a, b) => Number(a.isTest) - Number(b.isTest)),

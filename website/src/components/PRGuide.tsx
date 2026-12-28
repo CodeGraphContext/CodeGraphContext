@@ -19,14 +19,17 @@ const long = "[overflow-wrap:anywhere]";
 const tone = {test:"text-emerald-300",regression:"text-amber-300",question:"text-violet-300"};
 
 function Status({analysis:a}: Pick<Props,"analysis">) {
+  const types = a.changed.filter(f=>f.typeOnly).length;
   const support = a.changed.filter(f=>f.isTest || f.testSupport).length;
-  const direct = new Set(a.paths.filter(p=>p.edges[0]?.from.isTest && p.edges.every(e=>!e.inferred)).map(p=>p.edges[0].from.id));
+  const direct = new Set(a.paths.filter(p=>p.revision==="head" && p.edges[0]?.from.isTest && p.edges.every(e=>!e.inferred)).map(p=>p.edges[0].from.id));
   return <div className="mb-3 text-xs leading-relaxed text-slate-400">
     <div className="flex flex-wrap justify-between gap-2">
-      <span>{a.filesIndexed.toLocaleString()} files indexed · {a.changed.length} changed functions · {a.callers.length} unchanged callers · {a.tests.length} tests with a path</span>
+      <span>{a.filesIndexed.toLocaleString()} files indexed · {a.changed.length} changed {types ? "symbols" : "functions"} · {a.callers.length} unchanged callers · {a.tests.length} tests with a path at the PR head</span>
       <span>Static analysis · Tests not run</span>
     </div>
     {!!support && <p>{a.changed.length-support} production · {support} in tests or helpers</p>}
+    {!!types && <p>{types} type-only {types===1?"edit":"edits"} · Type references are separate from runtime calls.</p>}
+    {a.recoveredTests && <p className="mt-1 text-sky-200">Recovered {a.recoveredTests.loaded} of {a.recoveredTests.found} additional test files missing from the archive at this commit.</p>}
     {a.tests.length > direct.size && <p>{a.tests.length-direct.size} {a.tests.length-direct.size === 1 ? "test has" : "tests have"} only inferred paths. A path to a function does not show which branch ran.</p>}
     {a.partial && <details className="mt-2 text-amber-200"><summary className="cursor-pointer">Partial analysis · Some paths may be missing</summary>
       {a.notes.map(n => <p key={n}>{n}</p>)}</details>}
@@ -38,7 +41,7 @@ function TestLabel({item}: {item:TestEvidence}) {
   const inferred = item.path?.edges.some(e=>e.inferred);
   return <span className={`inline-flex rounded-md px-2 py-1 text-xs font-medium ${linked ? "bg-emerald-500/10 text-emerald-300" :
     item.kind === "related" ? "bg-amber-400/10 text-amber-200" : "bg-slate-400/10 text-slate-300"}`}>
-    {linked ? inferred ? "Inferred path" : "Call path" : item.kind === "related" ? "Likely related" : "Unresolved"}
+    {linked ? inferred ? "Inferred path" : "Call path" : item.kind === "related" ? item.target?.typeOnly ? "Type reference" : "Likely related" : "Unresolved"}
   </span>;
 }
 
@@ -68,6 +71,7 @@ export function PRGuide({analysis:a,report,inspect,review,tests}:Props & {
   const context = a.guide?.context;
   const evidence = context?.evidence;
   const comments = !a.changed.length && !!a.commentOnly?.length && !!context;
+  const refs = a.typeReferences?.filter(r=>r.target.id===edit?.fn.id) ?? [];
   const question = edit?.question ?? context?.question;
   const questionSource = edit?.question ? sourceUrl(report,a,edit.fn,edit.line) : report.github+"/files";
   return <section aria-label="Review guide">
@@ -141,8 +145,15 @@ export function PRGuide({analysis:a,report,inspect,review,tests}:Props & {
             </ol>
             <p className="mt-2 text-xs text-slate-400">{path.revision === "base" ? "Before PR" : "PR head"} · Static call order</p>
             {compare && <button onClick={()=>inspect(compare)} className={link+" mt-3 max-w-full break-all text-left"}>Compare {compare.edges[0].from.name} before and after <ArrowRight size={15}/></button>}
+          </div> : edit?.fn.typeOnly ? <div className="grid gap-2 p-5 text-sm text-slate-300">
+            <p>Compile-time dependencies · Verify these with the type checker.</p>
+            {refs.slice(0,5).map((r,i)=><a key={i} className={source} target="_blank" rel="noreferrer"
+              href={sourceUrl(report,a,{...r.target,file:r.file},r.line)}>
+              {r.name} → {r.via && r.via.name+" → "}{r.target.name} · {r.file}:{r.line} ↗
+            </a>)}
           </div> : <p className="p-5 text-sm text-slate-400">
-            {evidence ? "Start with the changed scenario, then check its step definitions and the CI workflow." :
+            {evidence?.file.endsWith(".feature") ? "Start with the changed scenario, then check its step definitions and the CI workflow." :
+              evidence ? "Open the highlighted line above, then compare its effect with the tests or build configuration." :
               pair ? "Read the removed override in the PR diff. Compare the retained implementation with the test at the PR head." :
               "CGC could not trace a caller. Start with the edited code and tests."}</p>}
         </div>}
@@ -151,6 +162,7 @@ export function PRGuide({analysis:a,report,inspect,review,tests}:Props & {
         {!comments && <div className={panel+" p-4 sm:p-5"}>
           <h2 className={title}><FlaskConical size={17} className="text-emerald-300"/>Test evidence</h2>
           <TestTotals analysis={a}/>
+          {!items.length && <TestFocus analysis={a} report={report} limit={3}/>}
           {items.slice(0,3).map(item=><button onClick={tests} key={item.test.id} className={"mt-3 block w-full rounded-lg border border-white/10 bg-[#0b111d] p-3 text-left hover:border-emerald-300/60 "+long}>
             <TestLabel item={item}/>
             <span className="mt-2 block font-mono text-xs leading-5 text-slate-200">{item.test.name}</span>
@@ -177,6 +189,21 @@ export function PRGuide({analysis:a,report,inspect,review,tests}:Props & {
   </section>;
 }
 
+function TestFocus({analysis:a,report,limit}:Pick<Props,"analysis"|"report"> & {limit:number}) {
+  const matches = a.testMap?.focus;
+  if (!matches?.length) return null;
+  return <div className="mt-3 space-y-2 rounded-lg border border-sky-300/15 bg-sky-400/[.04] p-3 text-xs text-slate-300">
+    <h3 className="font-semibold text-sky-200">Inputs on linked paths</h3>
+    <p>Compare these arguments with the edit. Branch execution is unverified.</p>
+    {matches.slice(0,limit).map(({test,line,detail,different})=><a key={test.id} target="_blank" rel="noreferrer"
+      href={sourceUrl(report,a,test,line)} className={"block border-t border-white/10 pt-2 leading-5 hover:underline "+long}>
+      <span className="block font-mono text-violet-200">{test.name} ↗</span>
+      <span className={different?"text-amber-200":""}>{detail}</span>
+    </a>)}
+    {matches.length>limit && <p>{matches.length-limit} more in the linked tests</p>}
+  </div>;
+}
+
 export function PRTests({analysis:a,report,inspect}:Props) {
   const [limit,setLimit] = useState(20);
   const map = a.testMap;
@@ -190,6 +217,7 @@ export function PRTests({analysis:a,report,inspect}:Props) {
       <h2 className={title}>Tests added or edited</h2>
       <TestTotals analysis={a}/>
       <p className="mt-2 text-sm leading-6 text-slate-400">A path shows that a test can reach changed code. Only running the test can confirm which branches it exercises. Likely matches share code identifiers and count separately.</p>
+      <TestFocus analysis={a} report={report} limit={limit}/>
       {map.edited.slice(0,limit).map(item=><article className="mt-4 min-w-0 space-y-2 border-t border-white/10 pt-4" key={item.test.id}>
         <TestLabel item={item}/>
         <h3 className={"text-sm font-semibold "+long}>{item.test.name}</h3>

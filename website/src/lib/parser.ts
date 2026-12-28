@@ -12,6 +12,8 @@ export function parseFilesIntoGraph(
     maxNodes?: number;
     maxEdges?: number;
     prAnalysis?: boolean;
+    typePaths?: Record<string, string>;
+    typePathExclusions?: string[];
     signal?: AbortSignal;
   } = { indexVariables: true }
 ): Promise<{ nodes: any[], links: any[], files: string[], truncated?: boolean }> {

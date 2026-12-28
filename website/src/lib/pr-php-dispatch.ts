@@ -12,11 +12,13 @@ function phpUnit(source: string): Unit | undefined {
   const ns = clean.match(/\bnamespace\s+([\w\\]+)\s*;/i);
   if ((clean.match(/\bnamespace\b/gi)?.length ?? 0) !== (ns ? 1 : 0)) return;
   const aliases = new Map<string, string>();
-  const declaration = clean.search(/\b(?:class|interface|function|trait|enum)\s+/i);
+  const declaration = clean.replace(/\buse\s+(?:function|const)\s+[^;]*;/gi, value => " ".repeat(value.length))
+    .search(/\b(?:class|interface|trait|enum|function)\s+\w+/i);
   for (const clause of clean.matchAll(/\buse\s+([\\\w][^;]*);/gi)) {
     // Trait composition and imports after a declaration require more scope
     // information. Do not apply such aliases to the whole file.
     if (declaration >= 0 && clause.index > declaration) return;
+    if (/^(?:function|const)\s+/i.test(clause[1])) continue; // separate import tables
     const imported = /^\\?([\w\\]+)(?:\s+as\s+(\w+))?$/i.exec(clause[1].trim());
     if (!imported) return;
     const name = (imported[2] ?? imported[1].split("\\").pop()!).toLowerCase();
@@ -33,8 +35,9 @@ function concrete(type: string, file: Unit) {
   return file.aliases.get(name) ?? file.prefix + name;
 }
 
-/** Link only direct calls on a newly constructed concrete local. No
- * inheritance, parent:: calls, factories or implicit virtual dispatch. */
+/** Resolve explicit class imports, freshly constructed locals, and typed
+ * factory results. An interface method is a contract, never a guessed
+ * concrete implementation. */
 export function enrichPHP(graph: CodeGraph, sources: { path: string; content: string }[]): void {
   const nodes = graph.nodes.filter(fn => fn.type === "Function" && fn.line_number && /\.php$/i.test(fn.file));
   if (!nodes.length) return;
@@ -46,13 +49,15 @@ export function enrichPHP(graph: CodeGraph, sources: { path: string; content: st
     if (!file) continue;
     files.set(path, file);
     for (const line of file.lines) {
-      for (const decl of line.matchAll(/\bclass\s+(\w+)\b/gi)) {
+      for (const decl of line.matchAll(/\b(?:class|interface)\s+(\w+)\b/gi)) {
         const type = file.prefix + decl[1].toLowerCase();
         classes.set(type, classes.has(type) ? null : path);
       }
     }
   }
   const methods = new Map<string, CodeNode | null>();
+  const statics = new Map<string, CodeNode | null>();
+  const returns = new Map<CodeNode, string>();
   for (const fn of nodes) {
     const file = files.get(fn.file);
     const parts = fn.qualifiedName?.split(".");
@@ -60,10 +65,17 @@ export function enrichPHP(graph: CodeGraph, sources: { path: string; content: st
     const type = file.prefix + parts[0].toLowerCase();
     if (classes.get(type) !== fn.file) continue;
     const line = file.lines[fn.line_number! - 1];
-    const decl = /(?:^|[{};])\s*(?:final\s+)?public\s+(?:final\s+)?function\s+(\w+)\s*\(/i.exec(line);
-    if (decl?.[1] !== fn.name) continue;
+    const decl = /(?:^|[{};])\s*(?:final\s+)?public\s+(?:final\s+)?(static\s+)?function\s+(\w+)\s*\(/i.exec(line);
+    if (decl?.[2] !== fn.name) continue;
     const key = type + "::" + fn.name.toLowerCase();
-    methods.set(key, methods.has(key) ? null : fn);
+    const index = decl[1] ? statics : methods;
+    index.set(key, index.has(key) ? null : fn);
+    if (decl[1]) {
+      const header = file.lines.slice(fn.line_number! - 1, Math.min(fn.end_line!, fn.line_number! + 10)).join("\n").split("{", 1)[0];
+      const result = /\)\s*:\s*([\\\w]+)\s*$/.exec(header);
+      const type = result && concrete(result[1], file);
+      if (type && classes.get(type)) returns.set(fn, type);
+    }
   }
   const pairs = new Set(graph.links.filter(e => e.type === "CALLS").map(e => e.source + ":" + e.target));
   for (const fn of nodes) {
@@ -71,11 +83,36 @@ export function enrichPHP(graph: CodeGraph, sources: { path: string; content: st
     const start = fn.line_number!;
     if (!file || !fn.end_line || fn.end_line - start > 400) continue;
     const body = file.lines.slice(start - 1, fn.end_line).join("\n");
-    if (body.length > 24000 || !body.includes("->")) continue;
+    if (body.length > 24000 || !body.includes("->") && !body.includes("::")) continue;
     const decl = /\bfunction\s+(\w+)\s*\(/i.exec(body);
     if (!decl || decl[1] !== fn.name) continue;
     const open = body.indexOf("{", decl.index);
     if (open < 0) continue;
+    const link = (to: CodeNode | undefined | null, at: number) => {
+      if (!to || to.id === fn.id) return;
+      const key = fn.id + ":" + to.id;
+      if (pairs.has(key)) return;
+      if (graph.links.length >= 90000) { graph.truncated = true; return; }
+      const line = start + body.slice(0, at).split("\n").length - 1;
+      graph.links.push({source:fn.id, target:to.id, line_number:line, type:"CALLS", confidence:"inferred"});
+      pairs.add(key);
+    };
+    const owner = fn.qualifiedName?.split(".");
+    const local = owner?.length === 2 ? file.prefix + owner[0].toLowerCase() : undefined;
+    const code = body.slice(open + 1);
+    if (/\b(?:function|fn|class)\s*[\w&]*\s*[({]/i.test(code)) continue;
+    for (const hit of code.matchAll(/(?<![\w$\\>:])([\\\w]+)\s*::\s*(\w+)\s*\(/g)) {
+      const type = hit[1].toLowerCase() === "self" ? local : concrete(hit[1], file);
+      if (type) link(statics.get(type + "::" + hit[2].toLowerCase()), open + 1 + hit.index + hit[0].lastIndexOf(hit[2]));
+    }
+    // A local bound by a typed static factory can call the declared contract.
+    // No intermediate writes, aliases, closures or unrelated guards.
+    const delegate = /^\s*(\$\w+)\s*=\s*self::(\w+)\(\s*\)\s*;\s*(?:if\s*\(\s*method_exists\s*\(\s*\1\s*,\s*''\s*\)\s*\)\s*\{\s*)?(?:return\s+)?\1\s*->\s*(\w+)\s*\(/.exec(code);
+    if (delegate && local) {
+      const factory = statics.get(local + "::" + delegate[2].toLowerCase());
+      const type = factory && returns.get(factory);
+      if (type) link(methods.get(type + "::" + delegate[3].toLowerCase()), open + 1 + delegate[0].lastIndexOf(delegate[3]));
+    }
     // Stop at the first nested block. A following statement must call the
     // exact local immediately, leaving no intervening reassignment or alias.
     const straight = body.slice(open + 1).split(/[{}]/, 1)[0];
@@ -83,14 +120,7 @@ export function enrichPHP(graph: CodeGraph, sources: { path: string; content: st
     for (const hit of straight.matchAll(pattern)) {
       const type = concrete(hit[2], file);
       const to = type && methods.get(type + "::" + hit[3].toLowerCase());
-      if (!to || to.id === fn.id) continue;
-      const key = fn.id + ":" + to.id;
-      if (pairs.has(key)) continue;
-      if (graph.links.length >= 90000) { graph.truncated = true; return; }
-      const at = open + 1 + hit.index + hit[0].lastIndexOf(hit[3]);
-      const line = start + body.slice(0, at).split("\n").length - 1;
-      graph.links.push({source:fn.id, target:to.id, line_number:line, type:"CALLS", confidence:"inferred"});
-      pairs.add(key);
+      if (to) link(to, open + 1 + hit.index + hit[0].lastIndexOf(hit[3]));
     }
   }
 }

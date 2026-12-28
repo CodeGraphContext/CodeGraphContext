@@ -54,7 +54,7 @@ function Summary({ report, analysis: a, explore, initialPath }: {
   const scrollTarget = useRef<HTMLDivElement>(null);
   const connections = useMemo(() => [...a.addedEdges, ...a.removedEdges], [a]);
   const tabs = [
-    { key: "changed", title: "Changed functions", count: a.changed.length, Icon: CodeXml },
+    { key: "changed", title: a.changed.some(f=>f.typeOnly) ? "Changed symbols" : "Changed functions", count: a.changed.length, Icon: CodeXml },
     { key: "callers", title: "Affected callers", count: a.callers.length, Icon: GitBranch },
     { key: "tests", title: "Linked tests", count: a.tests.length, Icon: FlaskConical },
     { key: "calls", title: "Call changes", count: connections.length, Icon: GitCompareArrows },

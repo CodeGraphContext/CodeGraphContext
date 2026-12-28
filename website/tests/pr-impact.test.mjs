@@ -185,3 +185,70 @@ test('overload identity does not depend on insertion order or a display suffix',
     graph([method(1,'int',true),method(2,'string',true)]), graph([method(1,'string',false)]));
   assert.deepEqual(a.changed.map(f=>[f.name,f.status]),[['Store.Get(int)','added']]);
 });
+
+test('pairs an unambiguous renamed move across files and keeps both revisions of the caller',()=>{
+  const old='def measure(value):\n    return len(value.strip()) + 1';
+  const next=old.replace('measure','width');
+  const previous=graph([fn(1,'measure','old.py',1,2),fn(2,'run','main.py')],[call(2,1)]);
+  const current=graph([fn(8,'width','new.py',1,2),fn(7,'run','main.py')],[call(7,8)]);
+  const data=pr(change('old.py',undefined,{status:'deleted'}),change('new.py',undefined,{status:'added'}));
+  const sources={base:[{path:'old.py',content:old}],head:[{path:'new.py',content:next}]};
+  const result=analyzeImpact(data,current,previous,sources);
+  assert.deepEqual(result.changed.map(f=>[f.name,f.status,f.movedFrom]),[
+    ['width','modified',{name:'measure',file:'old.py',line:1}]
+  ]);
+  assert.deepEqual(result.addedEdges,[]);
+  assert.deepEqual(result.removedEdges,[]);
+  assert.equal(result.paths[0].previous[0].to.name,'measure');
+  assert.equal(result.paths[0].edges[0].to.name,'width');
+  const copies=graph([...current.nodes,fn(9,'clone','new.py',3,4)],current.links);
+  const duplicated=analyzeImpact(data,copies,previous,{
+    ...sources,head:[{path:'new.py',content:next+'\n'+next.replace('width','clone')}]
+  });
+  assert.equal(duplicated.changed.length,3);
+  assert.ok(duplicated.changed.every(f=>!f.movedFrom));
+});
+
+test('receiver moves require matching call arguments and a matching body',()=>{
+  const file='src/store.rs';
+  const previous=graph([fn(1,'Host.route',file,2,2)]);
+  const current=graph([fn(2,'Store.send',file,2,2)]);
+  const old='fn route(&self, n: i32) { self.store.apply(n + 1); }';
+  const next='fn send(&self, n: i32,) { self.apply(n + 1); }';
+  const check=(args,body=next)=>analyzeImpact(pr(change(file,
+    '@@ -1,2 +1,2 @@\n- self.route(n);\n+ self.store.send('+args+');\n-'+old+'\n+'+body)),current,previous,
+    {base:[{path:file,content:'\n'+old}],head:[{path:file,content:'\n'+body}]});
+  assert.equal(check('n').changed[0].movedFrom.name,'Host.route');
+  assert.equal(check('m').changed.length,2);
+  assert.equal(check('n',next.replace('n + 1','n + 2')).changed.length,2);
+});
+
+test('same enclosing C++ qualification is optional, while unrelated and ambiguous overloads stay distinct',()=>{
+  const file='math.hpp', name='calc::scale';
+  const method=(id,type)=>fn(id,name,file,id,id,{
+    signature:{name,parameters:[type],genericArity:0,required:1}
+  });
+  const before=graph([method(1,'const calc::Unit&'),method(2,'int')]);
+  const edit=pr(change(file,'@@ -1 +1 @@\n-old\n+new'));
+  const compare=params=>analyzeImpact(edit,graph(params.map((type,i)=>method(i+1,type))),before);
+  assert.deepEqual(compare(['const Unit&','int']).changed.map(n=>n.status),['modified']);
+  assert.deepEqual(compare(['const external::Unit&','int']).changed.map(n=>n.status),['deleted','added']);
+  assert.deepEqual(compare(['const Unit&','int','const Unit&']).changed.map(n=>n.status),['deleted','added','added']);
+});
+
+test('historical paths remain inspectable without counting a removed test at head',()=>{
+  const base=graph([fn(1,'convert','lib.go'),fn(2,'TestOld','lib_test.go')],[call(2,1)]);
+  const result=analyzeImpact(pr(change('lib.go',undefined,{status:'deleted'}),
+    change('lib_test.go',undefined,{status:'deleted'})),graph(),base);
+  assert.deepEqual(result.tests,[]);
+  assert.equal(result.paths[0].revision,'base');
+  assert.equal(result.paths[0].edges[0].from.status,'deleted');
+});
+
+test('type references and calls to type-only nodes do not count as execution',()=>{
+  const types=graph([fn(1,'Model','model.ts',1,1,{typeOnly:true}),fn(2,'read','app.ts')],
+    [call(2,1),{...call(2,1),type:'USES_TYPE'}]);
+  const result=analyzeImpact(pr(change('model.ts','@@ -1 +1 @@\n-old\n+new')),types,types);
+  assert.equal(result.changed[0].typeOnly,true);
+  assert.deepEqual(result.paths,[]);
+});
