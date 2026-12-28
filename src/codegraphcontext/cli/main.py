@@ -2355,36 +2355,27 @@ def find_by_pattern(
     
     try:
         with read_driver(db_manager).session() as session:
-            # Search Functions, Classes, and Modules
-            # Note: FalkorDB Lite might not support regex, using CONTAINS
-            
-            if not case_sensitive:
-                query = """
-                    MATCH (n)
-                    WHERE (n:Function OR n:Class OR n:Module OR n:Variable OR n:Interface OR n:Trait OR n:Struct OR n:Enum) AND toLower(n.name) CONTAINS toLower($pattern)
-                    RETURN 
-                        labels(n)[0] as type,
-                        n.name as name,
-                        n.path as path,
-                        n.line_number as line_number,
-                        n.is_dependency as is_dependency
-                    ORDER BY n.is_dependency ASC, n.name
-                    LIMIT 50
-                """
+            labels = ("Function", "Class", "Module", "Variable", "Interface", "Trait", "Struct", "Enum")
+            # Kuzu can intermittently drop rows when filtering label(n) on an
+            # untyped scan. Its multi-table MATCH selects the union directly.
+            # Other Cypher engines interpret multiple labels as an intersection.
+            backend = getattr(db_manager, "BACKEND_SPEC", None)
+            if backend and backend.backend_id == "kuzudb":
+                match = f"MATCH (n:{':'.join(labels)}) WHERE"
             else:
-                 query = """
-                    MATCH (n)
-                    WHERE (n:Function OR n:Class OR n:Module OR n:Variable OR n:Interface OR n:Trait OR n:Struct OR n:Enum) AND n.name CONTAINS $pattern
-                    RETURN 
-                        labels(n)[0] as type,
-                        n.name as name,
-                        n.path as path,
-                        n.line_number as line_number,
-                        n.is_dependency as is_dependency
-                    ORDER BY n.is_dependency ASC, n.name
-                    LIMIT 50
-                """
-            
+                allowed = " OR ".join(f"n:{label}" for label in labels)
+                match = f"MATCH (n) WHERE ({allowed}) AND"
+            predicate = (
+                "n.name CONTAINS $pattern"
+                if case_sensitive else "toLower(n.name) CONTAINS toLower($pattern)"
+            )
+            query = f"""
+                {match} {predicate}
+                RETURN labels(n)[0] as type, n.name as name, n.path as path,
+                       n.line_number as line_number, n.is_dependency as is_dependency
+                ORDER BY n.is_dependency ASC, n.name
+                LIMIT 50
+            """
             result = session.run(query, pattern=pattern)
             
             results = [dict(record) for record in result]
