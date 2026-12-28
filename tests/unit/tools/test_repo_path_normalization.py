@@ -9,6 +9,8 @@ just showed them — a bare repo name — which used to silently match nothing.
 
 from unittest.mock import MagicMock
 
+import pytest
+
 from codegraphcontext.tools.code_finder import CodeFinder
 
 
@@ -20,6 +22,37 @@ def _make_code_finder(indexed_repos):
     finder = CodeFinder(db_manager)
     finder.list_indexed_repositories = MagicMock(return_value=indexed_repos)
     return finder
+
+
+@pytest.mark.parametrize("candidate", [
+    r"C:\Work\App\src", "C:/Work/App/src/", r"c:\Work/App\src", "/mnt/c/Work/App/src",
+])
+def test_drive_scope_uses_indexed_mount_and_preserves_case(candidate):
+    finder = _make_code_finder([{"name": "App", "path": "/mnt/c/Work/App"}])
+    assert finder._resolve_repo_scope(candidate) == ("/mnt/c/Work/App/src", None)
+    assert finder._repo_path_prefix(candidate) == "/mnt/c/Work/App/src/"
+
+
+@pytest.mark.parametrize("candidate", [
+    r"C:\Work\app", r"C:\Work\App-Other", r"D:\Work\App", r"C:\Work\App\..\Other",
+])
+def test_different_or_unresolved_drive_paths_do_not_match_mount(candidate):
+    finder = _make_code_finder([{"name": "App", "path": "/mnt/c/Work/App"}])
+    path, warning = finder._resolve_repo_scope(candidate)
+    assert path != "/mnt/c/Work/App"
+    assert warning
+
+
+def test_mount_can_target_an_indexed_drive_without_overriding_a_direct_match():
+    windows = {"name": "App", "path": "C:/Work/App"}
+    mount = {"name": "App", "path": "/mnt/c/Work/App"}
+    finder = _make_code_finder([windows])
+    assert finder._resolve_repo_scope("/mnt/c/Work/App") == ("C:/Work/App", None)
+    path, warning = finder._resolve_repo_scope("C:/Work/app")
+    assert warning and path != windows["path"]
+    finder = _make_code_finder([windows, mount])
+    assert finder._resolve_repo_scope("/mnt/c/Work/App") == (mount["path"], None)
+    assert finder._resolve_repo_scope(r"C:\Work\App") == (windows["path"], None)
 
 
 def test_bare_repo_name_resolves_to_absolute_path():

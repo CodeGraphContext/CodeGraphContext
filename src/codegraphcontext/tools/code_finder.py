@@ -13,7 +13,7 @@ if TYPE_CHECKING:
     from ..core.database import DatabaseManager
 from ..core.read_timeout import ReadQueryTimeout, read_driver
 from ..utils.path_ignore import cypher_path_not_under_ignore_dirs
-from ..utils.repo_path import repository_directory_prefix
+from ..utils.repo_path import indexed_drive_scope, repository_directory_prefix
 from ..utils.tool_limits import get_tool_result_limit, resolve_relationship_result_limit
 
 logger = logging.getLogger(__name__)
@@ -339,6 +339,15 @@ class CodeFinder:
                 if repo.get("name") or repo.get("path")
             )
         )
+
+        drive_scope = indexed_drive_scope(candidate, indexed_roots)
+        if drive_scope is not None:
+            return drive_scope, None
+
+        # On POSIX a drive path looks relative. Do not let it fall through
+        # to the case-insensitive repository-name matcher.
+        if not Path(candidate).is_absolute() and re.match(r"^[a-zA-Z]:[/\\]", candidate):
+            return candidate, f"repo_path '{candidate}' did not match any indexed repository (indexed: {indexed_names})"
 
         if Path(candidate).is_absolute():
             cand_posix = Path(candidate).as_posix().rstrip("/")
