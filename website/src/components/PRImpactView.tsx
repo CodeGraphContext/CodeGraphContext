@@ -42,8 +42,8 @@ function Trace({ path, report, analysis }: { path: ImpactPath; report: PRReport;
   );
 }
 
-function Summary({ report, analysis: a, explore }: {
-  report: PRReport; analysis: PRAnalysis; explore: () => void;
+function Summary({ report, analysis: a, explore, initialPath }: {
+  report: PRReport; analysis: PRAnalysis; explore: () => void; initialPath?: ImpactPath;
 }) {
   const [panel, setPanel] = useState<Panel>("changed");
   const [choice, setChoice] = useState<Choice>({});
@@ -58,7 +58,7 @@ function Summary({ report, analysis: a, explore }: {
     { key: "tests", title: "Linked tests", count: a.tests.length, Icon: FlaskConical },
     { key: "calls", title: "Call changes", count: connections.length, Icon: GitCompareArrows },
   ] as const;
-  const first = useMemo(() => representative(a), [a]);
+  const first = useMemo(() => initialPath && a.paths.includes(initialPath) ? initialPath : representative(a), [a, initialPath]);
   const traces = useMemo(() => {
     if (choice.edge) return [{ edges: [choice.edge], revision: choice.edge.from.revision }];
     const fn = choice.symbol;
@@ -194,10 +194,10 @@ function Summary({ report, analysis: a, explore }: {
   </section>;
 }
 
-export function PRImpactView({ state, report, explore, files }: {
-  state: ReturnType<typeof usePRAnalysis>; report: PRReport; explore: () => void; files: () => void;
+export function PRImpactView({ state, report, explore, files, initialPath }: {
+  state: ReturnType<typeof usePRAnalysis>; report: PRReport; explore: () => void; files: () => void; initialPath?: ImpactPath;
 }) {
-  if (state.analysis) return <Summary report={report} analysis={state.analysis} explore={explore}/>;
+  if (state.analysis) return <Summary report={report} analysis={state.analysis} explore={explore} initialPath={initialPath}/>;
   return <div className="flex flex-col items-center justify-center gap-4 rounded-2xl border border-white/10 bg-[#0d121d] px-6 py-14 text-center">
     {state.issue ? <Network size={32} className="text-amber-300"/> : <Loader2 size={32} className="animate-spin text-violet-300"/>}
     <h2 className="font-semibold">{state.issue ? "Call graph unavailable" : "Building the CGC call graph"}</h2>

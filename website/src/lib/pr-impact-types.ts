@@ -29,6 +29,7 @@ export interface ImpactFunction {
   name: string; // qualified name where available
   file: string;
   line: number;
+  end?: number;
   status: "added" | "modified" | "deleted" | "unchanged";
   isTest: boolean;
   revision: "base" | "head";
@@ -57,7 +58,20 @@ export interface ImpactReport {
   notes: string[];
 }
 
+export interface ReviewFinding {
+  id: string;
+  kind: "regression" | "test" | "question";
+  title: string;
+  detail: string;
+  path: ImpactPath;
+  /** Source line on the last function of the path, in the same revision. */
+  line: number;
+  snippet?: string;
+  before?: string;
+}
+
 export interface PRAnalysis extends ImpactReport {
+  findings?: ReviewFinding[];
   filesIndexed: number;
   functionsIndexed: number;
   callsIndexed: number;

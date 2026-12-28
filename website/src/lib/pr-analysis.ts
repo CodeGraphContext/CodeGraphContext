@@ -1,6 +1,7 @@
 import { parseFilesIntoGraph } from "./parser";
 import { loadPRSources, PR_SOURCE } from "./pr-sources";
 import { analyzeImpact } from "./pr-impact";
+import { buildFindings } from "./pr-findings";
 import type { PRGraphData, PRLink, PRNode } from "./pr-mock-data";
 import type { CodeGraph, ImpactFunction, PRAnalysis } from "./pr-impact-types";
 
@@ -58,6 +59,8 @@ export async function indexPullRequest(
     callsIndexed: graph.links.filter(l => l.type === "CALLS").length,
     baseCommit: sources.baseCommit,
   };
+  progress("Checking paths for review findings…");
+  report.findings = buildFindings(data, report, sources);
   if (!report.partial) {
     if (cache.size >= 4) cache.delete(cache.keys().next().value);
     cache.set(key, report);

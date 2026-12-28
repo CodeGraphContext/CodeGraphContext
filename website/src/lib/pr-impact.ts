@@ -34,7 +34,7 @@ function indexGraph(graph: CodeGraph, revision: Revision, renames: Map<string, s
     ordinals.set(key, ordinal + 1);
     const fn: ImpactFunction = {
       id: JSON.stringify([file, name, ordinal]), name, file: node.file, line: node.line_number,
-      status: "unchanged", isTest: isTest(node), revision,
+      status: "unchanged", isTest: isTest(node), revision, end: node.end_line,
     };
     byNode.set(node.id, fn);
     symbols.set(fn.id, fn);
