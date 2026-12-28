@@ -128,6 +128,31 @@ precedence over all provider keys. Use only the WorldRouter key and unset
 `LITELLM_MODEL` to select it. AI queries send the question, graph schema and query
 results to the selected provider to generate and explain read-only Cypher queries.
 
+### Natural-language graph queries with Straitly
+
+The AI query feature can also use [Straitly](https://straitly.ai/), an
+OpenAI-compatible AI gateway with one API key for 100+ models, including Claude,
+GPT, Gemini, Grok and DeepSeek. Create a key as shown in the
+[Straitly quickstart](https://straitly.ai/docs/quickstart) and set it before
+starting the server:
+
+```bash
+export STRAITLY_API_KEY="your-straitly-key"
+cgc visualize
+```
+
+The default endpoint is `https://api.straitly.ai/v1` and the default model is
+`deepseek/deepseek-v4-1-flash`. Set `STRAITLY_API_BASE` or `STRAITLY_MODEL` to
+override them, for example `STRAITLY_MODEL=claude-sonnet-5-5`. See the
+[model list](https://straitly.ai/models) for model IDs.
+
+Gemini, OpenAI, Atlas Cloud, Cheaper Inference, API Route, Standard Compute,
+Runcrate and WorldRouter keep their priority over Straitly. An explicit
+`LITELLM_MODEL` takes precedence over all provider keys. Use only the Straitly key
+and unset `LITELLM_MODEL` to select it. AI queries send the question, graph schema
+and query results to the selected provider to generate and explain read-only
+Cypher queries.
+
 ---
 
 ## 3. Neo4j Browser Visualizations (Neo4j Backend Only)
