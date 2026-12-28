@@ -1,27 +1,14 @@
 name: Database Parity Check
 
 on:
-  push:
-    branches:
-      - main
-  pull_request:
-    branches:
-      - main
+  workflow_call:
   workflow_dispatch:
 
-# Cancel superseded runs of the SAME pull request only; pushes to main and
-# scheduled runs are never cancelled (#1326).
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+permissions:
+  contents: read
 
-# Deterministic pool for CI. 2 GiB: ladybug 0.20.x exhausts a 1 GiB pool on
-  # the parity fixture, while the unconstrained 4 GiB default faulted natively
-  # on runners sharing memory with the Neo4j container.
 env:
   CGC_EMBEDDED_BUFFER_POOL_MB: "2048"
-  # Temporary #1710 diagnostic: prints LBG_DIAG match counts for the helpers.go batch
-  CGC_LBG_DIAG: "1"
 
 jobs:
   db-parity:
@@ -38,10 +25,12 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
           cache: 'pip'
@@ -70,6 +59,7 @@ jobs:
 
       - name: Run E2E Database Parity Verification
         env:
+          CGC_REQUIRED_PARITY_BACKENDS: kuzudb,ladybugdb,relate,falkordb,neo4j
           CGC_PARITY_DIAGNOSTICS_DIR: ${{ runner.temp }}/cgc-parity-diagnostics
           NEO4J_URI: bolt://localhost:7687
           NEO4J_USERNAME: neo4j
@@ -79,7 +69,7 @@ jobs:
 
       - name: Upload containment parity diagnostics
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: containment-parity-${{ github.run_id }}
           path: ${{ runner.temp }}/cgc-parity-diagnostics/*.json

@@ -25,7 +25,7 @@
   <a href="https://pypi.org/project/codegraphcontext/">
     <img src="https://img.shields.io/pypi/dm/codegraphcontext?style=flat-square" alt="PyPI 다운로드">
   </a>
-  <a href="LICENSE">
+  <a href="../../LICENSE">
     <img src="https://img.shields.io/github/license/CodeGraphContext/CodeGraphContext?style=flat-square" alt="라이선스">
   </a>
   <img src="https://img.shields.io/badge/MCP-Compatible-green?style=flat-square" alt="MCP 호환">
@@ -58,7 +58,7 @@
   <a href="http://codegraphcontext.vercel.app/">
     <img src="https://img.shields.io/badge/website-up-brightgreen?style=flat-square" alt="웹사이트">
   </a>
-  <a href="https://CodeGraphContext.github.io/CodeGraphContext/">
+  <a href="https://codegraphcontext.github.io/">
     <img src="https://img.shields.io/badge/docs-GitHub%20Pages-blue?style=flat-square" alt="문서">
   </a>
   <a href="https://youtu.be/KYYSdxhg1xU">

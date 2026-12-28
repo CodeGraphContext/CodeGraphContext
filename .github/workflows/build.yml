@@ -1,14 +1,17 @@
 name: Build and Release Binaries
 
 on:
-  push:
-    branches: [ main ]
-    tags: [ 'v*' ]
-  pull_request:
-    branches: [ main ]
+  workflow_call:
+    inputs:
+      full:
+        type: boolean
+        default: false
+      windows:
+        type: boolean
+        default: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -16,52 +19,29 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        include:
-          - os: ubuntu-latest
-            artifact_name: cgc-linux-x86_64
-            python_arch: x64
-          - os: windows-latest
-            artifact_name: cgc-windows.exe
-            python_arch: x64
-          - os: macos-latest
-            artifact_name: cgc-macos-arm64
-            python_arch: arm64
-
+        include: >-
+          ${{ fromJSON(inputs.full && '[{"os":"ubuntu-latest","artifact_name":"cgc-linux-x86_64","python_arch":"x64"},
+            {"os":"windows-latest","artifact_name":"cgc-windows.exe","python_arch":"x64"},
+            {"os":"macos-latest","artifact_name":"cgc-macos-arm64","python_arch":"arm64"}]'
+            || inputs.windows && '[{"os":"windows-latest","artifact_name":"cgc-windows.exe","python_arch":"x64"}]'
+            || '[{"os":"ubuntu-latest","artifact_name":"cgc-linux-x86_64","python_arch":"x64"}]') }}
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
           architecture: ${{ matrix.python_arch }}
           cache: 'pip'
 
-      - name: Install dependencies (Windows/Mac)
-        if: runner.os != 'Linux'
+      - name: Install and build the native CLI
         run: |
           python -m pip install --upgrade pip setuptools wheel build
-          pip install .[relate]
-          pip install pyinstaller
-
-      - name: Build with PyInstaller (Windows/Mac)
-        if: runner.os != 'Linux'
-        shell: bash
-        run: |
-          pyinstaller cgc.spec --clean
-
-      - name: Install dependencies (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          python -m pip install --upgrade pip setuptools wheel build
-          pip install .[relate]
-          pip install pyinstaller
-
-      - name: Build with PyInstaller (Linux)
-        if: runner.os == 'Linux'
-        run: |
+          python -m pip install '.[relate]' pyinstaller
           pyinstaller cgc.spec --clean
 
       - name: Rename artifact (Linux/Mac)
@@ -74,7 +54,7 @@ jobs:
         shell: cmd
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.artifact_name }}
           path: dist/${{ matrix.artifact_name }}
@@ -92,24 +72,26 @@ jobs:
   package-vsix:
     name: Package VS Code extension with bundled Windows binary
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: inputs.full || inputs.windows
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: '20'
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
 
       - name: Download cgc-windows.exe artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: cgc-windows.exe
           path: extensions/vscode/bin
 
       - name: Install extension deps
         working-directory: extensions/vscode
-        run: npm install
+        run: npm ci
 
       - name: Compile TypeScript
         working-directory: extensions/vscode
@@ -119,34 +101,12 @@ jobs:
         working-directory: extensions/vscode
         env:
           CGC_BINARY_SKIP: '1'
-        run: npx @vscode/vsce package --allow-star-activation -o cgc-vscode.vsix
+        run: |
+          npx --no-install vsce package --allow-star-activation -o cgc-vscode.vsix
+          unzip -p cgc-vscode.vsix extension/bin/cgc-windows.exe | cmp - bin/cgc-windows.exe
 
       - name: Upload VSIX
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cgc-vscode-vsix
           path: extensions/vscode/cgc-vscode.vsix
-
-  release:
-    name: Create Release
-    needs: [build, package-vsix]
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    steps:
-      - name: Download all artifacts
-        uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-
-      - name: Create Release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            artifacts/cgc-linux-x86_64/cgc-linux-x86_64
-            artifacts/cgc-windows.exe/cgc-windows.exe
-            artifacts/cgc-macos-arm64/cgc-macos-arm64
-            artifacts/cgc-vscode-vsix/cgc-vscode.vsix
-          draft: false
-          prerelease: false
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

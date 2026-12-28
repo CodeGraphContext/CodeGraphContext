@@ -606,7 +606,7 @@ const inheritances = new Map<number, string[]>();
 let nodeIdSequence = 1;
 let repoId = -1;
 let repoRootPrefix = ''; // common path prefix stripped before building folder hierarchy
-let indexOptions: { indexVariables?: boolean } = { indexVariables: true };
+let indexOptions: { indexVariables?: boolean; maxNodes?: number; maxEdges?: number } = { indexVariables: true };
 const MAX_PARSEABLE_FILE_CHARS = 1_000_000;
 const MAX_PARSEABLE_MINIFIED_FILE_CHARS = 200_000;
 

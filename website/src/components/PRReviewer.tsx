@@ -2346,9 +2346,8 @@ export default function PRReviewer({ data: rawData, onClose }: { data: any, onCl
                     className="text-purple-400/50 text-[10px] font-bold uppercase tracking-widest cursor-pointer"
                     onClick={(e) => {
                       e.stopPropagation();
-                      setShowConfig(true);
+                      setSidebarTab('config');
                       setCollapsed(false);
-                      setIsPathMode(false);
                     }}
                   >
                     Filters
