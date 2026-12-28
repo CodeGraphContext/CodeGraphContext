@@ -40,7 +40,7 @@ const App: React.FC = () => {
           disableTransitionOnChange
         >
           <TooltipProvider>
-            <Analytics />
+            {import.meta.env.VITE_HOSTING_PROVIDER !== "netlify" && <Analytics />}
             <Toaster />
             <Sonner />
             <Navbar />
