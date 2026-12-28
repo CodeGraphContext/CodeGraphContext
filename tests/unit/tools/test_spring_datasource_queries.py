@@ -602,7 +602,7 @@ public class AppConfig {
             relate_snap = {
                 "beans": session.run(
                     "MATCH (fn:Function)-[:PROVIDES_BEAN]->(c:Class) "
-                    "RETURN fn.name AS fn, c.name AS cls ORDER BY fn"
+                    "RETURN fn.name AS method, c.name AS cls ORDER BY method"
                 ).data(),
                 "injects": session.run(
                     "MATCH (a:Class)-[:INJECTS]->(b:Class) "
@@ -638,7 +638,7 @@ try:
     w.write_spring_bean_links(beans, repo_path=str(repo))
     with mgr.get_driver().session() as s:
         snap = {
-            "beans": s.run("MATCH (fn:Function)-[:PROVIDES_BEAN]->(c:Class) RETURN fn.name AS fn, c.name AS cls ORDER BY fn").data(),
+            "beans": s.run("MATCH (fn:Function)-[:PROVIDES_BEAN]->(c:Class) RETURN fn.name AS method, c.name AS cls ORDER BY method").data(),
             "injects": s.run("MATCH (a:Class)-[:INJECTS]->(b:Class) RETURN a.name AS src, b.name AS dst ORDER BY src").data(),
         }
     print("SNAP:" + json.dumps(snap, sort_keys=True))
@@ -660,4 +660,7 @@ finally:
             if line.startswith("SNAP:")
         )
     )
-    assert relate_snap == kuzu_snap
+    assert relate_snap == kuzu_snap == {
+        "beans": [{"method": "provided", "cls": "PaymentService"}],
+        "injects": [{"src": "AppConfig", "dst": "PaymentService"}],
+    }

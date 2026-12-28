@@ -2068,8 +2068,11 @@ class GraphWriter:
         source_package: Optional[str] = None,
         imports: Optional[List[str]] = None,
         repo_prefix: Optional[str] = None,
-    ) -> Optional[str]:
-        """Resolve a Java Class uid within repository/package/import scope, or None if ambiguous."""
+    ) -> Optional[Dict[str, Any]]:
+        """Resolve one class using the same portable identity as add_file_to_graph.
+
+        The synthetic uid used by Kuzu and Ladybug is absent on other backends.
+        """
         effective_prefix = repo_prefix
         if effective_prefix is None:
             repo_rows = session.run(
@@ -2089,7 +2092,8 @@ class GraphWriter:
                 MATCH (cls:Class {name: $target_name})
                 WHERE cls.path STARTS WITH $repo_prefix
                 OPTIONAL MATCH (f:File)-[:CONTAINS]->(cls)
-                RETURN DISTINCT cls.uid AS uid, cls.path AS path, f.package_name AS package_name
+                RETURN DISTINCT cls.name AS name, cls.path AS path, cls.line_number AS line_number,
+                                coalesce(cls.occurrence_index, 0) AS occurrence_index, f.package_name AS package_name
                 """,
                 target_name=target_name,
                 repo_prefix=effective_prefix,
@@ -2099,7 +2103,8 @@ class GraphWriter:
                 """
                 MATCH (cls:Class {name: $target_name})
                 OPTIONAL MATCH (f:File)-[:CONTAINS]->(cls)
-                RETURN DISTINCT cls.uid AS uid, cls.path AS path, f.package_name AS package_name
+                RETURN DISTINCT cls.name AS name, cls.path AS path, cls.line_number AS line_number,
+                                coalesce(cls.occurrence_index, 0) AS occurrence_index, f.package_name AS package_name
                 """,
                 target_name=target_name,
             ).data()
@@ -2126,7 +2131,7 @@ class GraphWriter:
         if "." in raw_type:
             expected_pkg = raw_type.rsplit(".", 1)[0]
             matched = [c for c in candidates if c.get("package_name") == expected_pkg]
-            return matched[0]["uid"] if len(matched) == 1 else None
+            return matched[0] if len(matched) == 1 else None
 
         explicit_imports = [
             imp for imp in imports if imp == target_name or imp.endswith(f".{target_name}")
@@ -2134,20 +2139,20 @@ class GraphWriter:
         if explicit_imports:
             imported_pkgs = {imp.rsplit(".", 1)[0] for imp in explicit_imports if "." in imp}
             matched = [c for c in candidates if c.get("package_name") in imported_pkgs]
-            return matched[0]["uid"] if len(matched) == 1 else None
+            return matched[0] if len(matched) == 1 else None
 
         same_file = [c for c in candidates if c.get("path") == source_path]
         if same_file:
-            return same_file[0]["uid"] if len(same_file) == 1 else None
+            return same_file[0] if len(same_file) == 1 else None
 
         same_pkg = [c for c in candidates if c.get("package_name") == source_package]
         if same_pkg:
-            return same_pkg[0]["uid"] if len(same_pkg) == 1 else None
+            return same_pkg[0] if len(same_pkg) == 1 else None
 
         wildcard_pkgs = {imp[:-2] for imp in imports if imp.endswith(".*")}
         if wildcard_pkgs:
             matched = [c for c in candidates if c.get("package_name") in wildcard_pkgs]
-            return matched[0]["uid"] if len(matched) == 1 else None
+            return matched[0] if len(matched) == 1 else None
 
         return None
 
@@ -2165,7 +2170,7 @@ class GraphWriter:
         def _work(session):
             resolved: List[Dict[str, Any]] = []
             for row in inject_batch:
-                target_uid = self._resolve_scoped_java_class(
+                target = self._resolve_scoped_java_class(
                     session,
                     source_path=row["injector_path"],
                     target_name=row["injected_class"],
@@ -2174,11 +2179,14 @@ class GraphWriter:
                     imports=row.get("imports"),
                     repo_prefix=repo_prefix,
                 )
-                if target_uid:
+                if target is not None:
                     resolved.append({
                         "injector_class": row["injector_class"],
                         "injector_path": row["injector_path"],
-                        "target_uid": target_uid,
+                        "target_name": target["name"],
+                        "target_path": target["path"],
+                        "target_line": target["line_number"],
+                        "target_occurrence": target["occurrence_index"],
                         "field_name": row["field_name"],
                         "inject_line": row["inject_line"],
                     })
@@ -2188,7 +2196,8 @@ class GraphWriter:
                     """
                     UNWIND $batch AS row
                     MATCH (injector:Class {name: row.injector_class, path: row.injector_path})
-                    MATCH (injected:Class {uid: row.target_uid})
+                    MATCH (injected:Class {name: row.target_name, path: row.target_path, line_number: row.target_line})
+                    WHERE coalesce(injected.occurrence_index, 0) = row.target_occurrence
                     MERGE (injector)-[r:INJECTS]->(injected)
                     SET r.field_name = row.field_name,
                         r.inject_line = row.inject_line,
@@ -2213,7 +2222,7 @@ class GraphWriter:
         def _work(session):
             resolved: List[Dict[str, Any]] = []
             for row in bean_batch:
-                target_uid = self._resolve_scoped_java_class(
+                target = self._resolve_scoped_java_class(
                     session,
                     source_path=row["provider_path"],
                     target_name=row["bean_class"],
@@ -2222,12 +2231,15 @@ class GraphWriter:
                     imports=row.get("imports"),
                     repo_prefix=repo_prefix,
                 )
-                if target_uid:
+                if target is not None:
                     resolved.append({
                         "provider_func": row["provider_func"],
                         "provider_path": row["provider_path"],
                         "provider_line": row["provider_line"],
-                        "target_uid": target_uid,
+                        "target_name": target["name"],
+                        "target_path": target["path"],
+                        "target_line": target["line_number"],
+                        "target_occurrence": target["occurrence_index"],
                         "bean_name": row["bean_name"],
                     })
             for i in range(0, len(resolved), batch_size):
@@ -2236,7 +2248,8 @@ class GraphWriter:
                     """
                     UNWIND $batch AS row
                     MATCH (fn:Function {name: row.provider_func, path: row.provider_path, line_number: row.provider_line})
-                    MATCH (bean_cls:Class {uid: row.target_uid})
+                    MATCH (bean_cls:Class {name: row.target_name, path: row.target_path, line_number: row.target_line})
+                    WHERE coalesce(bean_cls.occurrence_index, 0) = row.target_occurrence
                     MERGE (fn)-[r:PROVIDES_BEAN]->(bean_cls)
                     SET r.bean_name = row.bean_name,
                         r.confidence_label = 'EXTRACTED'
