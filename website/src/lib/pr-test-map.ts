@@ -143,6 +143,45 @@ function related(test: ImpactFunction, rows: Lines, index: Index) {
   };
 }
 
+// In adjacent loops, a literal from a completed case can contradict the
+// selected assertion. Prefer a collection bound by an enclosing loop. A
+// missing or unchanged binding must not fall back to an unrelated input.
+function loopExample(test: ImpactFunction, source: string[], stop: number, added: Lines) {
+  if (!/\.(?:java|cs|[cm]?[jt]sx?)$/.test(test.file)) return;
+  if (!source.slice(test.line-1, stop-1).some(line=>/^\s*for(?:each)?\s*\(/.test(line))) return;
+  type Scope = { vars: Map<string,number>; collection?: number };
+  const stack: Scope[] = [{ vars:new Map() }];
+  for (let n=test.line; n<stop; n++) {
+    const raw = source[n-1];
+    if (raw.length>1000 || raw.includes("/*")) return {};
+    const code = raw.replace(/\/\/.*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\x60[^\x60]*\x60/g," ");
+    const binding = /^\s*(?:[\w.$<>,?]+(?:\[\])*\s+)*([$\w]+)\s*=(?![=>])/.exec(code);
+    if (binding) stack.at(-1)!.vars.set(binding[1],n);
+    const loop = /^\s*for(?:each)?\s*\([^(){};]+?(?::|\s(?:of|in)\s)\s*([$\w]+)\s*\)\s*\{/.exec(code);
+    for (const brace of code.matchAll(/[{}]/g)) {
+      if (brace[0]==="}") {
+        if (stack.length===1) return;
+        stack.pop();
+      } else {
+        const scope: Scope = {vars:new Map()};
+        if (loop && brace.index===loop[0].length-1) {
+          scope.collection=0;
+          for (let i=stack.length-1;i>=0;i--) {
+            const line=stack[i].vars.get(loop[1]);
+            if (line) { scope.collection=line; break; }
+          }
+        }
+        stack.push(scope);
+      }
+    }
+  }
+  for (const scope of stack.reverse()) {
+    if (scope.collection===undefined) continue;
+    const example=added.get(scope.collection);
+    return example && example.length<=170 ? {example,exampleLine:scope.collection} : {};
+  }
+}
+
 function assertionIn(test: ImpactFunction, source: string[] = [], added?: Lines, callLine?: number) {
   let assertion: string | undefined, testLine = test.line, best = -1;
   const end = Math.min(test.end ?? test.line, test.line + 240, source.length);
@@ -194,6 +233,8 @@ function assertionIn(test: ImpactFunction, source: string[] = [], added?: Lines,
   }
   // Show a real changed setup or parameter case alongside the assertion.
   // It is a source excerpt, never an inferred runtime observation.
+  const loop = assertion && added && loopExample(test,source,testLine,added);
+  if (loop) return { assertion, testLine, ...loop };
   let example: string | undefined, exampleLine: number | undefined, top = 0;
   for (const [n, text] of added ?? []) {
     if (!assertion || n >= testLine || text.length > 170 || text.length < 5 ||
@@ -380,7 +421,7 @@ export function buildTestMap(data: PRGraphData, analysis: PRAnalysis, sources: {
     if (evidence.assertion?.startsWith("//") && evidence.assertion.includes("@ts-expect-error")) {
       const refs = analysis.typeReferences?.filter(ref => ref.file===test.file && ref.line>=test.line && ref.line<=(test.end ?? test.line));
       if (refs?.length && refs.every(r=>r.target.id===refs[0].target.id)) {
-        return {...evidence,kind:"related",target:refs[0].target,
+        return {...evidence,kind:"related",target:refs[0].target,targetLine:refs[0].target.line,
           reason:"A type reference connects this compiler expectation to the edited declaration. This is a compile-time check."};
       }
     }
