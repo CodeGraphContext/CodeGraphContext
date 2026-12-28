@@ -75,6 +75,35 @@ be a class/module disambiguator. It is not a database-context switch.
 | Complexity | Stored per-function scores and rankings; inspect the language's decision model. |
 | Dead code | A heuristic candidate list with confidence/reason, not permission to delete a function. Dynamic/framework/external uses can be missing. |
 
+## Graph schema
+
+Call `get_graph_schema` with no arguments to check property names and types
+before writing a Cypher query.
+
+```json
+{"name":"get_graph_schema","arguments":{}}
+```
+
+The response has `success`, `schema_source`, `node_labels` and
+`relationship_types`. Each entry includes its `sources` and a `properties`
+object mapping names to declared types. Nodes also have a `label`,
+`primary_key` and `list_properties`. Relationships have a `type`.
+
+CGC takes the union of two static definitions shipped with the package.
+
+- `embedded_schema` supplies physical property types and primary keys.
+  For example, it includes the `Mixin` label and `BINDS` relationship.
+- `schema_contract` supplies names from the indexing contract. A name that
+  appears only here, such as `MODULE_DEPENDS_ON`, has no corresponding
+  declaration in the shared embedded schema. Its `properties` are `{}`,
+  and a node without a declared primary key has `primary_key` set to `null`.
+
+Check `sources` to distinguish missing declarations from an embedded
+relationship with no properties, such as `CONTAINS`. Backend migrations and
+runtime data can add other fields. This tool never inspects or changes a live
+database. [`cgc schema --json`](cli.md#schema) prints the full static contract
+even if configured MCP response limits truncate a result.
+
 ## Other tool families
 
 - **Jobs and lifecycle:** `list_jobs`, `list_watched_paths`,

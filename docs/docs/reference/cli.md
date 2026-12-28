@@ -98,6 +98,21 @@ cgc analyze <subcommand> [args] [options]
 
 ## Querying & Reports
 
+#### `schema`
+
+Inspect the graph definitions packaged with your version of CGC. This command
+works without an index or database connection.
+
+```bash
+cgc schema
+cgc schema --json
+```
+
+Text output groups properties under node labels and relationship types.
+For example, `Function` has primary key `uid` and `args STRING[]` stores a list
+of strings. The JSON matches the [MCP schema tool](mcp.md#graph-schema)
+and includes the source of each definition. Your live database can differ.
+
 #### `query`
 Execute a read-only Cypher query.
 

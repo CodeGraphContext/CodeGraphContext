@@ -156,5 +156,6 @@ NODE_LIST_PROPERTIES = {label: {name for name, kind in columns.items() if kind.e
                         for label, columns in NODE_COLUMN_TYPES.items()}
 NODE_PRIMARY_KEYS = {label: re.search(r'PRIMARY KEY\s*\((\w+)\)', schema).group(1)
                      for label, schema in NODE_TABLES}
-REL_LIST_PROPERTIES = {label: {name for name, kind in _properties(schema).items() if kind.endswith('[]')}
-                       for label, schema, _ in REL_TABLES}
+REL_COLUMN_TYPES = {label: _properties(schema) for label, schema, _ in REL_TABLES}
+REL_LIST_PROPERTIES = {label: {name for name, kind in columns.items() if kind.endswith('[]')}
+                       for label, columns in REL_COLUMN_TYPES.items()}

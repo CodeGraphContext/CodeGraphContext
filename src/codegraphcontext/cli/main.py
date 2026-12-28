@@ -3526,6 +3526,37 @@ def analyze_variable_usage(
 # QUERY COMMAND - Raw Cypher Queries
 # ============================================================================
 
+@app.command("schema")
+def schema_command(
+    json_output: bool = typer.Option(False, "--json", help="Print machine-readable schema metadata."),
+):
+    """Show the static graph schema without opening a database."""
+    from codegraphcontext.tools.graph_schema import get_graph_schema
+
+    schema = get_graph_schema()
+    if json_output:
+        typer.echo(json.dumps(schema, indent=2))
+        return
+
+    typer.echo("Static graph schema (embedded_schema and schema_contract)")
+    typer.echo("Types ending in [] are lists. Sources are shown in parentheses.")
+    for heading, entries, key in (
+        ("Node labels", schema["node_labels"], "label"),
+        ("Relationship types", schema["relationship_types"], "type"),
+    ):
+        typer.echo(f"\n{heading}")
+        for entry in entries:
+            typer.echo(f"{entry[key]} ({', '.join(entry['sources'])})")
+            if "primary_key" in entry:
+                typer.echo(f"  Primary key  {entry['primary_key'] or 'undeclared'}")
+            if "embedded_schema" not in entry["sources"]:
+                typer.echo("  No embedded definition")
+            elif not entry["properties"]:
+                typer.echo("  No declared properties")
+            for name, kind in entry["properties"].items():
+                typer.echo(f"  {name} {kind}")
+
+
 @app.command("query")
 def query_graph(
     ctx: typer.Context,
@@ -3695,7 +3726,7 @@ def main(
     """
     from .cli_helpers import _read_only_cli
 
-    read_commands = {"find", "analyze", "query", "cypher", "stats", "list", "ls",
+    read_commands = {"find", "analyze", "schema", "query", "cypher", "stats", "list", "ls",
                      "report", "diagram", "visualize", "v", "export"}
     read_token = _read_only_cli.set(ctx.invoked_subcommand in read_commands)
     ctx.call_on_close(lambda: _read_only_cli.reset(read_token))

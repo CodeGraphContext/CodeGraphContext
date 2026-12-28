@@ -3,7 +3,7 @@
 Semantic graph contract: labels, relationship types, and merge keys used by indexing.
 
 Backends must produce nodes/relationships consistent with this contract so MCP
-and query tools remain stable. This module is documentation + test hooks only.
+and query tools remain stable. The static graph schema also exposes these names alongside embedded DDL.
 """
 
 # Node labels written by the indexing pipeline (excluding dynamic query-only uses)

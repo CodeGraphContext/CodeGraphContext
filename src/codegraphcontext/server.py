@@ -424,6 +424,11 @@ class MCPServer:
     def find_code_tool(self, **args) -> Dict[str, Any]:
         return analysis_handlers.find_code(self.code_finder, **args)
 
+    def get_graph_schema_tool(self) -> Dict[str, Any]:
+        from .tools.graph_schema import get_graph_schema
+
+        return get_graph_schema()
+
     def list_indexed_repositories_tool(self, **args) -> Dict[str, Any]:
         return management_handlers.list_indexed_repositories(self.code_finder, **args)
 
@@ -846,6 +851,7 @@ class MCPServer:
             "list_jobs": self.list_jobs_tool,
             "calculate_cyclomatic_complexity": self.calculate_cyclomatic_complexity_tool,
             "find_most_complex_functions": self.find_most_complex_functions_tool,
+            "get_graph_schema": self.get_graph_schema_tool,
             "list_indexed_repositories": self.list_indexed_repositories_tool,
             "delete_repository": self.delete_repository_tool,
             "visualize_graph_query": self.visualize_graph_query_tool,
@@ -884,7 +890,7 @@ class MCPServer:
                 result = {**result, "success": False, "error": result["results"]["error"]}
 
             if self._context_note_pending and tool_name not in (
-                "discover_codegraph_contexts", "switch_context"
+                "discover_codegraph_contexts", "switch_context", "get_graph_schema"
             ):
                 names = [c["repo_name"] for c in self.discovered_child_contexts]
                 note = (

@@ -31,6 +31,7 @@ NO_GRAPH_READ = {
     "list_watched_paths": "watcher state, no graph read",
     "check_job_status": "job manager state",
     "list_jobs": "job manager state",
+    "get_graph_schema": "static definitions shipped with the package",
     "delete_repository": "a write",
     "load_bundle": "bundle import (a write)",
     "search_registry_bundles": "the external bundle registry, not the graph",
