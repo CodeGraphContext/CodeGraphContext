@@ -257,6 +257,30 @@ def resolve_function_call(
             **details,
         })
 
+    if caller_lang == "go" and full_call == called_name:
+        # A function literal belongs to its lexical block. It must neither hide
+        # a package function from sibling callers nor escape via name fallback.
+        caller_fp = _resolved_posix(caller_file_path)
+        same_file = function_index.get((caller_fp, called_name), ())
+        if call.get("local_callable_line"):
+            resolved_path = caller_fp
+            resolved_called_line_number = call["local_callable_line"]
+            resolution_tier = 2
+        elif any(fn.get("context") for fn in same_file):
+            paths = {caller_fp} | {_resolved_posix(p) for p in imports_map.get(called_name, ())}
+            package_targets = [
+                (path, fn["line_number"])
+                for path in paths if Path(path).parent == Path(caller_fp).parent
+                for fn in function_index.get((path, called_name), ())
+                if not fn.get("context") and not fn.get("class_context") and fn.get("line_number")
+                and (not caller_package or fn.get("package") == caller_package)
+            ]
+            if len(package_targets) != 1:
+                record_skip("go_package_target_unresolved")
+                return None
+            resolved_path, resolved_called_line_number = package_targets[0]
+            resolution_tier = 2 if resolved_path == caller_fp else 5
+
     if python_import_target is not None:
         if isinstance(python_import_target, Found) and python_import_target.label in ("Function", "Class"):
             resolved_path = python_import_target.path
@@ -2946,7 +2970,10 @@ def build_function_call_groups(
             if enclosing_fn:
                 param_names = enclosing_fn.get("args") or enclosing_fn.get("parameters") or []
                 called_name = call_to_resolve.get("name")
-                if called_name and called_name in param_names:
+                shadows_parameter = caller_lang == "go" and (
+                    call_to_resolve.get("local_callable_line") or call_to_resolve.get("calls_local_value")
+                )
+                if called_name and called_name in param_names and not shadows_parameter:
                     if not _calls_the_name_itself(call_to_resolve.get("full_name"), called_name):
                         # `Math.min(…)` inside `function clamp(value, min, max)`, or
                         # `obj.message()` inside `function send(message)`: a member call
