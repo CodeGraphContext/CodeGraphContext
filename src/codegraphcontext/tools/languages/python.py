@@ -521,7 +521,63 @@ class PythonTreeSitterParser:
                     args.append(arg_text)
         return args
 
-    def _record_call(self, call_node, calls):
+    def _bound_identifiers(self, pattern):
+        """The identifiers an assignment, loop or ``as`` target binds.
+
+        Attribute/subscript writes do not declare their receiver or index."""
+        if pattern is None:
+            return
+        if pattern.type == 'identifier':
+            yield pattern
+        elif pattern.type in ('pattern_list', 'tuple_pattern', 'list_pattern', 'list_splat_pattern', 'as_pattern_target'):
+            for child in pattern.named_children:
+                yield from self._bound_identifiers(child)
+
+    def _identifiers(self, node):
+        """The text of every identifier in *node*."""
+        pending, names = [node], set()
+        while pending:
+            current = pending.pop()
+            if current.type == 'identifier':
+                names.add(self._get_node_text(current))
+            pending.extend(current.named_children)
+        return names
+
+    def _local_values(self, function_node, outer):
+        """The names that hold a plain local value inside *function_node*: its own
+        assignment, loop, ``with``, ``except`` and ``:=`` targets, and those of the
+        functions around it (*outer*). A name the function also takes as a parameter,
+        imports, defines, declares ``global`` / ``nonlocal``, or assigns from an
+        expression using that name (``run = mod.run``) is left to the resolver."""
+        values, other = set(), set()
+        parameters = function_node.child_by_field_name('parameters')
+        if parameters is not None:
+            other |= self._identifiers(parameters)
+        pending = [function_node.child_by_field_name('body')]
+        while pending:
+            node = pending.pop()
+            if node.type in ('function_definition', 'class_definition'):
+                other.add(self._get_node_text(node.child_by_field_name('name')))
+                continue  # a scope of its own
+            if node.type in ('import_statement', 'import_from_statement', 'global_statement', 'nonlocal_statement'):
+                other |= self._identifiers(node)
+                continue
+            target = value = None
+            if node.type in ('assignment', 'for_statement'):
+                target, value = node.child_by_field_name('left'), node.child_by_field_name('right')
+            elif node.type == 'named_expression':
+                target, value = node.child_by_field_name('name'), node.child_by_field_name('value')
+            elif node.type == 'as_pattern':
+                target, value = node.child_by_field_name('alias'), node.named_children[0]
+            names = {self._get_node_text(n) for n in self._bound_identifiers(target)}
+            values |= names
+            if names and value is not None:
+                # Named lambdas are Function records.
+                other |= names if value.type == 'lambda' else names & self._identifiers(value)
+            pending.extend(node.named_children)
+        return (outer | values) - other
+
+    def _record_call(self, call_node, calls, local_values=frozenset()):
         function_node = call_node.child_by_field_name("function")
         if not function_node:
             return None
@@ -546,25 +602,34 @@ class PythonTreeSitterParser:
                 "is_dependency": False,
             }
         )
+        if function_node.type == "identifier" and called_name in local_values:
+            calls[-1]["calls_local_value"] = True
         return called_name
 
-    def _walk_call_tree(self, node, calls):
+    def _walk_call_tree(self, node, calls, local_values=frozenset()):
         if node is None:
+            return
+        if node.type == "function_definition":
+            # Decorators and parameter defaults run in the enclosing scope.
+            body = node.child_by_field_name("body")
+            inner = self._local_values(node, local_values)
+            for child in node.children:
+                self._walk_call_tree(child, calls, inner if child == body else local_values)
             return
         if node.type == "call":
             function_node = node.child_by_field_name("function")
-            called_name = self._record_call(node, calls)
+            called_name = self._record_call(node, calls, local_values)
             if called_name:
                 arguments_node = node.child_by_field_name("arguments")
                 if arguments_node:
                     for child in arguments_node.children:
-                        self._walk_call_tree(child, calls)
-                self._walk_callee(function_node, calls)
+                        self._walk_call_tree(child, calls, local_values)
+                self._walk_callee(function_node, calls, local_values)
             return
         for child in node.children:
-            self._walk_call_tree(child, calls)
+            self._walk_call_tree(child, calls, local_values)
 
-    def _walk_callee(self, function_node, calls):
+    def _walk_callee(self, function_node, calls, local_values=frozenset()):
         """The calls inside a call's callee expression: ``load(p)`` of
         ``load(p).get(k)``, ``run(job)`` of ``(await run(job)).get()``, ``f(a)`` of
         ``f(a)(b)``, ``k()`` of ``d[k()](v)``. They are evaluated where the call is,
@@ -574,7 +639,7 @@ class PythonTreeSitterParser:
         that way had no callers."""
         if function_node is None or function_node.type == "identifier":
             return
-        self._walk_call_tree(function_node, calls)
+        self._walk_call_tree(function_node, calls, local_values)
 
     def _find_calls(self, root_node):
         calls = []
@@ -702,16 +767,6 @@ class PythonTreeSitterParser:
     def _find_variables(self, root_node):
         variables = []
 
-        def bindings(pattern):
-            if pattern is None:
-                return
-            if pattern.type == 'identifier':
-                yield pattern
-            elif pattern.type in ('pattern_list', 'tuple_pattern', 'list_pattern', 'list_splat_pattern'):
-                for child in pattern.named_children:
-                    yield from bindings(child)
-            # Attribute/subscript writes do not declare their receiver or index.
-
         for assignment, capture in execute_query(self.language, PY_QUERIES['variables'], root_node):
             if capture != 'assignment':
                 continue
@@ -720,7 +775,7 @@ class PythonTreeSitterParser:
             if right is not None and right.type == 'lambda':
                 continue  # Named lambdas are Function records.
             annotation = assignment.child_by_field_name('type')
-            for node in bindings(target):
+            for node in self._bound_identifiers(target):
                 context, _, _ = self._get_parent_context(node)
                 class_context, _, _ = self._get_parent_context(node, types=('class_definition',))
                 variables.append({
