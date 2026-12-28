@@ -70,10 +70,12 @@ class PerlTreeSitterParser:
     def _calculate_complexity(self, node):
         from codegraphcontext.tools.indexing.constants import MAX_AST_DEPTH
         complexity_nodes = {
-            "if_statement", "unless_statement", "for_statement", "foreach_statement",
-            "while_statement", "until_statement", "conditional_expression",
-            "logical_expression", "binary_expression"
+            "conditional_statement", "elsif", "postfix_conditional_expression",
+            "loop_statement", "for_statement", "cstyle_for_statement",
+            "postfix_loop_expression", "postfix_for_expression",
+            "conditional_expression"
         }
+        logical_operators = {"&&", "||", "//", "and", "or"}
         count = 1
         skipped = False
         
@@ -82,15 +84,12 @@ class PerlTreeSitterParser:
             if depth > MAX_AST_DEPTH:
                 skipped = True
                 return
-            if n.type in complexity_nodes:
-                if n.type == "binary_expression":
-                    op_node = None
-                    for child in n.children:
-                        if child.type in ("&&", "||") or (hasattr(child, 'text') and child.text and child.text.decode("utf-8") in ("&&", "||", "and", "or")):
-                            op_node = child
-                            break
-                    if not op_node:
-                        return
+            if n.type in ("binary_expression", "lowprec_logical_expression"):
+                # Arithmetic, comparisons and xor do not branch.
+                if any(not child.is_named and child.type in logical_operators for child in n.children):
+                    count += 1
+            elif n.is_named and n.type in complexity_nodes:
+                # The `elsif` keyword token has the same type as its node.
                 count += 1
             for child in n.children:
                 traverse(child, depth + 1)

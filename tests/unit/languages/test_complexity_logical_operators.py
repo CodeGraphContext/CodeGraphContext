@@ -1,4 +1,4 @@
-"""Of the binary operators, only `&&`, `||` and `??` add a branch. JS/TS ternaries, cases and for...in/of do too."""
+"""Which syntax adds a branch: logical operators but not arithmetic, and JS/TS, Dart and Perl control flow."""
 
 import pytest
 
@@ -79,3 +79,53 @@ def test_js_ternaries_cases_and_for_in_loops_add_complexity(tmp_path, language, 
     assert {f["name"]: f["cyclomatic_complexity"] for f in functions} == {
         "pick": 2, "kind": 4, "each": 2, "keys": 2,
     }
+
+
+DART = """
+int area(int w, int h) { return w * h + 2 * (w + h); }
+bool both(bool a, bool b) { return a && b; }
+bool either(bool a, bool b) => a || b;
+int fallback(int? a) { return a ?? 1; }
+String kind(int n) {
+  switch (n) {
+    case 1: return "one";
+    case 2: return "two";
+    default: return "many";
+  }
+}
+String sign(int n) => switch (n) { > 0 => "+", < 0 => "-" };
+"""
+
+PERL = """
+sub area { my ($w, $h) = @_; return $w * $h + 2 * ($w + $h); }
+sub chain { my $n = shift; if ($n > 1) { return 1; } elsif ($n > 0) { return 2; } else { return 3; } }
+sub guard { my $n = shift; unless ($n) { return 1; } return 2; }
+sub early { my $n = shift; return 1 if $n; return 2; }
+sub loops { my @x = @_; foreach my $i (@x) { p($i); } for (my $i = 0; $i < 3; $i++) { p($i); } }
+sub count { my $n = shift; while ($n) { $n--; } until ($n) { $n++; } }
+sub after { my @x = @_; p($_) for @x; $x[0]++ while $x[0]; }
+sub logic { my ($a, $b) = @_; $a && $b; $a || $b; $a // $b; $a and $b; $a or $b; $a xor $b; }
+sub inner { my ($a, $b) = @_; return 1 + ($a ? 2 : 3); }
+"""
+
+
+@pytest.mark.parametrize(
+    ("language", "filename", "code", "expected"),
+    [
+        ("dart", "m.dart", DART, {"area": 1, "both": 2, "either": 2, "fallback": 2, "kind": 4, "sign": 4}),
+        (
+            "perl", "m.pl", PERL,
+            {
+                "area": 1, "chain": 3, "guard": 2, "early": 2, "loops": 3, "count": 3,
+                "after": 3, "logic": 6, "inner": 2,
+            },
+        ),
+    ],
+)
+def test_dart_and_perl_branches_add_complexity(tmp_path, language, filename, code, expected):
+    path = tmp_path / filename
+    path.write_text(code, encoding="utf-8")
+
+    functions = TreeSitterParser(language).parse(path)["functions"]
+
+    assert {f["name"]: f["cyclomatic_complexity"] for f in functions} == expected
