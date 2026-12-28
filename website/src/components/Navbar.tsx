@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { Sparkles, ArrowLeft, Github, Menu, X } from "lucide-react";
 import MagneticButton from "./MagneticButton";
@@ -10,7 +10,8 @@ function handleScroll(e: React.MouseEvent<HTMLAnchorElement>) {
     const id = href.replace('#', '');
     const el = document.getElementById(id);
     if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      el.scrollIntoView({ behavior: reduceMotion ? "instant" : "smooth", block: "start" });
     }
   }
 }
@@ -33,33 +34,26 @@ const Navbar: React.FC = () => {
   const location = useLocation();
   const isLandingPage = location.pathname === "/" || location.pathname === "/pre-indexed";
   const [isOpen, setIsOpen] = useState(false);
-  const [activeSection, setActiveSection] = useState("");
+  const toggle = useRef<HTMLButtonElement>(null);
 
-  // Scroll spy to monitor visibility changes
   useEffect(() => {
-    if (!isLandingPage) return;
-
-    const sections = NAVIGATION_LINKS.map((link) => link.href.slice(1));
-    
-    const observer = new IntersectionObserver(
-      (entries) => {
-        entries.forEach((entry) => {
-          // Lowered threshold to 0.2 so it registers even if a section partially occupies the screen
-          if (entry.isIntersecting && entry.intersectionRatio >= 0.2) {
-            setActiveSection(entry.target.id);
-          }
-        });
-      },
-      { threshold: [0.2, 0.5], rootMargin: "-10% 0px -70% 0px" }
-    );
-
-    sections.forEach((id) => {
-      const el = document.getElementById(id);
-      if (el) observer.observe(el);
-    });
-
-    return () => observer.disconnect();
-  }, [isLandingPage]);
+    if (!isOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setIsOpen(false);
+        toggle.current?.focus();
+      }
+    };
+    const desktop = window.matchMedia("(min-width: 1024px)");
+    const close = () => setIsOpen(false);
+    desktop.addEventListener("change", close);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      desktop.removeEventListener("change", close);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [isOpen]);
+  const [activeSection, setActiveSection] = useState("");
 
   // Scroll progress for the indicator strip under the navbar edge
   const [scrollProgress, setScrollProgress] = useState(0);
@@ -74,12 +68,25 @@ const Navbar: React.FC = () => {
           ? Math.min(Math.max((scrollTop / scrollableDistance) * 100, 0), 100)
           : 0;
       setScrollProgress(progress);
+      // The route loads lazily. Resolve anchors on demand so long sections
+      // and sections mounted after the navbar can still become active.
+      if (isLandingPage) {
+        const current = NAVIGATION_LINKS.find(({ href }) => {
+          const rect = document.getElementById(href.slice(1))?.getBoundingClientRect();
+          return rect && rect.top <= 90 && rect.bottom > 90;
+        });
+        setActiveSection(current?.href.slice(1) ?? "");
+      }
     };
 
     window.addEventListener("scroll", updateProgress, { passive: true });
     updateProgress();
-    return () => window.removeEventListener("scroll", updateProgress);
-  }, []);
+    window.addEventListener("resize", updateProgress);
+    return () => {
+      window.removeEventListener("scroll", updateProgress);
+      window.removeEventListener("resize", updateProgress);
+    };
+  }, [isLandingPage]);
 
   return (
     <nav className="fixed top-0 left-0 z-50 w-full select-none bg-black border-b border-white/10">
@@ -94,13 +101,13 @@ const Navbar: React.FC = () => {
       <div className="w-full max-w-7xl mx-auto px-4 md:px-6 h-14 md:h-16 flex items-center justify-between">
         
         {/* Left: Brand Logo & Title */}
-        <Link to="/" className="flex items-center gap-2 md:gap-3 mr-4 shrink-0 group">
+        <Link to="/" className="flex items-center min-w-0 gap-2 md:gap-3 sm:mr-4 group">
           <img
             src="/cgcIcon.png"
             className="w-7 h-7 md:w-8 md:h-8 hover:scale-95 transition-transform duration-300"
             alt="CodeGraphContext Logo"
           />
-          <span className="font-black text-sm md:text-lg gradient-text tracking-tighter uppercase block">
+          <span className="font-black text-sm md:text-lg gradient-text tracking-tighter uppercase hidden min-[420px]:block">
             CodeGraphContext
           </span>
         </Link>
@@ -116,6 +123,7 @@ const Navbar: React.FC = () => {
                 <li key={link.label} className="relative flex items-center h-full py-4">
                   <a
                     href={link.href}
+                    aria-current={isActive ? "location" : undefined}
                     className={`transition-colors duration-200 relative pb-1 ${isActive ? "text-white" : "hover:text-white text-gray-500"}`}
                     onClick={(e) => {
                       setActiveSection(id);
@@ -166,8 +174,11 @@ const Navbar: React.FC = () => {
           {/* Hamburger Menu Icon (Mobile Only) */}
           {isLandingPage && (
             <button
-              onClick={() => setIsOpen(!isOpen)}
-              className="lg:hidden p-2 text-gray-500 hover:text-white transition-colors duration-200 shrink-0"
+              ref={toggle}
+              type="button"
+              aria-controls="mobile-navigation"
+              onClick={() => setIsOpen(open => !open)}
+              className="lg:hidden p-3 text-gray-300 hover:text-white transition-colors duration-200 shrink-0"
               title="Menu"
               aria-label={isOpen ? "Close menu" : "Open menu"}
               aria-expanded={isOpen}
@@ -180,13 +191,14 @@ const Navbar: React.FC = () => {
 
       {/* Mobile Menu Dropdown Panel */}
       {isOpen && isLandingPage && (
-        <div className="lg:hidden w-full border-b border-white/10 bg-black absolute top-[100%] left-0">
+        <div id="mobile-navigation" className="lg:hidden max-h-[calc(100dvh-4rem)] overflow-y-auto w-full border-b border-white/10 bg-black absolute top-[100%] left-0">
           <ul className="flex flex-col text-[10px] font-bold uppercase tracking-widest text-gray-400 p-4 divide-y divide-white/10">
             {NAVIGATION_LINKS.map((link) => (
               <li key={link.label}>
                 <a
                   href={link.href}
-                  className="block py-4 hover:text-white transition-colors duration-200"
+                  aria-current={activeSection === link.href.slice(1) ? "location" : undefined}
+                  className="block py-4 text-sm hover:text-white aria-[current=location]:text-cyan-300 transition-colors duration-200"
                   onClick={(e) => {
                     setIsOpen(false);
                     setActiveSection(link.href.slice(1));

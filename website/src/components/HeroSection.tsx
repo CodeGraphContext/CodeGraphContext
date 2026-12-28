@@ -350,17 +350,17 @@ const HeroSection = () => {
   }
 
   return (
-    <section className="relative w-full pt-32 pb-20 md:pt-48 md:pb-32 bg-black flex flex-col items-center">
+    <section className="relative w-full pt-14 pb-16 sm:pt-24 md:pt-36 md:pb-32 bg-black flex flex-col items-center">
       {/* Abstract Background grid pattern */}
       <div className="absolute inset-0 bg-[linear-gradient(rgba(255,255,255,0.03)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.03)_1px,transparent_1px)] bg-[size:40px_40px] [mask-image:radial-gradient(ellipse_60%_50%_at_50%_0%,#000_70%,transparent_100%)] pointer-events-none" />
 
-      <div className="relative z-10 w-full max-w-5xl mx-auto px-6 flex flex-col items-center text-center">
+      <div className="relative z-10 w-full max-w-5xl mx-auto px-4 sm:px-6 flex flex-col items-center text-center">
         
         <Badge variant="outline" className="mb-8 text-xs font-mono px-4 py-1.5 bg-transparent border-white/20 text-white uppercase tracking-widest rounded-full">
           {version && <>Version {version} • </>}MIT License
         </Badge>
 
-        <h1 className="text-5xl md:text-7xl lg:text-8xl font-black text-white tracking-tighter leading-[1.1] mb-6 font-sans">
+        <h1 className="text-[clamp(1.875rem,8.8vw,6rem)] font-black text-white tracking-tighter leading-[1.1] mb-6 font-sans">
           THE CODEBASE <br />
           <span className="text-transparent bg-clip-text bg-gradient-to-r from-purple-500 to-cyan-400">KNOWLEDGE GRAPH</span>
         </h1>
@@ -369,22 +369,22 @@ const HeroSection = () => {
           A CLI toolkit, MCP server, and HTTP gateway that turn source code into a graph of symbols, calls, imports, and inheritance for developers and AI assistants.
         </p>
 
-        <div className="flex flex-col sm:flex-row gap-4 w-full sm:w-auto items-center justify-center mb-24">
+        <div className="flex flex-col md:flex-row gap-4 w-full items-center justify-center mb-12 md:mb-24">
           <Button
-            className="bg-purple-600 hover:bg-purple-500 shadow-[0_0_20px_rgba(168,85,247,0.4)] text-white hover:opacity-90 transition-all duration-300 cursor-pointer w-full sm:w-[320px] h-14 flex items-center justify-center font-bold text-sm tracking-wide rounded-full uppercase border-0"
+            className="bg-purple-600 hover:bg-purple-500 shadow-[0_0_20px_rgba(168,85,247,0.4)] text-white hover:opacity-90 transition-all duration-300 cursor-pointer w-full md:w-[320px] h-14 flex items-center justify-center font-bold text-xs sm:text-sm tracking-wide rounded-full uppercase border-0"
             onClick={handleCopy}
           >
             {copied ? <Check className="mr-2 h-4 w-4" /> : <Copy className="mr-2 h-4 w-4" />}
             pip install codegraphcontext
           </Button>
 
-          <Button asChild className="bg-cyan-400 hover:bg-cyan-300 text-black shadow-[0_0_20px_rgba(34,211,238,0.4)] border-0 transition-colors w-full sm:w-auto h-14 rounded-full font-bold uppercase tracking-widest text-xs px-8">
+          <Button asChild className="bg-cyan-400 hover:bg-cyan-300 text-black shadow-[0_0_20px_rgba(34,211,238,0.4)] border-0 transition-colors w-full md:w-auto h-14 rounded-full font-bold uppercase tracking-widest text-xs px-8">
             <a href="https://github.com/CodeGraphContext/CodeGraphContext" target="_blank" rel="noopener noreferrer">
               <Github className="mr-2 h-4 w-4" />
               GitHub
             </a>
           </Button>
-          <Button variant="outline" asChild className="border-cyan-400/50 hover:border-cyan-400 bg-transparent transition-colors text-cyan-50 shadow-[0_0_10px_rgba(34,211,238,0.1)] w-full sm:w-auto h-14 rounded-full font-bold uppercase tracking-widest text-xs px-8">
+          <Button variant="outline" asChild className="border-cyan-400/50 hover:border-cyan-400 bg-transparent transition-colors text-cyan-50 shadow-[0_0_10px_rgba(34,211,238,0.1)] w-full md:w-auto h-14 rounded-full font-bold uppercase tracking-widest text-xs px-8">
             <a href="https://codegraphcontext.github.io/" target="_blank" rel="noopener noreferrer">
               Docs
             </a>
@@ -408,7 +408,7 @@ const HeroSection = () => {
               Server Indexer
             </button>
           </div>
-          <div className="p-8 md:p-12 text-left bg-white dark:bg-black relative">
+          <div className="p-4 sm:p-8 md:p-12 text-left bg-white dark:bg-black relative">
             {activeTab === 'client' ? (
               <LocalUploader onComplete={setGraphData} plain={true} />
             ) : (
@@ -418,17 +418,17 @@ const HeroSection = () => {
         </div>
 
         {/* Stats */}
-        <div className="flex items-center justify-center gap-6 text-[10px] font-mono text-gray-500 mt-16 uppercase tracking-widest border border-white/10 rounded-full px-8 py-3 bg-black">
+        <div className="flex max-w-full flex-wrap items-center justify-center gap-3 md:gap-6 text-[10px] font-mono text-gray-400 mt-12 uppercase tracking-widest border border-white/10 rounded-2xl md:rounded-full px-4 md:px-8 py-3 bg-black">
           <div className="flex items-center gap-2">
             <div className="w-2 h-2 bg-purple-500 rounded-full animate-pulse shadow-[0_0_8px_rgba(168,85,247,0.8)]" />
             {stars !== null ? `${stars} Stars` : "Loading Stars"}
           </div>
-          <div>•</div>
+          <div aria-hidden="true" className="hidden md:block">•</div>
           <div className="flex items-center gap-2">
             <div className="w-2 h-2 bg-cyan-400 rounded-full animate-pulse shadow-[0_0_8px_rgba(34,211,238,0.8)]" style={{ animationDelay: '0.5s' }} />
             {forks !== null ? `${forks} Forks` : "Loading Forks"}
           </div>
-          <div>•</div>
+          <div aria-hidden="true" className="hidden md:block">•</div>
           <div className="flex items-center gap-2">
             <div className="w-2 h-2 bg-cyan-500 rounded-full animate-pulse shadow-[0_0_8px_rgba(6,182,212,0.8)]" style={{ animationDelay: '1s' }} />
             <ShowDownloads />
