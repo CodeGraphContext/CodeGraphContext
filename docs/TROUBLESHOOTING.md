@@ -170,6 +170,20 @@ Fixed in 0.6.9 (#1677): JSONC (comments, trailing commas) is now parsed,
 the previous file is backed up as `settings.json.cgc-backup` before any
 rewrite, and an unparseable file is left untouched.
 
+### Gemini CLI reports `Unrecognized key(s) in object: 'tools', 'disabled', 'alwaysAllow'`
+Up to 0.6.16, `cgc mcp setup` added those keys to every client's entry. Gemini
+CLI refuses to start on them, and Antigravity then loads no MCP servers.
+Upgrade CGC and run `cgc mcp setup` again: it rewrites the entry with accepted
+keys only. To fix it by hand, delete the three keys from the
+`CodeGraphContext` entry.
+
+### `cgc mcp setup` succeeded but the client does not list CodeGraphContext
+Up to 0.6.16 the wizard wrote files that some clients never read, for example
+`~/.openai/mcp_settings.json` for Codex and `settings.json` for Cursor and
+VS Code. Upgrade and run it again; the current destinations are listed in
+`docs/docs/getting-started/mcp-setup.md`. You can then delete the old
+`CodeGraphContext` entries, which may contain database credentials.
+
 ## CI integration
 
 ### Failing the build on complexity
