@@ -193,6 +193,6 @@ test('buildEmbedSnippets escapes HTML attribute special characters', () => {
     branch: 'v1"><script>',
   });
   assert.doesNotMatch(snippets.iframe, /" onclick="alert\(1\)/);
-  assert.doesNotMatch(snippets.iframe, /<script>/);
+  assert.doesNotMatch(snippets.iframe, /<script/i);
   assert.match(snippets.iframe, /&quot;/);
 });

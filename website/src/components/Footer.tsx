@@ -187,14 +187,6 @@ const Footer = () => {
               </li>
               <li>
                 <a
-                  href="/badges"
-                  className="hover:text-white transition-colors"
-                >
-                  Badges &amp; Embeds
-                </a>
-              </li>
-              <li>
-                <a
                   href="/contributing"
                   className="hover:text-white transition-colors"
                 >
@@ -209,6 +201,14 @@ const Footer = () => {
                   rel="noopener noreferrer"
                 >
                   Issues
+                </a>
+              </li>
+              <li>
+                <a
+                  href="/badges"
+                  className="hover:text-white transition-colors"
+                >
+                  Badges &amp; Embeds
                 </a>
               </li>
             </ul>
