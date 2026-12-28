@@ -14,6 +14,7 @@ npm run dev
 npm run build
 npm run test:summary
 npm run test:pr
+npm run test:api
 ```
 
 Vite emits `dist/`. `scripts/sync_viz_dist.sh` at the repository root copies a built website into the Python package's visualization assets when preparing that bundle. See [updating docs and website](../docs/UPDATING_DOCS.md) for checks and deployment behavior.
@@ -56,6 +57,7 @@ Open a public pull request in the viewer and choose **Share report**. Paste the 
 - `src/data/mcp-examples.json`: cookbook examples shared with the generated documentation. Validate against the Python registry with `python scripts/check_documentation.py` after building MkDocs from the repository root.
 - `src/lib/parser.worker.ts`: browser/WASM extraction. File-intake filters and grammars differ from the Python engine.
 - `api/`: hosted serverless services, including public repository bundle requests; these are separate from `cgc api start`.
+- `server/`: code shared by the `api/` endpoints. Keep it out of `api/`, where Vercel deploys every source file as its own function (the Hobby plan allows 12).
 
 See the [playground guide](../docs/docs/guides/playground.md) for capability and data-flow differences. Development registry cards are sample data, not proof of public artifact availability.
 
