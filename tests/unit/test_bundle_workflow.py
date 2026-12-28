@@ -1,4 +1,4 @@
-"""Safety checks for the on-demand bundle workflow and its publish script. Runs offline."""
+"""Safety checks for the bundle workflows and their scripts. Runs offline."""
 import base64
 import importlib.util
 import json
@@ -6,6 +6,8 @@ import re
 import shutil
 import subprocess
 import sys
+import urllib.error
+import zipfile
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
@@ -15,6 +17,8 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = sorted((ROOT / ".github" / "workflows").glob("*.y*ml"))
 BUNDLE_WORKFLOW = ROOT / ".github" / "workflows" / "generate-bundle-on-demand.yml"
+WEEKLY_WORKFLOW = ROOT / ".github" / "workflows" / "index-popular-repos.yml"
+both_workflows = pytest.mark.parametrize("path", [BUNDLE_WORKFLOW, WEEKLY_WORKFLOW], ids=lambda path: path.stem)
 REGISTRY = "org/registry"
 
 
@@ -45,13 +49,15 @@ def test_no_workflow_puts_untrusted_values_into_code(path):
         assert not UNTRUSTED.search(script)
 
 
-def test_bundle_workflow_puts_no_expression_into_code():
-    for script in scripts(load(BUNDLE_WORKFLOW)):
+@both_workflows
+def test_bundle_workflows_put_no_expression_into_code(path):
+    for script in scripts(load(path)):
         assert "${{" not in script
 
 
-def test_only_the_publish_job_gets_secrets_and_nothing_can_write_to_github():
-    workflow = load(BUNDLE_WORKFLOW)
+@both_workflows
+def test_only_the_publish_job_gets_secrets_and_nothing_can_write_to_github(path):
+    workflow = load(path)
     assert workflow["permissions"] == {"contents": "read"}
     for name, job in workflow["jobs"].items():
         assert "write" not in str(job.get("permissions", {}))
@@ -59,8 +65,9 @@ def test_only_the_publish_job_gets_secrets_and_nothing_can_write_to_github():
         assert name == "validate" or "github.event" not in json.dumps(job)
 
 
-def test_publishing_is_serialized_and_waiting_runs_are_kept():
-    publish = load(BUNDLE_WORKFLOW)["jobs"]["publish"]
+@both_workflows
+def test_publishing_is_serialized_and_waiting_runs_are_kept(path):
+    publish = load(path)["jobs"]["publish"]
     assert publish["concurrency"] == {"group": "hf-registry-manifest", "queue": "max"}
 
 
@@ -224,6 +231,15 @@ def test_merge_adds_many_entries_and_replaces_older_ones(script):
     assert json.dumps(old) == before
 
 
+def test_weekly_entry_replaces_the_previous_one_but_never_an_upload(script):
+    kept = [OTHER, {"repo": "o/r", "version": "v2", "source": "web-upload"}, {"repo": "o/r", "version": "main", "source": "server-indexed"},
+            {"repo": "someone/else", "version": "v1", "weekly": True}]
+    replaced = [{"repo": "O/R", "version": "v1", "source": "server-indexed", "weekly": True},
+                {"repo": "o/r", "version": "v2", "source": "server-indexed"}]
+    new = {"repo": "o/r", "version": "v2", "source": "server-indexed", "weekly": True}
+    assert script.merge_entries({"bundles": kept + replaced}, [new]) == {"bundles": [*kept, new]}
+
+
 def test_publish_sends_many_bundles_in_one_commit(script, tmp_path):
     api = FakeHub(tmp_path, manifest(OTHER))
     entries = [script.make_entry(REGISTRY, "o", f"r{n}", "main", "1M", f"cgc__o__r{n}__main__abc1234.cgc") for n in range(3)]
@@ -294,4 +310,170 @@ def test_publish_rejects_a_bundle_that_does_not_match_the_request(script, tmp_pa
     monkeypatch.setenv(name, value)
     with pytest.raises(script.PublishError):
         script.main()
+    assert script.api.commits == []
+
+
+# --- Weekly indexing of popular repositories --------------------------------
+
+COMMIT = "0123456789abcdef0123456789abcdef01234567"
+
+
+@pytest.fixture
+def popular(script, monkeypatch):
+    monkeypatch.setitem(sys.modules, "publish_bundle", script)
+    spec = importlib.util.spec_from_file_location("popular_bundles", ROOT / "scripts" / "popular_bundles.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    return module
+
+
+def http_error(code):
+    return urllib.error.HTTPError("https://api.github.com", code, "error", None, None)
+
+
+def fake_github(monkeypatch, popular, tags, release=None, error=None):
+    def github(path):
+        if path.endswith("/releases/latest"):
+            if error or not release:
+                raise error or http_error(404)
+            return {"tag_name": release}
+        return {"stargazers_count": 7}
+
+    monkeypatch.setattr(popular, "github", github)
+    monkeypatch.setattr(popular, "list_tags", lambda repo: tags)
+
+
+def test_weekly_list_leaves_out_repositories_that_are_too_large(popular):
+    repos = popular.weekly_repos()
+    assert "gin-gonic/gin" in repos and "react/react" not in repos
+    assert popular.weekly_repos("Gin-Gonic/GIN") == ["gin-gonic/gin"]
+    for repo in ("react/react", "someone/else", "gin"):
+        with pytest.raises(popular.BundleError):
+            popular.weekly_repos(repo)
+
+
+def test_list_tags_uses_the_commit_behind_an_annotated_tag(popular, monkeypatch):
+    output = "aaa\trefs/tags/v1\nbbb\trefs/tags/v1^{}\nccc\trefs/tags/v2\n"
+    monkeypatch.setattr(popular.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(stdout=output))
+    assert popular.list_tags("o/r") == {"v1": "bbb", "v2": "ccc"}
+
+
+def test_newest_stable_compares_numbers_and_skips_prereleases(popular):
+    assert popular.newest_stable(["6.0.9", "6.0.10", "6.1rc1", "stable/7.0.x", "v5.9"]) == "6.0.10"
+    with pytest.raises(popular.BundleError):
+        popular.newest_stable(["nightly", "6.1rc1"])
+
+
+def test_plan_makes_a_bundle_name_that_can_be_published(popular, script, monkeypatch):
+    fake_github(monkeypatch, popular, {"pkg@1.0/$(id)": COMMIT}, release="pkg@1.0/$(id)")
+    item = popular.plan_repo("o/r", None)
+    assert item == {"owner": "o", "repo": "r", "version": "pkg-1.0---id-", "commit": COMMIT, "stars": 7,
+                    "bundle": "cgc__o__r__pkg-1.0---id-__0123456.cgc"}
+    script.make_entry(REGISTRY, "o", "r", item["version"], "1.0M", item["bundle"])
+
+
+def test_plan_skips_a_release_that_is_already_published(popular, monkeypatch):
+    fake_github(monkeypatch, popular, {"1.0": "old", "1.1": COMMIT})
+    assert popular.plan_repo("o/r", COMMIT) is None
+    assert popular.plan_repo("o/r", COMMIT, force=True)["version"] == "1.1"
+    assert popular.plan_repo("o/r", "old")["version"] == "1.1"
+
+
+@pytest.mark.parametrize("failure", [
+    {"tags": {}}, {"tags": {}, "release": "v1"}, {"tags": {"v1": COMMIT}, "error": http_error(500)},
+    {"tags": {"v1": COMMIT}, "error": TimeoutError()},
+], ids=["no version", "release without tag", "server error", "timeout"])
+def test_plan_marks_a_repository_that_cannot_be_looked_up(popular, monkeypatch, failure):
+    fake_github(monkeypatch, popular, **failure)
+    assert popular.plan_repo("o/r", None) == {"owner": "o", "repo": "r", "commit": ""}
+
+
+def test_plan_writes_the_job_matrix(popular, script, monkeypatch, tmp_path):
+    published = {"repo": "O/Same", "commit": COMMIT, "weekly": True}
+    upload = {"repo": "o/new", "commit": COMMIT, "source": "web-upload"}
+    script.api = FakeHub(tmp_path, manifest(published, upload))
+    fake_github(monkeypatch, popular, {"v1.0": COMMIT}, release="v1.0")
+    monkeypatch.setattr(popular, "weekly_repos", lambda only: ["o/same", "o/new"])
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "output"))
+    popular.plan()
+    output = dict(line.split("=", 1) for line in (tmp_path / "output").read_text().splitlines())
+    assert output["count"] == "1"
+    assert [item["repo"] for item in json.loads(output["items"])] == ["new"]
+    assert script.api.commits == []
+
+
+def files(count, suffix):
+    return {f"src/{n}{suffix}" for n in range(count)}
+
+
+def test_check_accepts_a_complete_bundle(popular):
+    source = files(100, ".py") | {"setup.js", "config.js"}
+    assert popular.find_problems(source, source, files(90, ".py"), 500) == []
+
+
+@pytest.mark.parametrize("listed, parsed, definitions, problem", [
+    (files(100, ".py") | files(30, ".svelte"), files(100, ".py") | files(30, ".svelte"), 3, "only 3 functions and classes"),
+    (files(90, ".py"), files(90, ".py") | files(30, ".svelte"), 500, "lists only 90 of 130 code files"),
+    # One language failed completely, which the repository's overall numbers hide
+    (files(100, ".py") | files(30, ".svelte"), files(100, ".py"), 500, "only 0 of 30 .svelte files have any symbols"),
+])
+def test_check_reports_what_is_missing(popular, listed, parsed, definitions, problem):
+    (found,) = popular.find_problems(files(100, ".py") | files(30, ".svelte"), listed, parsed, definitions)
+    assert problem in found
+
+
+def make_repo(tmp_path, functions):
+    """Create a repository with one file, and a bundle of it with *functions* functions."""
+    checkout, bundle = tmp_path / "checkout", tmp_path / "r.cgc"
+    checkout.mkdir()
+    (checkout / "a.py").write_text("x = 1\n")
+    nodes = [{"_labels": ["Repository"], "path": "."}, {"_labels": ["File"], "path": "./a.py"}, {"_labels": ["Module"], "name": "os"},
+             *({"_labels": ["Function"], "path": "./a.py"} for _ in range(functions))]
+    with zipfile.ZipFile(bundle, "w") as archive:
+        archive.writestr("nodes.jsonl", "\n".join(map(json.dumps, nodes)))
+        archive.writestr("stats.json", json.dumps({"files": 1, "nodes_by_type": {"File": 1, "Function": functions}}))
+    return bundle, checkout
+
+
+def test_check_writes_details_only_for_a_good_bundle(popular, monkeypatch, tmp_path):
+    monkeypatch.setattr(popular, "installed_version", lambda name: "1.2.3")
+    bundle, checkout = make_repo(tmp_path, functions=12)
+    assert popular.read_bundle(bundle)[1:] == ({"a.py"}, {"a.py"})
+    popular.check(str(bundle), str(checkout))
+    details = Path(f"{bundle}.json")
+    assert json.loads(details.read_text()) == {"files": 1, "functions": 12, "cgc_version": "1.2.3"}
+    details.unlink()
+    monkeypatch.setattr(popular, "MIN_DEFINITIONS", 13)
+    with pytest.raises(popular.BundleError, match="looks incomplete"):
+        popular.check(str(bundle), str(checkout))
+    assert not details.exists()
+
+
+def publish_weekly(popular, monkeypatch, tmp_path, items, built):
+    for item in built:
+        (tmp_path / item["bundle"]).write_bytes(b"bundle")
+        (tmp_path / f"{item['bundle']}.json").write_text(json.dumps({"files": 3, "functions": 12, "cgc_version": "1.2.3"}))
+    monkeypatch.setenv("ITEMS", json.dumps(items))
+    popular.publish()
+
+
+def test_weekly_publish_goes_on_without_the_repositories_that_failed(popular, script, monkeypatch, tmp_path):
+    fake_github(monkeypatch, popular, {"v2": COMMIT}, release="v2")
+    good, bad = popular.plan_repo("o/good", None), popular.plan_repo("o/bad", None)
+    previous = [{"repo": f"o/{name}", "version": "v1", "weekly": True} for name in ("good", "bad")]
+    script.api = FakeHub(tmp_path, manifest(OTHER, *previous))
+    publish_weekly(popular, monkeypatch, tmp_path, [good, bad, {"owner": "o", "repo": "unknown", "commit": ""}], built=[good])
+    # The one that failed keeps the bundle it had
+    assert [(b["repo"], b["version"]) for b in script.api.bundles] == [("someone/else", "main"), ("o/bad", "v1"), ("o/good", "v2")]
+    entry = script.api.bundles[-1]
+    assert (entry["commit"], entry["stars"], entry["files"], entry["functions"], entry["size"]) == (COMMIT, 7, 3, 12, "0.1M")
+    assert (entry["cgc_version"], entry["weekly"], entry["source"]) == ("1.2.3", True, "server-indexed")
+    # ...and next week's plan skips the one that was published
+    assert popular.plan_repo("o/good", entry["commit"]) is None
+
+
+def test_weekly_publish_leaves_the_registry_alone_when_everything_failed(popular, script, monkeypatch, tmp_path):
+    script.api = FakeHub(tmp_path, manifest(OTHER))
+    publish_weekly(popular, monkeypatch, tmp_path, [{"owner": "o", "repo": "r", "commit": ""}], built=[])
     assert script.api.commits == []

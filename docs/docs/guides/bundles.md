@@ -49,7 +49,9 @@ cgc bundle load flask
 
 Use names returned by the current registry. `cgc bundle load` (or `cgc load`) accepts a registry name or local file. It downloads a registry bundle when needed, then imports it. `cgc registry download --load` combines download and import.
 
-Browse the [public registry](https://cgc.codes/#bundle-registry) for available bundles. Availability, age, source commit, and download size come from the registry metadata; no fixed list or refresh schedule is guaranteed.
+Browse the [public registry](https://cgc.codes/#bundle-registry) for available bundles. Availability, age, source commit, and download size come from the registry metadata.
+
+A weekly job indexes [well-known repositories](https://github.com/CodeGraphContext/CodeGraphContext/blob/main/website/src/data/popular-repos.json) at their latest release and replaces the bundle it made for the previous one. Every other bundle stays as it was when somebody generated or uploaded it.
 
 Request generation for a missing public GitHub repository:
 

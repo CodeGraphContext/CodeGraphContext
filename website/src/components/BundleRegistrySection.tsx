@@ -11,6 +11,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Di
 import { toast } from 'sonner';
 import GlassCard from './GlassCard';
 import SectionDivider from './SectionDivider';
+import { matchesBundleCategory, type BundleCategory } from '@/lib/bundle-categories';
 
 interface Bundle {
     name: string;
@@ -31,7 +32,7 @@ const BundleRegistrySection = () => {
     const [bundles, setBundles] = useState<Bundle[]>([]);
     const [loading, setLoading] = useState(true);
     const [searchQuery, setSearchQuery] = useState('');
-    const [selectedCategory, setSelectedCategory] = useState('all');
+    const [selectedCategory, setSelectedCategory] = useState<BundleCategory>('all');
     const [copiedBundleIndex, setCopiedBundleIndex] = useState<number | null>(null);
     const [downloadingUrls, setDownloadingUrls] = useState<Record<string, boolean>>({});
 
@@ -119,7 +120,7 @@ const BundleRegistrySection = () => {
             category: 'Data Science',
             description: 'Fundamental package for scientific computing',
             stars: 25000,
-            source: 'trending'
+            source: 'web-upload'
         },
         {
             name: 'pandas',
@@ -132,7 +133,7 @@ const BundleRegistrySection = () => {
             category: 'Data Science',
             description: 'Data analysis and manipulation library',
             stars: 40000,
-            source: 'trending'
+            source: 'web-upload'
         },
         {
             name: 'fastapi',
@@ -171,15 +172,15 @@ const BundleRegistrySection = () => {
             category: 'Web Framework',
             description: 'Lightweight WSGI web application framework',
             stars: 65000,
-            source: 'community'
+            source: 'web-upload'
         }
     ];
 
 
 
-    const categories = [
+    const categories: { id: BundleCategory; label: string }[] = [
         { id: 'all', label: 'All' },
-        { id: 'trending', label: 'Trending Repos' },
+        { id: 'popular', label: 'Popular Repos' },
         { id: 'server-indexed', label: 'Server Indexed' },
         { id: 'community', label: 'Community' }
     ];
@@ -191,10 +192,7 @@ const BundleRegistrySection = () => {
                 (bundle.repo?.toLowerCase() || '').includes(searchQuery.toLowerCase()) ||
                 (bundle.description?.toLowerCase() || '').includes(searchQuery.toLowerCase());
 
-            const matchesCategory =
-                selectedCategory === 'all' || bundle.source === selectedCategory;
-
-            return matchesSearch && matchesCategory;
+            return matchesSearch && matchesBundleCategory(bundle, selectedCategory);
         })
         .sort((a, b) => {
             const timeA = a.generated_at ? new Date(a.generated_at).getTime() : 0;
@@ -342,7 +340,7 @@ const BundleRegistrySection = () => {
                     </div>
 
                     {/* Category Tabs */}
-                    <Tabs value={selectedCategory} onValueChange={setSelectedCategory}>
+                    <Tabs value={selectedCategory} onValueChange={value => setSelectedCategory(value as BundleCategory)}>
                         <TabsList className="bg-white/5 p-1.5 rounded-full border border-white/10 gap-1 h-auto">
                             {categories.map(category => (
                                 <TabsTrigger 
@@ -389,7 +387,7 @@ const BundleRegistrySection = () => {
                         >
                             {filteredBundles.map((bundle, index) => (
                                 <motion.div 
-                                    key={`${bundle.name}-${bundle.version || index}`} 
+                                    key={bundle.bundle_name || `${bundle.name}-${bundle.version || index}`}
                                     className="h-full"
                                     initial={{ opacity: 0, y: 30 }}
                                     whileInView={{ opacity: 1, y: 0 }}
@@ -456,7 +454,7 @@ const BundleRegistrySection = () => {
                                             {/* Version Info */}
                                             <div className="flex gap-2 text-[10px]">
                                                 {bundle.version && (
-                                                    <Badge variant="secondary" className="bg-white/10 text-gray-300 hover:bg-purple-500/30 border-0">v{bundle.version}</Badge>
+                                                    <Badge variant="secondary" className="bg-white/10 text-gray-300 hover:bg-purple-500/30 border-0">v{bundle.version.replace(/^v(?=\d)/, '')}</Badge>
                                                 )}
                                                 <a href={`https://github.com/${bundle.repo}/commit/${bundle.commit}`}
                                                     target="_blank"

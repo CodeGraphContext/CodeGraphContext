@@ -3,7 +3,7 @@
 
 Run directly, it publishes the one bundle described by environment variables, as
 .github/workflows/generate-bundle-on-demand.yml does. To publish several at once,
-import it and call publish() with all entries and files.
+import it and call publish() with all entries and files, as popular_bundles.py does.
 
 The manifest lists every published bundle, so this script stops rather than write
 one it cannot prove is based on the current version. Workflows must also run it
@@ -54,12 +54,26 @@ def merge_entries(manifest, entries):
 
     An entry replaces an older one for the same repository and version. If
     *entries* itself has such a pair, the last one wins.
+
+    An entry marked "weekly" also replaces the repository's previous weekly entry,
+    whatever its version, so that new releases do not pile up. It never replaces a
+    bundle that somebody uploaded.
     """
+    def repo(entry):
+        return entry.get("repo", "").lower()
+
     def key(entry):
-        return entry.get("repo", "").lower(), entry.get("version")
+        return repo(entry), entry.get("version")
 
     new = {key(entry): entry for entry in entries}
-    return {**manifest, "bundles": [old for old in manifest["bundles"] if key(old) not in new] + list(new.values())}
+    weekly = {repo(entry) for entry in entries if entry.get("weekly")}
+
+    def is_replaced(old):
+        if repo(old) in weekly and (old.get("weekly") or old.get("source") == "web-upload"):
+            return bool(old.get("weekly"))
+        return key(old) in new
+
+    return {**manifest, "bundles": [old for old in manifest["bundles"] if not is_replaced(old)] + list(new.values())}
 
 
 def upload(api, registry, manifest, files, revision, message):

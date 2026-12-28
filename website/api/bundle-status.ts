@@ -1,6 +1,8 @@
 // api/bundle-status.ts
 // Checks the status of a bundle generation request
 
+import { findNewestBundle } from '../server/registry.js';
+
 export default async function handler(req: any, res: any) {
     const { repo, run_id } = req.query;
 
@@ -54,7 +56,7 @@ export default async function handler(req: any, res: any) {
             }
 
             const manifest = await manifestResponse.json();
-            const bundle = manifest.bundles?.find((b: any) => b.repo === repo);
+            const bundle: any = findNewestBundle(manifest, repo);
 
             if (bundle) {
                 return res.status(200).json({

@@ -5,15 +5,14 @@ import ts from 'typescript';
 import {
   __resetSecurityStateForTests, isValidEmail, parseGitHubRepoUrl,
 } from '../server/security.js';
-
-const securityUrl = new URL('../server/security.js', import.meta.url).href;
+import { findNewestBundle } from '../server/registry.js';
 
 async function loadHandler(name) {
   const source = await readFile(new URL(`../api/${name}.ts`, import.meta.url), 'utf8');
   const { outputText } = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 },
   });
-  const code = outputText.replace('../server/security.js', securityUrl);
+  const code = outputText.replace(/\.\.\/server\/\w+\.js/g, path => new URL(path, import.meta.url).href);
   return (await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`)).default;
 }
 
@@ -166,4 +165,14 @@ test('bundle-status looks in the same registry', async (t) => {
   await (await loadHandler('bundle-status'))({ query: { repo: 'o/r' } }, res);
   assert.equal(res.payload.status, 'ready');
   assert.deepEqual(urls, [MANIFEST_URL]);
+});
+
+test('the newest bundle wins when a repository has several', async (t) => {
+  const old = { repo: 'o/r', generated_at: '2026-05-27T10:00:00.000Z', download_url: 'old' };
+  const newest = { repo: 'o/r', generated_at: '2026-12-28T03:17:00Z', download_url: 'newest' };
+  const bundles = [{ repo: 'o/r', download_url: 'undated' }, old, newest, { ...old }, { ...newest, repo: 'o/other', download_url: 'other' }];
+  const { res } = await post(t, { repoUrl: 'https://github.com/o/r' }, bundles);
+  assert.equal(res.payload.download_url, 'newest');
+  assert.equal(findNewestBundle({ bundles }, 'o/none'), undefined);
+  assert.equal(findNewestBundle({}, 'o/r'), undefined);
 });
