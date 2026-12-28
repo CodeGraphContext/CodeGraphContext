@@ -11,7 +11,7 @@ from pathlib import Path
 
 if TYPE_CHECKING:
     from ..core.database import DatabaseManager
-from ..core.read_timeout import ReadQueryTimeout, read_driver
+from ..core.read_timeout import ReadQueryTimeout, current_tool, read_driver, tool_call_scope
 from ..utils.path_ignore import cypher_path_not_under_ignore_dirs
 from ..utils.repo_path import repository_directory_prefix
 from ..utils.tool_limits import get_tool_result_limit, resolve_relationship_result_limit
@@ -1732,8 +1732,12 @@ class CodeFinder:
                 return {}
             _, count_query, count_params = plan
             try:
-                total = self._run_count_query(count_query, count_params)
-                if total is not None and total > req_limit:
+                # The page is complete. Give only the optional count its own
+                # timeout log, retaining the current tool's statement ceiling.
+                # Otherwise MCP discards the page even after we catch the error.
+                with tool_call_scope(current_tool.get()) as count_timeouts:
+                    total = self._run_count_query(count_query, count_params)
+                if not count_timeouts and total is not None and total > req_limit:
                     return {"results_total": total}
             except ReadQueryTimeout:
                 logger.debug("Companion relationship count timed out")

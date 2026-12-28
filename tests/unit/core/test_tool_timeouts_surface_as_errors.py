@@ -146,3 +146,31 @@ def test_analyze_errors_are_never_success(monkeypatch):
     finder = SimpleNamespace(analyze_code_relationships=lambda *a, **k: {"error": "boom", "query_type": "call_chain"})
     out = analyze_code_relationships(finder, query_type="call_chain", target="a->b")
     assert out.get("success") is not True and out["error"] == "boom"
+
+
+def test_optional_count_timeout_keeps_the_complete_page(server, monkeypatch):
+    """Use the real timeout proxy so the MCP dispatcher's log is exercised too."""
+    tool = "analyze_code_relationships"
+    args = {"query_type": "find_callers", "target": "dispatch", "result_limit": 5}
+    queries = []
+
+    def run(self, query, **params):
+        queries.append(query)
+        if len(queries) == 1:
+            return SimpleNamespace(data=lambda: [
+                {"caller_function": f"c{i}", "target_file_path": "a.py"} for i in range(6)
+            ])
+        return _Result()  # raises a Neo4j timeout while reading the count
+
+    monkeypatch.setattr(_Session, "run", run)
+    result = asyncio.run(server.handle_tool_call(tool, args))
+    assert [q.timeout for q in queries] == [get_tool_query_timeout(tool)] * 2
+    assert result.get("success") is True, result
+    assert result["truncated"] and len(result["results"]["results"]) == 5
+    assert result["results_total"] == 6
+    assert result["results_total_is_lower_bound"] is True
+    assert result["results"]["results_total_is_lower_bound"] is True
+
+    # The first read of a subsequent request still fails normally.
+    failed = asyncio.run(server.handle_tool_call(tool, args))
+    assert failed["timed_out"] is True and failed.get("success") is not True
