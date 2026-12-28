@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import { CgcMcpClient } from "./mcp/client";
+import { connectWithRetry } from "./mcp/startup";
 import { CgcService } from "./mcp/service";
 import { cgcEvents } from "./mcp/eventBus";
 import { JobPoller } from "./mcp/jobPoller";
@@ -30,18 +31,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const client = new CgcMcpClient(context);
   const jobPoller = new JobPoller(new CgcService(client)); // use service on client before full start
 
-  try {
-    await client.ensureStarted();
-    cgcEvents.emit("mcp:online");
-  } catch (err) {
-    cgcEvents.emit("mcp:offline");
-    vscode.window.showWarningMessage(
-      `CGC: Could not start MCP server — ${String(err)}. Check the CGC output channel.`
-    );
-  }
-
   const service = new CgcService(client);
   const statusBar = new CgcStatusBarItem(client);
+  await connectWithRetry({
+    start: () => client.ensureStarted(),
+    status: online => cgcEvents.emit(online ? "mcp:online" : "mcp:offline"),
+    prompt: (message, ...choices) => vscode.window.showErrorMessage(message, ...choices),
+    settings: () => { void vscode.commands.executeCommand("workbench.action.openSettings", "cgc"); },
+    output: () => client.showOutput(),
+  });
 
   // ── UI providers ──────────────────────────────────────────────────────────
   const callGraphPanel = new CallGraphPanel(service);
