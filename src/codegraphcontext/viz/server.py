@@ -4,6 +4,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, FileResponse
 from pathlib import Path
+import html
 import uvicorn
 import json
 import os
@@ -300,6 +301,81 @@ def _call_litellm(model: str, system_prompt: str, user_prompt: str) -> str:
     return content
 
 
+_THINK_BLOCK_RE = re.compile(r"<think(?:ing)?\b[^>]*>.*?</think(?:ing)?>", re.IGNORECASE | re.DOTALL)
+_UNCLOSED_THINK_RE = re.compile(r"^\s*<think(?:ing)?\b[^>]*>.*", re.IGNORECASE | re.DOTALL)
+_URL_USERINFO_RE = re.compile(r"((?:https?|wss?)://)([^/\s?#@]+@)", re.IGNORECASE)
+_SENSITIVE_QUERY_RE = re.compile(
+    r"([?&](?:api[_-]?key|access[_-]?token|token|key|secret|password)=)([^&#\s]+)",
+    re.IGNORECASE,
+)
+_HTML_DOC_RE = re.compile(r"<!doctype\s+html\b|<html[\s>]", re.IGNORECASE)
+_HTML_TITLE_RE = re.compile(r"<title\b[^>]*>(.*?)</title\s*>", re.IGNORECASE | re.DOTALL)
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def _sanitize_llm_error_text(value: Any, secrets: tuple[Optional[str], ...] = ()) -> str:
+    text = str(value or "")
+    text = _URL_USERINFO_RE.sub(r"\1***:***@", text)
+    text = _SENSITIVE_QUERY_RE.sub(r"\1***", text)
+    for secret in sorted({s.strip() for s in secrets if isinstance(s, str) and s.strip()}, key=len, reverse=True):
+        text = text.replace(secret, "***")
+    html_match = _HTML_DOC_RE.search(text)
+    if html_match is not None:
+        title_match = _HTML_TITLE_RE.search(text, html_match.start())
+        title = ""
+        if title_match is not None:
+            title = " ".join(html.unescape(_HTML_TAG_RE.sub(" ", title_match.group(1))).split())[:120]
+        prefix = text[:html_match.start()].strip()
+        summary = f"[HTML error page: {title}]" if title else "[HTML error page]"
+        text = f"{prefix} {summary}" if prefix else summary
+    return text
+
+
+def strip_llm_reasoning_traces(text: str) -> str:
+    if not isinstance(text, str):
+        return ""
+    cleaned = _THINK_BLOCK_RE.sub("", text).strip()
+    if "<think" in cleaned.lower() and _UNCLOSED_THINK_RE.match(cleaned):
+        return ""
+    return cleaned
+
+
+def _extract_openai_chat_text(
+    provider_name: str,
+    data: Any,
+    secrets: tuple[Optional[str], ...] = (),
+) -> str:
+    if isinstance(data, dict):
+        err = data.get("error")
+        if err not in (None, False, ""):
+            if isinstance(err, dict):
+                msg = err.get("message") or err.get("code") or err
+            else:
+                msg = err
+            raise RuntimeError(
+                f"{provider_name} API returned error: {_sanitize_llm_error_text(msg, secrets)}"
+            )
+        if data.get("success") is False and "choices" not in data:
+            msg = data.get("message") or "unsuccessful response"
+            raise RuntimeError(
+                f"{provider_name} API returned error: {_sanitize_llm_error_text(msg, secrets)}"
+            )
+    try:
+        message = data["choices"][0]["message"]
+        if isinstance(message, dict) and message.get("refusal") and not message.get("content"):
+            raise RuntimeError(
+                f"{provider_name} API refused request: {_sanitize_llm_error_text(message['refusal'], secrets)}"
+            )
+        content = message["content"]
+    except (KeyError, IndexError, TypeError) as e:
+        raise RuntimeError(
+            f"Failed to parse {provider_name} API response: {_sanitize_llm_error_text(data, secrets)}"
+        ) from e
+    if not isinstance(content, str) or not content.strip():
+        raise RuntimeError(f"{provider_name} API returned an empty response")
+    return content
+
+
 def call_llm(system_prompt: str, user_prompt: str) -> str:
     litellm_model = (os.getenv("LITELLM_MODEL") or "").strip()
     gemini_key = os.getenv("GEMINI_API_KEY")
@@ -310,6 +386,7 @@ def call_llm(system_prompt: str, user_prompt: str) -> str:
     standardcompute_key = os.getenv("STANDARDCOMPUTE_API_KEY")
     runcrate_key = os.getenv("RUNCRATE_API_KEY")
     worldrouter_key = os.getenv("WORLDROUTER_API_KEY")
+    xindu_key = os.getenv("XINDU_API_KEY")
     
     # An explicit model choice wins over whichever provider key happens to be
     # exported in the environment.
@@ -317,10 +394,10 @@ def call_llm(system_prompt: str, user_prompt: str) -> str:
         return _call_litellm(litellm_model, system_prompt, user_prompt)
 
     if not gemini_key and not openai_key and not atlascloud_key and not cheaperinference_key and not api_route_key \
-            and not standardcompute_key and not runcrate_key and not worldrouter_key:
+            and not standardcompute_key and not runcrate_key and not worldrouter_key and not xindu_key:
         raise ValueError(
             "LITELLM_MODEL, GEMINI_API_KEY, OPENAI_API_KEY, ATLASCLOUD_API_KEY, CHEAPER_INFERENCE_API_KEY, "
-            "API_ROUTE_API_KEY, STANDARDCOMPUTE_API_KEY, RUNCRATE_API_KEY, or WORLDROUTER_API_KEY "
+            "API_ROUTE_API_KEY, STANDARDCOMPUTE_API_KEY, RUNCRATE_API_KEY, WORLDROUTER_API_KEY, or XINDU_API_KEY "
             "environment variable is required."
         )
     
@@ -336,12 +413,21 @@ def call_llm(system_prompt: str, user_prompt: str) -> str:
         }
         res = requests.post(url, json=payload, timeout=30)
         if res.status_code != 200:
-            raise RuntimeError(f"Gemini API returned error {res.status_code}: {res.text}")
-        data = res.json()
+            raise RuntimeError(
+                f"Gemini API returned error {res.status_code}: {_sanitize_llm_error_text(res.text, (gemini_key,))}"
+            )
+        try:
+            data = res.json()
+        except ValueError as e:
+            raise RuntimeError(
+                f"Gemini API returned non-JSON response: {_sanitize_llm_error_text(res.text, (gemini_key,))}"
+            ) from e
         try:
             return data["candidates"][0]["content"]["parts"][0]["text"]
-        except (KeyError, IndexError) as e:
-            raise RuntimeError(f"Failed to parse Gemini API response: {data}") from e
+        except (KeyError, IndexError, TypeError) as e:
+            raise RuntimeError(
+                f"Failed to parse Gemini API response: {_sanitize_llm_error_text(data, (gemini_key,))}"
+            ) from e
     else:
         if openai_key:
             provider_name = "OpenAI"
@@ -384,13 +470,20 @@ def call_llm(system_prompt: str, user_prompt: str) -> str:
             base_url = (base_url or "https://api.runcrate.ai/v1").rstrip("/")
             url = f"{base_url}/chat/completions"
             model = os.getenv("RUNCRATE_MODEL") or "deepseek-ai/DeepSeek-V4.1-Flash"
-        else:
+        elif worldrouter_key:
             provider_name = "WorldRouter"
             api_key = worldrouter_key
             base_url = os.getenv("WORLDROUTER_API_BASE")
             base_url = (base_url or "https://inference-api.worldrouter.ai/v1").rstrip("/")
             url = f"{base_url}/chat/completions"
             model = os.getenv("WORLDROUTER_MODEL") or "deepseek-v4-flash"
+        else:
+            provider_name = "Xindu"
+            api_key = xindu_key
+            base_url = (os.getenv("XINDU_API_BASE") or "").strip() or "https://xindu.xyz/v1"
+            base_url = re.sub(r"/chat/completions/?$", "", base_url.rstrip("/"), flags=re.IGNORECASE)
+            url = f"{base_url}/chat/completions"
+            model = (os.getenv("XINDU_MODEL") or "").strip() or "gpt-5.4-mini"
 
         headers = {
             "Content-Type": "application/json",
@@ -405,33 +498,54 @@ def call_llm(system_prompt: str, user_prompt: str) -> str:
         }
         res = requests.post(url, json=payload, headers=headers, timeout=30)
         if res.status_code != 200:
-            raise RuntimeError(f"{provider_name} API returned error {res.status_code}: {res.text}")
-        data = res.json()
+            raise RuntimeError(
+                f"{provider_name} API returned error {res.status_code}: "
+                f"{_sanitize_llm_error_text(res.text, (api_key,))}"
+            )
         try:
-            return data["choices"][0]["message"]["content"]
-        except (KeyError, IndexError) as e:
-            raise RuntimeError(f"Failed to parse {provider_name} API response: {data}") from e
+            data = res.json()
+        except ValueError as e:
+            raise RuntimeError(
+                f"{provider_name} API returned non-JSON response: "
+                f"{_sanitize_llm_error_text(res.text, (api_key,))}"
+            ) from e
+        return _extract_openai_chat_text(provider_name, data, (api_key,))
 
 
 def parse_json_from_llm(text: str) -> dict:
-    match = re.search(r"```json\s*(.*?)\s*```", text, re.DOTALL | re.IGNORECASE)
-    if match:
-        text = match.group(1)
-    else:
-        match = re.search(r"```\s*(.*?)\s*```", text, re.DOTALL)
-        if match:
-            text = match.group(1)
-    text = text.strip()
-    try:
-        return json.loads(text)
-    except json.JSONDecodeError:
-        match = re.search(r"(\{.*\})", text, re.DOTALL)
-        if match:
+    cleaned = strip_llm_reasoning_traces(text)
+    for fence_pattern in (r"```json\s*(.*?)\s*```", r"```\s*(.*?)\s*```"):
+        for candidate in re.findall(fence_pattern, cleaned, re.DOTALL | re.IGNORECASE):
+            snippet = candidate.strip()
+            if not snippet:
+                continue
             try:
-                return json.loads(match.group(1))
+                parsed = json.loads(snippet)
+                if isinstance(parsed, dict):
+                    return parsed
             except json.JSONDecodeError:
-                pass
-        raise ValueError(f"Could not parse valid JSON from LLM response:\n{text}")
+                continue
+
+    stripped = cleaned.strip()
+    try:
+        parsed = json.loads(stripped)
+        if isinstance(parsed, dict):
+            return parsed
+    except json.JSONDecodeError:
+        pass
+
+    decoder = json.JSONDecoder()
+    for idx, ch in enumerate(stripped):
+        if ch != "{":
+            continue
+        try:
+            parsed, _ = decoder.raw_decode(stripped, idx)
+            if isinstance(parsed, dict):
+                return parsed
+        except json.JSONDecodeError:
+            continue
+
+    raise ValueError(f"Could not parse valid JSON from LLM response:\n{text}")
 
 
 def parse_node(node, nodes_dict):
@@ -571,16 +685,17 @@ async def ai_query(request: AIQueryRequest):
     standardcompute_key = os.getenv("STANDARDCOMPUTE_API_KEY")
     runcrate_key = os.getenv("RUNCRATE_API_KEY")
     worldrouter_key = os.getenv("WORLDROUTER_API_KEY")
+    xindu_key = os.getenv("XINDU_API_KEY")
     
     if not litellm_model and not gemini_key and not openai_key and not atlascloud_key \
             and not cheaperinference_key and not api_route_key and not standardcompute_key and not runcrate_key \
-            and not worldrouter_key:
+            and not worldrouter_key and not xindu_key:
         raise HTTPException(
             status_code=400,
             detail=(
                 "AI querying requires LITELLM_MODEL, GEMINI_API_KEY, OPENAI_API_KEY, ATLASCLOUD_API_KEY, "
                 "CHEAPER_INFERENCE_API_KEY, API_ROUTE_API_KEY, STANDARDCOMPUTE_API_KEY, RUNCRATE_API_KEY, "
-                "or WORLDROUTER_API_KEY. "
+                "WORLDROUTER_API_KEY, or XINDU_API_KEY. "
                 "Please set one in your configuration or .env."
             )
         )
@@ -684,7 +799,7 @@ After your explanation, provide a section:
 ### Context-Aware Recommendations
 Suggest 2-3 specific follow-up questions or related areas the user might want to explore based on this result. Keep suggestions bulleted and actionable.
 """
-        explanation = call_llm(explanation_prompt, "Explain the results.")
+        explanation = strip_llm_reasoning_traces(call_llm(explanation_prompt, "Explain the results."))
         
         return {
             "success": True,
