@@ -59,6 +59,11 @@ in a later release.
 
 ## Search (`find`)
 
+Symbol and content searches through `find_code` omit CSS selectors and HTML
+class and ID attributes from code results. CSS custom properties remain
+searchable as variables. Raw graph queries can still return the underlying
+markup records from existing indexes.
+
 ```bash
 cgc find <subcommand> [args] [options]
 ```
