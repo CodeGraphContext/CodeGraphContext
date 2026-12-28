@@ -81,6 +81,9 @@ function indexTargets(analysis: PRAnalysis) {
     const endpoint = path.edges.at(-1)!.to;
     const group = groups.get(endpoint.id);
     if (!group || path.revision !== group.target.revision || group.target.file !== endpoint.file) continue;
+    // A removed caller cannot be followed on the current revision. Discard
+    // it before ranking so it cannot displace a surviving caller.
+    if (path.revision === "base" && path.edges.some(e => e.from.status === "deleted")) continue;
     const key = origin(path).isTest ? "test" : "caller";
     if (key === "test") group.testFiles.add(origin(path).file);
     const current = group[key];
@@ -196,6 +199,8 @@ export function buildFindings(
   data: PRGraphData, analysis: PRAnalysis, sources: {head: Source[]; base: Source[]},
 ): ReviewFinding[] {
   const {groups, files} = indexTargets(analysis);
+  const rewired = new Set((analysis.addedEdges ?? [])
+    .filter(e => e.from.revision === "head" && e.to.revision === "head").map(e => e.from.id));
   const testFiles = new Set(analysis.changed.filter(n => n.isTest && n.revision === "head").map(n => n.file));
   const zeroOptions = new Set<string>();
   const dependencies = new Map<string, Map<number, string>>();
@@ -237,12 +242,15 @@ export function buildFindings(
     }
 
     if (target.status === "deleted" && path.revision === "base") {
-      add("deleted",90,"regression","An entry point lost a dependency",
-        "This path reached the removed function before the PR. Check whether its caller still has a compatible implementation.");
-      add("deleted",90,"question","What replaces the removed call?",
-        "Trace this caller on the PR head. Was the operation moved, inlined or intentionally dropped?");
-      if (test) add("deleted",90,"test","Retain the original behavior check",
-        "This test reached the removed function before the PR. Confirm the replacement still satisfies its assertions.");
+      // One historical relationship warrants at most one check. A changed
+      // caller may already use a replacement. Do not turn an uncertain
+      // resolution or an incomplete graph into a regression warning.
+      const direct = path.edges.at(-1)!;
+      if (!analysis.partial && !direct.inferred && !rewired.has(direct.from.id)) {
+        add("deleted",65,"question","Does "+direct.from.name+" still need "+target.name+"?",
+          "Before this PR, "+direct.from.name+" called "+target.name+
+          ". Check the current caller for a replacement or an intentional change in behavior.",undefined,path);
+      }
       continue;
     }
     if (target.revision !== "head" || !edits.length) continue;

@@ -615,7 +615,7 @@ let nodeIdSequence = 1;
 let repoId = -1;
 let repoRootPrefix = ''; // common path prefix stripped before building folder hierarchy
 const prGraph = new PRLinker();
-let indexOptions: { prAnalysis?: boolean; indexVariables?: boolean; maxNodes?: number; maxEdges?: number } = { indexVariables: true };
+let indexOptions: { prAnalysis?: boolean; indexVariables?: boolean; maxNodes?: number; maxEdges?: number; typePaths?: Record<string, string>; typePathExclusions?: string[] } = { indexVariables: true };
 const MAX_PARSEABLE_FILE_CHARS = 1_000_000;
 const MAX_PARSEABLE_MINIFIED_FILE_CHARS = 200_000;
 
@@ -888,7 +888,11 @@ async function processNextBatch() {
       try {
         parser.setLanguage(language);
         tree = parser.parse(f.content);
-        if (tree) prGraph.addFile(f.path, tree.rootNode, key, definitions, calls, indexOptions.maxNodes ?? 100000);
+        if (tree) {
+          const nested = indexOptions.typePathExclusions?.some(dir => f.path.startsWith(dir.endsWith("/") ? dir : dir + "/"));
+          prGraph.addFile(f.path, tree.rootNode, key, definitions, calls, indexOptions.maxNodes ?? 100000,
+            nested ? undefined : indexOptions.typePaths);
+        }
       } catch {
         prGraph.truncated = true;
       } finally {

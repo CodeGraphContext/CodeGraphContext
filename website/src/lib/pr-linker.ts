@@ -20,6 +20,8 @@ interface Definition {
   sourceHash: number;
   rustImpl?: RustImpl;
   signature?: Signature;
+  typeOnly?: boolean;
+  typedValue?: boolean;
 }
 type ReceiverType = { type: string; file: string; imported?: Binding };
 type Value = ReceiverType | { source: Call } | { fixture: string; file: string };
@@ -27,10 +29,11 @@ type Call = {
   caller: Definition; name: string; line: number;
   receiver?: string; instance?: string; value?: Value; via?: string; rust?: RustDispatch;
   args?: Arguments;
+  macro?: boolean;
 };
 type Binding = { isDefault?: boolean; path: string; name?: string; relative: boolean };
 type CallEdge = {
-  type: "CALLS"; source: number; target: number;
+  type: "CALLS" | "USES_TYPE"; source: number; target: number;
   line_number: number; confidence: "inferred" | "resolved"; chained?: boolean;
 };
 
@@ -62,6 +65,21 @@ function importBinding(file: string, specifier: string, python: boolean, name?: 
   }
   return { path, name, relative };
 }
+// Resolve only explicit project path mappings. Exact keys take precedence,
+// followed by the longest prefix with a trailing wildcard.
+function mappedPath(path: string, entries: [string, string][]) {
+  for (const [key, target] of entries) {
+    const wildcard = key.endsWith("*") && key.indexOf("*") === key.length - 1;
+    const prefix = wildcard ? key.slice(0, -1) : key;
+    if (wildcard ? !path.startsWith(prefix) : path !== key) continue;
+    const capture = path.slice(prefix.length);
+    if (capture && !/^[\w@.-]+(?:\/[\w@.-]+)*$/.test(capture)) return;
+    const resolved = target.replace(/^\.\//, "").replace("*", capture);
+    if (/^(?:\/|\w+:)|\\|\*|(?:^|\/)\.{1,2}(?:\/|$)/.test(resolved)) return;
+    return resolved.replace(/\.[cm]?[jt]sx?$/, "").replace(/\/index$/, "");
+  }
+}
+
 function readImports(root: SyntaxNode, file: string, language: string) {
   const bindings = new Map<string, Binding>();
   for (const node of root.namedChildren) {
@@ -133,17 +151,27 @@ function qualify(node: SyntaxNode, name: string, functions: Map<number, Definiti
 }
 
 // Keep the concrete type of named struct fields for self.field.method().
+function rustType(node?: SyntaxNode | null) {
+  if (node?.type === "reference_type") node = node.childForFieldName("type");
+  if (node?.type === "type_identifier") return node.text;
+  if (node?.type === "generic_type" && /^\w+<\s*'\w+(?:\s*,\s*'\w+)*\s*>$/.test(node.text)) return node.text;
+}
+// Lifetime names are local to each impl, not nominal type arguments.
+// Keep concrete lifetimes and arbitrary type/const specializations distinct.
+function rustOwner(type: string) {
+  return type.replace(/<\s*'(?!static\b)\w+(?:\s*,\s*'(?!static\b)\w+)*\s*>$/, "");
+}
 function rustFields(root: SyntaxNode) {
   const fields = new Map<string, string | undefined>();
   for (const item of root.descendantsOfType("struct_item")) {
-    if (!item || item.childForFieldName("type_parameters")) continue;
+    if (!item) continue;
+    const generic = item.childForFieldName("type_parameters")?.namedChildren.map(p => p?.text);
     const type = nameOf(item);
     for (const field of item.childForFieldName("body")?.namedChildren ?? []) {
       if (field?.type !== "field_declaration") continue;
       const key = type + "." + nameOf(field);
-      const value = field.childForFieldName("type");
-      // Don't guess through type arguments or duplicate fields.
-      fields.set(key, !fields.has(key) && value?.type === "type_identifier" ? value.text : undefined);
+      const value = rustType(field.childForFieldName("type"));
+      fields.set(key, value && !fields.has(key) && !generic?.includes(value) ? value : undefined);
     }
   }
   return fields;
@@ -155,9 +183,14 @@ function rustParameters(node: SyntaxNode) {
   const params = new Map<string, string>();
   for (const param of node.childForFieldName("parameters")?.namedChildren ?? []) {
     const binding = param?.childForFieldName("pattern");
-    let type = param?.childForFieldName("type");
-    if (type?.type === "reference_type") type = type.childForFieldName("type");
-    if (binding?.type === "identifier" && type?.type === "type_identifier") params.set(binding.text, type.text);
+    const type = rustType(param?.childForFieldName("type"));
+    if (binding?.type === "identifier" && type) params.set(binding.text, type);
+  }
+  // Constants are visible throughout their enclosing block, unlike let bindings.
+  for (const item of node.childForFieldName("body")?.namedChildren ?? []) {
+    if (item?.type !== "const_item") continue;
+    const type = rustType(item.childForFieldName("type"));
+    if (type) params.set(nameOf(item)!, type);
   }
   if (!params.size) return;
   const bindings = ["let_declaration", "let_condition", "for_expression", "match_arm", "closure_parameters"];
@@ -180,7 +213,7 @@ function rustDispatch(callee: SyntaxNode, own: string | undefined, fields: Map<s
     if (expr?.type === "identifier") return params?.get(expr.text);
     if (expr?.type === "self") return own;
     if (own && expr?.type === "field_expression" && expr.childForFieldName("value")?.type === "self") {
-      return fields.get(own + "." + expr.childForFieldName("field")?.text);
+      return fields.get(own.split("<")[0] + "." + expr.childForFieldName("field")?.text);
     }
   };
   if (callee.type === "field_expression") {
@@ -205,6 +238,76 @@ function rustDispatch(callee: SyntaxNode, own: string | undefined, fields: Map<s
   // Type::method can name an inherent method. A trait path alone does
   // not identify an implementation, even if only one impl is indexed.
   return { type: path.text, inherent: true };
+}
+
+// Rust macro arguments are token trees, not call_expressions. Read only
+// expression positions in standard assertion macros and reject unknown DSLs.
+function assertionCalls(tree: SyntaxNode, caller: Definition, bindings?: Map<string, string>) {
+  const result: Call[] = [];
+  const known = /^(?:(?:debug_)?assert(?:_eq|_ne)?|matches|assert_matches)$/;
+  const macro = tree.childForFieldName("macro")?.text;
+  if (!macro || !known.test(macro) || !tree.lastNamedChild) return result;
+  const todo = [{ tokens: tree.lastNamedChild, macro }];
+  while (todo.length) {
+    const { tokens, macro } = todo.pop()!;
+    const parts = tokens.children;
+    for (let i = 1; i < parts.length; ++i) {
+      const arg = parts[i];
+      // A matches! pattern can resemble a call, e.g. Some(value).
+      if (arg?.type === "," && macro.endsWith("matches")) break;
+      if (arg?.type !== "token_tree") continue;
+      const before = parts[i - 1], prev = parts[i - 2];
+      if (before?.type === "!") {
+        if (prev && known.test(prev.text)) todo.push({ tokens: arg, macro: prev.text });
+        continue;
+      }
+      todo.push({ tokens: arg, macro: "" });
+      if (before?.type !== "identifier" || arg.firstChild?.type !== "(") continue;
+      const call = {caller, name: before.text, line: before.startPosition.row + 1, macro: true};
+      if (prev?.type === ".") {
+        const receiver = parts[i - 3];
+        const type = receiver?.type === "identifier" && parts[i - 4]?.type !== "." && bindings?.get(receiver.text);
+        if (type) result.push({...call, rust: {type}});
+      } else if (prev?.type !== "::" && /^[a-z_]/.test(before.text)) {
+        result.push(call);
+      }
+    }
+  }
+  return result;
+}
+
+function rubyClass(node: SyntaxNode) {
+  const names: string[] = [];
+  for (let p = node.parent; p; p = p.parent) {
+    if (p.type === "module" || p.type === "class") names.unshift(nameOf(p) ?? "");
+  }
+  return names.join("::");
+}
+function rubyInstance(node?: SyntaxNode | null) {
+  if (node?.type !== "call" || node.childForFieldName("method")?.text !== "new") return;
+  const klass = node.childForFieldName("receiver")?.text;
+  return klass && /^(?:[A-Z]\w*::)*[A-Z]\w*$/.test(klass) ? klass : undefined;
+}
+
+// Only a named object, default export or CommonJS export gives a stable
+// identity. Never promote arbitrary callback options to module-level APIs.
+function objectOwner(node: SyntaxNode) {
+  const object = node.parent?.type === "pair" ? node.parent.parent : node.parent;
+  const parent = object?.parent;
+  if (object?.type !== "object" || !parent) return;
+  if (parent.type === "export_statement" && parent.children.some(c => c?.type === "default")) {
+    return {name:"default", exported:true};
+  }
+  if (parent.type === "assignment_expression" && parent.childForFieldName("left")?.text === "module.exports") {
+    return {name:"module.exports", exported:true};
+  }
+  const id = parent.type === "variable_declarator" && parent.childForFieldName("name");
+  // A nested factory may return a local object with named function
+  // expressions. Keep their lexical names so factory dispatch can follow them.
+  const scope = parent.parent?.parent?.type;
+  if (id && id.type === "identifier" && (scope === "program" || scope === "export_statement")) {
+    return {name:id.text, exported:scope === "export_statement"};
+  }
 }
 
 function isTest(node: SyntaxNode, name: string, lang: string, file: string, qualified: string) {
@@ -341,6 +444,11 @@ function overloads(defs: Definition[], args: Arguments) {
 
 export class PRLinker {
   private symbols = new Map<string, Definition[]>();
+  private aliases = new Map<string, Definition[]>();
+  private typedValues = new Map<string, Definition[]>();
+  private typeUses: { caller: Definition; name: string; line: number }[] = [];
+  private objectMembers = new Map<number, string>();
+  private rubyClasses = new Map<number, string>();
   private imports = new Map<string, Map<string, Binding>>();
   private calls: Call[] = [];
   private reexports = new Map<string, { path: string; name?: string; alias?: string }[]>();
@@ -493,7 +601,7 @@ export class PRLinker {
     if (entries.length) this.reexports.set(key, entries);
   }
 
-  private followExports(path: string, name: string) {
+  private followExports(path: string, name: string, table = this.symbols) {
     const todo = [{ path, name }];
     const seen = new Set<string>();
     const matches = new Set<Definition>();
@@ -504,8 +612,8 @@ export class PRLinker {
       if (seen.has(id)) continue;
       if (seen.size >= 64) return;
       seen.add(id);
-      for (const fn of this.symbols.get(item.name) ?? []) {
-        if (fn.qualifiedName === item.name && this.exported.has(fn.id) && modulePath(fn.file) === key) matches.add(fn);
+      for (const fn of table.get(item.name) ?? []) {
+        if ((fn.typedValue || fn.qualifiedName === item.name) && this.exported.has(fn.id) && modulePath(fn.file) === key) matches.add(fn);
       }
       const entries = this.reexports.get(key) ?? [];
       const explicit = entries.filter(e => e.alias === item.name);
@@ -516,12 +624,23 @@ export class PRLinker {
     }
     return unique([...matches]);
   }
+  // A typed value can expose an alias without a function declaration.
+  // Preserve this as type evidence for the test, never a CALLS relationship.
+  private typedCallee({caller, name, receiver, via}: Call) {
+    if (!this.typedValues.size || !caller.isTest || !/\.[cm]?tsx?$/.test(caller.file) || via) return;
+    const binding = this.imports.get(caller.file)?.get(receiver ?? name);
+    if (binding) {
+      if (!binding.relative || binding.isDefault || (receiver ? binding.name : !binding.name)) return;
+      return this.followExports(binding.path, binding.name ?? name, this.typedValues);
+    }
+    if (!receiver) return unique(this.typedValues.get(name)?.filter(fn => fn.file === caller.file) ?? []);
+  }
   readonly nodes: Definition[] = [];
   readonly files: string[] = [];
   private readonly commentLines = new Map<string, Set<number>>();
   truncated = false;
 
-  addFile(file: string, root: SyntaxNode, lang: string, definitions: Query, calls: Query, maxNodes: number) {
+  addFile(file: string, root: SyntaxNode, lang: string, definitions: Query, calls: Query, maxNodes: number, typePaths?: Record<string, string>) {
     // Trust the syntax tree, not a line prefix. A raw string can contain
     // what looks like a comment. Keep compiler directives in the diff.
     const comments = root.descendantsOfType(["comment","line_comment","block_comment","documentation_comment"]);
@@ -539,7 +658,17 @@ export class PRLinker {
       }
       if (safe.size) this.commentLines.set(file,safe);
     }
-    this.imports.set(file, readImports(root, file, lang));
+    const bindings = readImports(root, file, lang);
+    if (lang === "typescript" && typePaths) {
+      const paths = Object.entries(typePaths).sort(([a], [b]) =>
+        Number(a.endsWith("*")) - Number(b.endsWith("*")) || b.length - a.length);
+      for (const binding of bindings.values()) {
+        if (binding.relative) continue;
+        const path = mappedPath(binding.path, paths);
+        if (path) { binding.path = path; binding.relative = true; }
+      }
+    }
+    this.imports.set(file, bindings);
     if (js.test(file)) this.readExports(root, file);
     if (lang === "go") this.goPackage(root, file);
     const functions = new Map<number, Definition>();
@@ -557,10 +686,10 @@ export class PRLinker {
       const macroNamespace = root.text.match(/^[ \t]*([A-Z][A-Z0-9_]*)_BEGIN_NAMESPACE[ \t]*$/m)?.[1].toLowerCase();
       this.cppFiles.set(file, { includes, macroNamespace });
     }
-    const register = (node: SyntaxNode, name: string, test = false) => {
+    const register = (node: SyntaxNode, name: string, test = false, contract = false) => {
       if (this.nodes.length >= maxNodes) { this.truncated = true; return; }
       if (functions.has(node.id)) return;
-      const span = node.parent?.type === "decorated_definition" || node.parent?.type === "variable_declarator"
+      const span = node.parent?.type === "decorated_definition" || node.parent?.type === "variable_declarator" || node.parent?.type === "pair"
         ? node.parent : node;
       // Preserve complete trait paths and generic arguments across revisions.
       const parent = lang === "rust" ? node.parent?.parent : undefined;
@@ -571,6 +700,11 @@ export class PRLinker {
       if (testCase) { name = testCase; test = true; }
       let qualifiedName = impl ? `<${impl.type} as ${impl.trait}>::${name}` : qualify(node, name, functions);
       if (lang === "cpp" && !testCase) qualifiedName = cppName(node, qualifiedName);
+      const object = js.test(file) && objectOwner(node);
+      if (object) qualifiedName = qualify(node, object.name + "." + name, functions);
+      const klass = lang === "ruby" && !test && rubyClass(node);
+      if (klass) qualifiedName = klass + (node.type === "singleton_method" ? ".self." : ".") + name;
+      if (contract) qualifiedName = (node.type === "type_alias_declaration" ? "type " : "typeof ") + name;
       const fn: Definition = {
         id: this.nodes.length + 1, type: "Function", name, file,
         qualifiedName,
@@ -578,6 +712,13 @@ export class PRLinker {
         line_number: span.startPosition.row + 1, end_line: span.endPosition.row + 1,
         isTest: test || isTest(node, name, lang, file, qualifiedName), sourceHash: sourceHash(span.text),
       };
+      if (object) {
+        this.objectMembers.set(fn.id, object.name);
+        if (object.exported) this.exported.add(fn.id);
+      }
+      if (klass) this.rubyClasses.set(fn.id, klass);
+      if (contract && node.type === "type_alias_declaration") fn.typeOnly = true;
+      else if (contract) fn.typedValue = true;
       const enclosing = owner(node, functions);
       if (!fn.isTest && (enclosing?.isTest || enclosing?.testSupport)) fn.testSupport = true;
       if ((lang === "cpp" && !testCase) || lang === "csharp" || lang === "java") {
@@ -626,10 +767,61 @@ export class PRLinker {
           (span.type === "variable_declarator" && span.parent?.parent?.type === "export_statement"))) this.exported.add(fn.id);
       this.nodes.push(fn);
       functions.set(node.id, fn);
-      const bucket = this.symbols.get(name) ?? [];
+      const table = fn.typeOnly ? this.aliases : fn.typedValue ? this.typedValues : this.symbols;
+      const bucket = table.get(name) ?? [];
       bucket.push(fn);
-      this.symbols.set(name, bucket);
+      table.set(name, bucket);
     };
+    const callSites = calls.captures(root);
+    if (lang === "ruby" && /(?:^|\/)(?:tests?|specs?)\/|(?:^|\/)(?:spec_|test_)|_(?:spec|test)\.rb$/.test(file)) {
+      for (const call of root.descendantsOfType("call")) {
+        if (!call || !call.childForFieldName("block") || call.childForFieldName("receiver")) continue;
+        const label = call.childForFieldName("arguments")?.firstNamedChild;
+        if (label?.type !== "string" || !/^(it|specify|example|test)$/.test(call.childForFieldName("method")?.text ?? "")) continue;
+        register(call, label.text.slice(1,-1).replace(/\s+/g," ").slice(0,140), true);
+      }
+    }
+    if (js.test(file)) {
+      // Register test callbacks before processing shadowed imports and local helpers.
+      for (const {name, node} of callSites) {
+        if (name !== "call.name" || !/^(test|it)$/.test(node.text)) continue;
+        const call = node.parent?.type === "member_expression" ? node.parent.parent : node.parent;
+        const args = call?.childForFieldName("arguments")?.namedChildren ?? [];
+        const cb = args.find(a => a && /^(arrow_function|function_expression)$/.test(a.type));
+        if (cb && args[0] && args[0].id !== cb.id) {
+          const label = args[0].type === "string" ? args[0].text.slice(1, -1) : node.text + "(" + args[0].text + ")";
+          register(cb, label.replace(/\s+/g, " ").slice(0, 140), true);
+        }
+      }
+      for (const pair of root.descendantsOfType("pair")) {
+        const value = pair?.childForFieldName("value"), key = pair?.childForFieldName("key");
+        if (!value || !key || !/^(arrow_function|function_expression)$/.test(value.type) || !objectOwner(value)) continue;
+        if (key.type === "property_identifier") register(value, key.text);
+        if (key.type === "string" && /^["'][\w$]+["']$/.test(key.text)) register(value, key.text.slice(1,-1));
+      }
+    }
+    if (lang === "typescript") {
+      const names = new Set<string>();
+      for (const alias of root.namedChildren) {
+        const node = alias?.type === "export_statement" ? alias.childForFieldName("declaration") : alias;
+        if (node?.type !== "type_alias_declaration" || !nameOf(node)) continue;
+        names.add(nameOf(node)!);
+        register(node, nameOf(node)!, false, true);
+      }
+      // Keep exported casts separate from functions. A type assertion on
+      // a value is evidence of a contract, never a runtime invocation.
+      for (const statement of root.namedChildren) {
+        const declaration = statement?.type === "export_statement" && statement.childForFieldName("declaration");
+        if (!declaration || declaration.type !== "lexical_declaration") continue;
+        for (const binding of declaration.namedChildren) {
+          const value = binding?.childForFieldName("value");
+          const contract = value?.type === "as_expression" ? value.lastNamedChild :
+            value?.type === "identifier" ? binding?.childForFieldName("type")?.firstNamedChild : undefined;
+          const target = contract?.type === "generic_type" ? contract.childForFieldName("name") : contract;
+          if (target?.type === "type_identifier" && names.has(target.text) && nameOf(binding)) register(binding, nameOf(binding)!, false, true);
+        }
+      }
+    }
     // Pair the captures of each match, including arrow functions whose name
     // is a sibling of the expression rather than a descendant.
     for (const match of definitions.matches(root)) {
@@ -641,7 +833,7 @@ export class PRLinker {
     // Retain small, file-independent value descriptions. Assignments take
     // effect only after the RHS, and a reassignment discards stale evidence.
     const expressions = new Map<number, Value>();
-    const writes = lang === "python" ? root.descendantsOfType("assignment")
+    const writes = lang === "python" || lang === "ruby" ? root.descendantsOfType("assignment")
       : lang === "go" ? root.descendantsOfType(["short_var_declaration", "assignment_statement", "var_spec"]) : [];
     const assignments = writes.map(node => ({ node, end: node.endIndex })).sort((a,b) => a.end - b.end);
     let cursor = 0;
@@ -657,7 +849,8 @@ export class PRLinker {
         for (const ident of names) {
           if (ident?.type !== "identifier") continue;
           const key = fn.id + ":" + ident.text;
-          const value = simpleType(assignment.childForFieldName("type"), file)
+          const klass = lang === "ruby" && rubyInstance(rhs);
+          const value = klass ? { type: klass, file } : simpleType(assignment.childForFieldName("type"), file)
             ?? (names.length === 1 && rhs ? expressions.get(rhs.id) : undefined);
           if (value) values.set(key, value);
           else values.delete(key);
@@ -668,11 +861,12 @@ export class PRLinker {
     // Avoid import-based guesses for a parameter or locally redeclared name.
     const shadows = new Map<number, Set<string>>();
     if (js.test(file)) {
-      for (const node of root.descendantsOfType(["formal_parameters","variable_declarator"])) {
+      for (const node of root.descendantsOfType(["formal_parameters","variable_declarator","arrow_function"])) {
         if (!node) continue;
-        const fn = owner(node,functions);
+        const fn = functions.get(node.id) ?? owner(node,functions);
         if (!fn) continue;
-        const names = node.type === "formal_parameters" ? node.namedChildren : [node.childForFieldName("name")];
+        const names = node.type === "formal_parameters" ? node.namedChildren :
+          [node.childForFieldName(node.type === "arrow_function" ? "parameter" : "name")];
         for (const name of names) {
           const id = name?.childForFieldName("pattern") ?? name;
           if (id?.type !== "identifier" || !this.imports.get(file)?.has(id.text)) continue;
@@ -681,9 +875,15 @@ export class PRLinker {
         }
       }
     }
+    if (lang === "rust") {
+      for (const macro of root.descendantsOfType("macro_invocation")) {
+        const caller = macro && owner(macro, functions);
+        if (caller) for (const call of assertionCalls(macro, caller, rustParams.get(caller.id))) this.calls.push(call);
+      }
+    }
     const instances = new Map<string, string>();
     const fields = lang === "rust" ? rustFields(root) : undefined;
-    for (const cap of calls.captures(root)) {
+    for (const cap of callSites) {
       if (cap.name !== "call.name") continue;
       const name = cap.node.text;
       const immediate = cap.node.parent;
@@ -692,16 +892,8 @@ export class PRLinker {
       const call = /^(attribute|member_expression|selector_expression|field_expression|member_access_expression|qualified_identifier)$/.test(parent.type)
         ? parent.parent : parent;
       if (!call) continue;
-      if (js.test(file) && /^(test|it)$/.test(name)) {
-        const args = call.childForFieldName("arguments")?.namedChildren ?? [];
-        const cb = args.find(a => a && /^(arrow_function|function_expression)$/.test(a.type));
-        if (cb && args[0] && args[0].id !== cb.id) {
-          const label = args[0].type === "string" ? args[0].text.slice(1, -1) : name + "(" + args[0].text + ")";
-          register(cb, label.replace(/\s+/g, " ").slice(0, 140), true);
-        }
-      }
       const caller = owner(call, functions);
-      if (!caller) continue;
+      if (!caller || caller.typeOnly) continue;
       if (lang === "cpp" && parent.type === "field_expression") continue;
       if (fields && (parent.type === "field_expression" || parent.type === "scoped_identifier")) {
         const rust = rustDispatch(parent, this.rustMethods.get(caller.id), fields, rustParams.get(caller.id));
@@ -720,6 +912,15 @@ export class PRLinker {
       }
       const receiverNode = parent.childForFieldName("object") ?? parent.childForFieldName("operand") ??
         parent.childForFieldName("expression") ?? parent.childForFieldName("receiver");
+      if (lang === "ruby" && receiverNode) {
+        const value = values.get(caller.id + ":" + receiverNode.text);
+        const instance = rubyInstance(receiverNode) ?? (value && "type" in value ? value.type : undefined);
+        if (instance) this.calls.push({ caller, name, instance, receiver: "new", line: cap.node.startPosition.row + 1 });
+        else if (receiverNode.type === "self" || receiverNode.type === "constant" || receiverNode.type === "scope_resolution") {
+          this.calls.push({ caller, name, receiver: receiverNode.text, line: cap.node.startPosition.row + 1 });
+        }
+        continue;
+      }
       if (js.test(file) && receiverNode?.type === "call_expression") {
         const method = receiverNode.childForFieldName("function");
         const root = method?.childForFieldName("object");
@@ -743,6 +944,18 @@ export class PRLinker {
     for (const [fn, expr] of fixtureResults) {
       const value = expr.type === "identifier" ? values.get(fn.id + ":" + expr.text) : expressions.get(expr.id);
       if (value) this.returns.set(fn.id, value);
+    }
+    if (lang === "typescript") {
+      for (const ref of root.descendantsOfType("type_identifier")) {
+        if (!ref || ref.parent?.type === "type_parameter" || ref.parent?.type === "nested_type_identifier") continue;
+        const caller = owner(ref, functions);
+        if (!caller || (caller.name === ref.text && caller.typeOnly)) continue;
+        let shadow = false;
+        for (let n = ref.parent; n; n = n.parent) {
+          if (n.childForFieldName("type_parameters")?.namedChildren.some(t => t && nameOf(t) === ref.text)) { shadow = true; break; }
+        }
+        if (!shadow) this.typeUses.push({caller, name:ref.text, line:ref.startPosition.row + 1});
+      }
     }
     this.files.push(file);
   }
@@ -791,10 +1004,18 @@ export class PRLinker {
     if (args) candidates = overloads(candidates.filter(c => c.file.endsWith(".cs")), args);
     const own = caller.qualifiedName.split(".").slice(0, -1).join(".");
     const sameFile = candidates.filter(c => c.file === file);
+    if (file.endsWith(".rb")) {
+      const self = receiver === "self" || !receiver;
+      const klass = self ? this.rubyClasses.get(caller.id) : instance ?? receiver;
+      const scope = instance || (self && !caller.qualifiedName.includes(".self.")) ? "." : ".self.";
+      const target = klass ? unique(candidates.filter(c => c.file.endsWith(".rb") && c.qualifiedName === klass + scope + name))
+        : unique(sameFile.filter(c => c.qualifiedName === name && !c.isTest));
+      return target && {target, inferred: !!receiver || target.file !== file};
+    }
     if (rust) {
       const target = unique(sameFile.filter(c => c.rustImpl
         ? !rust.inherent && c.rustImpl.type === rust.type && (!rust.trait || c.rustImpl.trait === rust.trait)
-        : !rust.trait && c.qualifiedName === rust.type + "." + name));
+        : !rust.trait && this.rustMethods.has(c.id) && rustOwner(this.rustMethods.get(c.id)!) === rustOwner(rust.type)));
       return target && { target, inferred: !rust.trait };
     }
     if (file.endsWith(".go")) {
@@ -824,9 +1045,24 @@ export class PRLinker {
       const target = unique(nested) ?? unique(siblings) ?? unique(sameFile.filter(c => c.qualifiedName === name));
       if (target) return { target, inferred: false };
     }
-    const peers = candidates.filter(c => languageGroup(c.file) === languageGroup(file));
+    const peers = candidates.filter(c => languageGroup(c.file) === languageGroup(file) &&
+      (!this.objectMembers.has(c.id) || c.file === file || binding?.relative));
+    if (js.test(file) && binding?.relative) {
+      const objects = peers.filter(c => {
+        if (!bindingMatches(binding, c.file)) return false;
+        const object = this.objectMembers.get(c.id);
+        if (!object) return false;
+        if (object === "default") return !!receiver && binding.isDefault;
+        if (object === "module.exports") return receiver ? !binding.name || binding.isDefault : !!binding.name && !binding.isDefault;
+        return receiver && !binding.isDefault && object === binding.name && this.exported.has(c.id);
+      });
+      if (objects.length) {
+        const target = unique(objects);
+        return target && {target, inferred:false};
+      }
+    }
     if (binding) {
-      const target = unique(peers.filter(c => bindingMatches(binding, c.file) &&
+      const target = unique(peers.filter(c => !this.objectMembers.has(c.id) && bindingMatches(binding, c.file) &&
         ((!receiver || !binding.name) && c.qualifiedName === targetName ||
          receiver && c.qualifiedName === binding.name + "." + targetName)));
       if (target) return { target, inferred: false };
@@ -878,16 +1114,32 @@ export class PRLinker {
     const seen = new Set<string>();
     for (const call of this.calls) {
       const match = this.resolve(call);
-      if (!match) continue;
-      const key = call.caller.id + ":" + match.target.id;
+      // An assertion macro alone provides no evidence for an unimported
+      // same-named function in a neighbouring Rust module.
+      if (call.macro && match && match.target.file !== call.caller.file) continue;
+      const target = match?.target ?? this.typedCallee(call);
+      if (!target) continue;
+      const key = call.caller.id + ":" + target.id;
       if (seen.has(key)) continue;
       if (links.length >= maxEdges) { this.truncated = true; break; }
       seen.add(key);
       links.push({
-        source: call.caller.id, target: match.target.id, type: "CALLS",
-        confidence: match.inferred ? "inferred" : "resolved", line_number: call.line,
+        source: call.caller.id, target: target.id, type: match ? "CALLS" : "USES_TYPE",
+        confidence: match?.inferred || call.macro ? "inferred" : "resolved", line_number: call.line,
         ...(call.via ? {chained:true} : {}),
       });
+    }
+    for (const {caller,name,line} of this.typeUses) {
+      const binding = this.imports.get(caller.file)?.get(name);
+      const candidates = this.aliases.get(binding?.name ?? name) ?? [];
+      const target = unique(candidates.filter(a => binding ?
+        binding.relative && !binding.isDefault && bindingMatches(binding, a.file) && this.exported.has(a.id) : a.file === caller.file));
+      if (!target || target === caller) continue;
+      const key = caller.id + ":type:" + target.id;
+      if (seen.has(key)) continue;
+      if (links.length >= maxEdges) { this.truncated = true; break; }
+      seen.add(key);
+      links.push({source: caller.id, target: target.id, type:"USES_TYPE", confidence:"resolved", line_number:line});
     }
     // Keep simple names for lookup. Only add display suffixes to colliding
     // symbols, after all methods have been resolved by their signatures.

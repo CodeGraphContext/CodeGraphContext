@@ -67,3 +67,49 @@ test('only recognized Rust library traits get the item and byte distinction',()=
   assert.match(note('use futures_core::{Stream, TryStream};'),/items.*bytes/);
   assert.equal(note('use internal::Stream;'),undefined);
 });
+
+function change(path, old, current, target={}) {
+  const symbol={...fn,file:path,end:current.split("\n").length,...target};
+  const gitDiff="@@ -1,"+old.split("\n").length+" +1,"+current.split("\n").length+" @@\n-"+
+    old.replaceAll("\n","\n-")+"\n+"+current.replaceAll("\n","\n+");
+  return buildGuide({nodes:[{type:"File",file:path,gitDiff}]},{changed:[symbol],paths:[]},
+    {head:[{path,content:current}],base:[{path,content:old}]});
+}
+
+test("only explains expanded literal cases with the same result, excluding guards and action bodies",()=>{
+  const rust=(value)=>change("match.rs",'"north" => Up,',value).edits[0];
+  assert.match(rust('"n" | "north" => Up,').explanation,/n now takes the same branch/);
+  assert.equal(rust('"n" | "north" if ready => Up,').question,undefined);
+  assert.equal(rust('"n" | "north" => Down,').question,undefined);
+  const ruby=value=>change("router.rb",'when "A"',value).edits[0];
+  assert.match(ruby('when "A", "B"').question,/B/);
+  assert.equal(ruby('when "A" then emit("B")').question,undefined);
+});
+
+test("keeps type-argument and namespace changes separate from runtime behavior",()=>{
+  const type=change("store.ts","type Box = Wrap<A>","type Box = Wrap<A, R>",{name:"type Box",typeOnly:true});
+  assert.match(type.edits[0].explanation,/passes R/);
+  const config=change("logging.h","namespace trace {","#define LIB_NS_BEGIN namespace LIB_NS {");
+  assert.equal(config.edits.length,0);
+  assert.match(config.context.question,/compile and link/);
+  assert.equal(config.context.evidence.line,1);
+});
+
+test("distinguishes parser edits from unrelated iteration and checks both sides of a predicate replacement",()=>{
+  const old="for (const k of pairs.keys()) { const vs = pairs.getAll(k) }";
+  const scan="for (const [k, v] of pairs) { items.push(v) }";
+  assert.match(change("codec.js",old,scan).edits[0].question,/empty/);
+  assert.equal(change("codec.js",old,scan.replace('pairs','other')).edits[0].question,undefined);
+  assert.match(change("Tokenizer.java","return read(A::valid);","return read(B::valid);").edits[0].question,/A::valid/);
+  assert.equal(change("Tokenizer.java","return read(A::valid);","return emit(B::valid);").edits[0].question,undefined);
+});
+
+test("a comment and test setup cannot hide an unmapped file or incomplete index",()=>{
+  const item={test:{...fn,isTest:true,file:"x_test.go"},example:"flag = true",exampleLine:9,assertion:"assert(check)"};
+  const testMap={edited:[item]};
+  const review=(files,partial=false)=>buildGuide({nodes:files.map(file=>({type:"File",file}))},
+    {changed:[item.test],paths:[],testMap,commentOnly:["x.go"],partial},{head:[],base:[]}).context;
+  assert.match(review(["x.go","x_test.go"]).summary,/comments/);
+  assert.equal(review(["x.go","x_test.go","config.go"]),undefined);
+  assert.equal(review(["x.go","x_test.go"],true),undefined);
+});

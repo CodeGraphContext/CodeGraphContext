@@ -468,3 +468,145 @@ test('PR comment classification uses syntax, excluding directives and comment-li
   const result = await parse({'debug.go':code});
   assert.deepEqual(Array.from(result.commentLines.get('debug.go')), [3]);
 });
+
+test('CommonJS and ESM object properties resolve through imports, isolated from unrelated objects and shadowed bindings', async () => {
+  const graph = await parse({
+    'api.cjs': 'module.exports = { total: x => x+1, reset: function () {} };',
+    'other.cjs': 'module.exports = { total: x => 0 };',
+    'runner.ts': 'export default { parse: (s:string) => s.trim() }; export const publicTools = { save: () => 1 }; const local = { save: () => 2 };',
+    'tests/client.ts': [
+      "const api = require('../api.cjs');",
+      "const { reset: clear } = require('../api.cjs');",
+      "import tools, { publicTools as named, local } from '../runner';",
+      "it('totals', () => api.total(2));",
+      "it('clear', () => clear());",
+      "it('parse', () => tools.parse('hello'));",
+      "it('save', () => named.save());",
+      "it('shadowed', (api) => api.total(1));",
+      "it('unknown', () => local.save());",
+      "const unwitnessed = api => api.total(0);",
+    ].join('\n'),
+  });
+  assert.deepEqual(paths(graph), [
+    ['totals','module.exports.total',4,'resolved'],
+    ['clear','module.exports.reset',5,'resolved'],
+    ['parse','default.parse',6,'resolved'],
+    ['save','publicTools.save',7,'resolved'],
+  ]);
+  assert.equal(graph.nodes[graph.links[0].target-1].file, 'api.cjs');
+});
+
+test('Ruby spec blocks, direct and assigned instances preserve namespace and class vs instance ownership', async () => {
+  const graph = await parse({
+    'lib/query.rb': [
+      'module Search', '  class Reader', '    def find(x) fetch(x) end', '    def fetch(x) x end',
+      '    def self.find(x) x end', '  end', 'end',
+      'class Reader', '  def find(x) x end', 'end',
+    ].join('\n'),
+    'spec/reader_spec.rb': [
+      'describe Search::Reader do',
+      '  it "looks up" do',
+      '    Search::Reader.new(0).',
+      '      find("test")',
+      '  end',
+      '  specify("stored") { r = Search::Reader.new; r.find(7) }',
+      '  it("reassigned") { r = Search::Reader.new; r = unknown; r.find(7) }',
+      '  test "static" do Search::Reader.find(8) end',
+      '  before { prepare() }',
+      'end',
+    ].join('\n'),
+    'lib/utility.rb': "it('ignore') { Reader.new.find(0) }",
+  });
+  assert.equal(graph.nodes.filter(n => n.isTest).length, 4);
+  assert.deepEqual(paths(graph), [
+    ['Search::Reader.find', 'Search::Reader.fetch', 3, 'resolved'],
+    ['looks up', 'Search::Reader.find', 4, 'inferred'],
+    ['stored', 'Search::Reader.find', 6, 'inferred'],
+    ['static', 'Search::Reader.self.find', 8, 'inferred'],
+  ]);
+});
+
+test('Rust assertion macros respect receiver type, lifetimes, shadows and pattern boundaries', async () => {
+  const graph = await parse({'lib.rs': [
+    "struct Stream<'a>(&'a str);",
+    "impl<'a> Stream<'a> { fn next(&self) -> Option<i32> { None } }",
+    "struct Context<'s,T> { input: Stream<'s>, out:T }",
+    "impl<'s,T> Context<'s,T> { fn read(&self) {self.input.next(); self.out.next();} }",
+    "fn number() -> i32 { 3 }",
+    "#[test]",
+    "fn check() {",
+    "  const IN: Stream<'_> = Stream(\"set\");",
+    "  assert!(matches!(IN.next(), Some(3)));",
+    "  assert_eq!(number(), 3);",
+    "  assert!(matches!(external(), number()));",
+    "  assert!(other!(IN.next()));",
+    "  my_dsl!(number());",
+    "}",
+    "fn ignore(arg: &Stream<'_>) { let arg = other(); assert!(arg.next()); }",
+    "fn skip() { assert!(unknown.next()); assert!(log!(number())); }",
+  ].join('\n')});
+  assert.deepEqual(paths(graph).sort(), [
+    ["Context<'s,T>.read","Stream<'a>.next",4,'inferred'],
+    ['check',"Stream<'a>.next",9,'inferred'],
+    ['check','number',10,'inferred'],
+  ]);
+});
+
+test('TypeScript records type aliases and explicit uses separately from calls', async () => {
+  const graph = await parse({
+    'types.ts': 'export type Handler<T> = (arg:T) => T;\nexport const wrap = impl as unknown as Handler;',
+    'client.ts': [
+      "import type { Handler as Callback } from './types';",
+      "function use(f: Callback<number>) { return f(1) }",
+      "function ignore<Callback>(value: Callback) { return value }",
+      "function plain() { Callback() }",
+    ].join('\n'),
+    'other.ts': 'type Handler = number;',
+  });
+  assert.deepEqual(paths(graph), [
+    ['typeof wrap', 'type Handler', 2, 'resolved'],
+    ['use', 'type Handler', 2, 'resolved'],
+  ]);
+  assert.ok(graph.links.every(link => link.type === 'USES_TYPE' && graph.nodes[link.target-1].typeOnly));
+});
+
+test('Explicit project paths and typed value re-exports preserve type-only test evidence', async () => {
+  const files = {
+    'src/service/core.ts': 'type Dispatch = (q:string) => string; export const send = impl as Dispatch;',
+    'src/api.ts': "export { send as dispatch } from './service/core';",
+    'examples/starter/test.ts': "import {dispatch} from 'lib/api'; it('nested config', () => dispatch());",
+    'test/call.test.ts': [
+      "import { dispatch } from 'lib/api';",
+      "import * as service from 'lib/api';",
+      "import { send } from 'lib/../src/service/core';",
+      "it('named', () => dispatch('ok'));",
+      "it('namespace', () => service.dispatch('ok'));",
+      "it('wrong member', () => service.send('ok'));",
+      "it('shadow', (dispatch) => dispatch('ok'));",
+      "it('traversal', () => send('ok'));",
+    ].join('\n'),
+  };
+  const graph = await parse(files, {typePaths:{'lib/*':'src/*.ts'}, typePathExclusions:['examples/starter/']});
+  assert.deepEqual(paths(graph), [
+    ['named', 'typeof send', 4, 'resolved'],
+    ['namespace', 'typeof send', 5, 'resolved'],
+    ['typeof send', 'type Dispatch', 1, 'resolved'],
+  ]);
+  assert.ok(graph.links.every(link => link.type === 'USES_TYPE'));
+  const typed = graph.nodes.find(n => n.qualifiedName === 'typeof send');
+  assert.equal(typed.typedValue, true);
+  assert.equal(typed.typeOnly, undefined);
+  const external = await parse(files);
+  assert.deepEqual(paths(external), [['typeof send', 'type Dispatch', 1, 'resolved']]);
+});
+
+test('Named methods on returned factory objects retain their lexical dispatch names', async () => {
+  const graph = await parse({'factory.js': [
+    'function makeApi() {',
+    '  const service = { run: function invoke() { return dispatch() } };',
+    '  return service;',
+    '}',
+    'function dispatch() {}',
+  ].join('\n')});
+  assert.deepEqual(paths(graph), [['makeApi.invoke', 'dispatch', 2, 'resolved']]);
+});

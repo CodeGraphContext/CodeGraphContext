@@ -34,6 +34,10 @@ Try [Flask](https://cgc.codes/pr-reviewer/pallets/flask/pull/6096?live=1) for Py
 
 A test can reach a changed implementation through a helper. An edit confined to that helper does not count as a test path into production. Inferred paths include supported callback registrations, overloads and dynamic dispatch. A path to a function cannot prove the caller took the edited branch. Questions based only on the diff appear separately from graph findings.
 
+**Inputs on linked paths** highlights arguments, flags, mocks and options from the test source. A matching input is a review lead. The branch may still be skipped. The headline counts only tests with paths at the PR head. Earlier paths remain available for comparison. TypeScript references and compiler expectations appear separately from runtime calls. Simple local aliases from a root tsconfig are supported outside nested projects.
+
+When an archive lacks a test suite or indicates excluded tests, the reviewer checks GitHub's tree at the same commit. It can fetch up to 16 additional related test files within the existing request and byte limits. A partial report shows how many were recovered. Namespace analysis assumes literal C++ defaults and does not run a preprocessor. Move detection uses unambiguous source matches and preserves uncertainty about replacement calls.
+
 **Findings** appears when CGC finds a relevant change with a static call path. Each item names a potential regression, suggests a test or asks a review question. Click a node to open the call site, or choose **Inspect in blast radius** to see the surrounding callers. Try the [mixed-case URL test](https://cgc.codes/pr-reviewer/psf/requests/pull/1385?live=1&finding=url-test-97tuq6).
 
 The rules look for changes such as comparison boundaries, new exits, removed functions, altered URL handling, new dependencies and simple Python signatures with an added required argument. CGC shows up to two items per category. A suggested test is a scenario to check. The graph cannot establish that a bug exists or that a test is missing. An empty result does not imply a safe change.

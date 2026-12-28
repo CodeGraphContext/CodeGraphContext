@@ -62,6 +62,7 @@ test('recovers export-ignored PR sources at the head SHA and reconstructs the ol
     urls.push(url);
     assert.equal(opts.credentials, 'omit');
     if (url.startsWith('/api/')) return archive({'src/Formatter.php':'current'});
+    if (url.includes('/git/trees/')) return Response.json({tree:[]});
     return new Response(url.endsWith('Test.php') ? 'before\nafter\n' : 'new');
   });
   const added = {status:'added'};
@@ -74,6 +75,7 @@ test('recovers export-ignored PR sources at the head SHA and reconstructs the ol
   ], {headRepo:'fork/project'});
   assert.deepEqual(urls.sort(), [
     '/api/github-zip/org/project/' + commit,
+    'https://api.github.com/repos/org/project/git/trees/' + commit + '?recursive=1',
     'https://raw.githubusercontent.com/fork/project/' + commit + '/src/Other.php',
     'https://raw.githubusercontent.com/fork/project/' + commit + '/tests/Format%20%231Test.php',
   ]);
@@ -109,6 +111,7 @@ test('reports missing test files by revision and rejects unreadable recovery res
   const raw = [];
   t.mock.method(globalThis, 'fetch', async url => {
     if (url.startsWith('/api/')) return archive({'main.py':'pass'});
+    if (url.includes('/git/trees/')) return Response.json({tree:[]});
     if (url.includes('/compare/')) return Response.json({ merge_base_commit:{sha:mergeBase} });
     raw.push(url);
     if (url.endsWith('binary.py')) return new Response('a\0b');
@@ -143,11 +146,13 @@ test('uses the actual merge base for missing patches, never a moving branch', as
   t.mock.method(globalThis, 'fetch', async url => {
     urls.push(url);
     if (url.startsWith('/api/')) return archive({'src/c #.py':'after'});
+    if (url.includes('/git/trees/')) return Response.json({tree:[]});
     if (url.includes('/compare/')) return Response.json({ merge_base_commit: { sha: mergeBase } });
     return new Response('before');
   });
   const result = await load([node('src/c #.py')]);
   assert.deepEqual(urls, ['/api/github-zip/org/project/' + commit,
+    'https://api.github.com/repos/org/project/git/trees/' + commit + '?recursive=1',
     'https://api.github.com/repos/org/project/compare/' + baseCommit + '...' + commit + '?per_page=1',
     'https://raw.githubusercontent.com/org/project/' + mergeBase + '/src/c%20%23.py']);
   assert.equal(result.baseCommit, mergeBase);
@@ -183,4 +188,58 @@ test('declines shortened revisions, unsupported changes and cancelled work', asy
   controller.abort();
   await assert.rejects(load([node('a.ts')], {}, controller.signal), {name:'AbortError'});
   assert.equal(fetcher.mock.callCount(), 0);
+});
+
+test('checks the same commit for absent test trees and prioritizes callers of contracts within the download cap', async t => {
+  const paths = Array.from({length:30}, (_,i) => 'spec/misc'+i+'.php');
+  paths.push('spec/WidgetTest.php','spec/WidgetFactoryTest.php','../tests/out.php','spec/build/skip.php','spec/wrong.py');
+  const requests = [];
+  t.mock.method(globalThis,'fetch',async url=>{
+    if (url.startsWith('/api/')) return archive({'src/WidgetFactoryInterface.php':'interface','src/attest.php':'value','.gitattributes':new Uint8Array([255])});
+    if (url.includes('/git/trees/')) {
+      assert.ok(url.endsWith('/git/trees/'+commit+'?recursive=1'));
+      return Response.json({tree:paths.map(path=>({type:'blob',path,size:10}))});
+    }
+    requests.push(url);
+    return new Response('test');
+  });
+  const r = await load([node('src/WidgetFactoryInterface.php',{status:'added'})]);
+  assert.deepEqual(r.recoveredTests,{found:32,loaded:16});
+  assert.ok(r.partial);
+  assert.match(r.notes.join(' '),/16 of 32/);
+  assert.equal(requests.length,16);
+  for (const path of ['WidgetTest.php','WidgetFactoryTest.php'])
+    assert.ok(requests.includes('https://raw.githubusercontent.com/org/project/'+commit+'/spec/'+path));
+});
+
+test('checks explicit export exclusions with other tests present and warns if the tree is unavailable',async t=>{
+  t.mock.method(globalThis,'fetch',async url=>{
+    if (url.startsWith('/api/')) return archive({'src/job.py':'x','spec/test_one.py':'test','.gitattributes':'/tests/ export-ignore'});
+    return new Response('',{status:403});
+  });
+  const r = await load([node('src/job.py',{status:'added'})]);
+  assert.ok(r.partial);
+  assert.match(r.notes.join(' '), /excluded from the archive/);
+  assert.equal(r.head.length,2);
+});
+
+test('accepts local root TypeScript aliases with JSON comments but never follows paths or extends', async t => {
+  const opts = {paths:{'@package/*':['./src/*.ts']}};
+  const config = JSON.stringify({compilerOptions:opts}).replace('{"compilerOptions"','{/* a */ "compilerOptions"');
+  let tree = {'tsconfig.json':config,'src/name.ts':'type A = string','tests/a.ts':'x'};
+  t.mock.method(globalThis,'fetch',async url=>{
+    assert.ok(url.startsWith('/api/'));
+    return archive(tree);
+  });
+  const run = async () => (await load([node('src/name.ts',{status:'added'})])).typePaths;
+  assert.deepEqual({...await run()},{'@package/*':'src/*.ts'});
+  for (const invalid of [['../private'], ['one','two']]) {
+    tree['tsconfig.json'] = JSON.stringify({compilerOptions:{paths:{...opts.paths,'@package/special':invalid}}});
+    assert.equal(await run(),undefined);
+  }
+  tree['tsconfig.json'] = config;
+  tree['nested/tsconfig.json'] = config;
+  assert.deepEqual((await load([node('src/name.ts',{status:'added'})])).typePathExclusions,['nested/']);
+  tree = {'tsconfig.json':JSON.stringify({extends:'elsewhere',compilerOptions:opts}),'tests/a.ts':'test','src/name.ts':'a'};
+  assert.equal(await run(),undefined);
 });

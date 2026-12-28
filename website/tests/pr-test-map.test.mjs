@@ -195,3 +195,43 @@ test("C++ macro assertions show complete multiline expectations",()=>{
   assert.equal(row.assertion,lines.map(s=>s.trim()).join("\n"));
   assert.equal(row.testLine,1);
 });
+
+test("flag comparisons keep the path while exposing a different argument",()=>{
+  const target=fn("Settings.set",{file:"Settings.java"});
+  const check=fn("testBg",{isTest:true,file:"SettingsTest.java"});
+  const build=arg=>sample([[target,["if ((option & (Read | Write)) != 0) validate();"]],
+    [check,["s.set(Settings."+arg+");","assertTrue(s.valid());"]]],[path(check,target)]);
+  assert.equal(build("Read").focus[0].different,false);
+  assert.equal(build("Admin").focus[0].different,true);
+  assert.equal(build("Admin").edited[0].kind,"path");
+});
+
+test("prefers compiler expectations to smoke checks without inventing a runtime path",()=>{
+  const target=fn("type Paint",{file:"paint.ts",typeOnly:true});
+  const check=fn("rejects string",{file:"paint.test.ts",isTest:true});
+  const row=sample([[target,["type Paint = Pattern<NamedPalette, ColorShapes>"]],
+    [check,["// @ts-expect-error", "paint(NamedPalette, ColorShapes)", "expect(api).toBeDefined()"]]]).edited[0];
+  assert.equal(row.kind,"unresolved");
+  assert.match(row.assertion,/paint\(NamedPalette/);
+  assert.equal(row.path,undefined);
+});
+
+test("compares the changed constant with test inputs rather than a common member name",()=>{
+  const target=fn("Select",{file:"Catalog.cs"});
+  const check=fn("localized",{file:"CatalogTest.cs",isTest:true});
+  const hints=value=>sample([[target,["Blue.Key => Blue.Get(name),"]],
+    [check,[value,'label.ShouldEqual("sky");']]],[path(check,target)],(_,sources)=>{
+      sources.head.push({path:"Blue.cs",content:'public class Blue {\n public const string Key = "blue";\n}'});
+    });
+  assert.equal(hints('set(Key);').focus,undefined);
+  assert.match(hints('set("blue");').focus[0].detail,/blue/);
+  assert.equal(hints('set("blue");').edited[0].assertion,'label.ShouldEqual("sky");');
+});
+
+test("captures the changed test setup and the failure condition instead of an incidental status assertion",()=>{
+  const guard=fn("TestNoOutput",{file:"io_test.go", isTest:true});
+  const item=sample([[guard,["verbose = true","assertEqual(t, status, 200)","if hasOutput() {",' t.Fatal("unexpected text")',"}"]]]).edited[0];
+  assert.equal(item.example,"verbose = true");
+  assert.match(item.assertion,/hasOutput/);
+  assert.equal(item.testLine,3);
+});

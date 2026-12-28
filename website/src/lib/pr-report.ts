@@ -162,10 +162,17 @@ export function reviewMarkdown(report: PRReport, url: string, impact?: PRAnalysi
     const { changed, callers, tests, paths, addedEdges, removedEdges } = impact;
     const lines = [
       `### [Blast radius · ${meta.repo} #${meta.prNumber}](${url})`, "",
-      `**${changed.length} changed functions** · ${callers.length} unchanged callers · ${tests.length} linked tests`,
+      `**${changed.length} changed ${changed.some(f=>f.typeOnly)?"symbols":"functions"}** · ${callers.length} unchanged callers · ${tests.length} linked tests`,
       `CGC indexed ${impact.filesIndexed} files at ${literal(commit)}. ${impact.partial ? "Partial analysis. " : ""}Static paths only. Tests were not run.`,
     ];
     const guide = impact.guide;
+    if (impact.recoveredTests) lines.push("", "Recovered "+impact.recoveredTests.loaded+" of "+impact.recoveredTests.found+" additional test files missing from the archive.");
+    if (impact.typeReferences?.length) {
+      lines.push("", "**Compile-time dependencies**", "");
+      for (const ref of impact.typeReferences.slice(0,3)) {
+        lines.push("- "+literal(bounded([ref.name,ref.via?.name,ref.target.name].filter(Boolean).join(" → "),180)));
+      }
+    }
     if (guide?.context) lines.push("",prose(guide.context.summary,350));
     const question = guide?.edits[0]?.question ?? guide?.context?.question;
     if (!impact.findings?.length && question) lines.push("", "**[Question from the diff]("+report.github+"/files)** · "+prose(question,260));
@@ -198,13 +205,16 @@ export function reviewMarkdown(report: PRReport, url: string, impact?: PRAnalysi
         edited.length + " edited test " + (edited.length === 1 ? "function" : "functions") + " · " + total("path") + " with paths · " + total("related") + " likely related · " + total("unresolved") + " unresolved",
         unchanged.length + " unchanged tests with paths at the PR head · " + removed.length + " removed", "");
       for (const item of edited.slice(0,5)) {
-        const summary = item.kind === "related" ? "Likely related by identifier" : item.kind === "unresolved" ? "Unresolved" :
+        const summary = item.kind === "related" ? item.target?.typeOnly ? "Type reference" : "Likely related by identifier" : item.kind === "unresolved" ? "Unresolved" :
           item.path?.edges.some(e=>e.inferred) ? "Inferred path" : "Call path";
         const file = item.test.file.split("/").map(encodeURIComponent).join("/").replace(/\(/g,"%28").replace(/\)/g,"%29");
         const href = file.length > 900 ? report.github+"/files" : "https://github.com/" + meta.repo + "/blob/" + meta.commit + "/" + file + "#L" + (item.testLine ?? item.test.line);
         const trace = item.path?.edges.map(e => bounded(e.to.name,65)).join(" → ");
         lines.push("- [" + summary + "](" + href + ") · " + literal(bounded(item.test.name,130)) +
           (trace ? " → " + literal(trace) : item.target ? " · " + literal(bounded(item.target.name,95)) : ""));
+      }
+      for (const item of (impact.testMap.focus ?? []).slice(0,3)) {
+        lines.push("- "+literal(bounded(item.test.name,130))+" · "+prose(item.detail,180));
       }
       if (edited.length>5) lines.push("- " + (edited.length-5) + " more in the test report");
     }

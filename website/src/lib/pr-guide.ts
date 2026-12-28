@@ -62,10 +62,70 @@ function explain(fn: ImpactFunction, block: Block) {
         if (/\)[:{]?\s*$/.test(continuation)) break;
       }
     }
-    const edit: GuideEdit = {fn, line, after: concise(after), explanation, question};
+    const edit: GuideEdit = {fn, line, after: concise(after), explanation:concise(explanation), question:question && concise(question)};
     if (before.length) edit.before = concise(before[0]);
     return {score, edit};
   };
+  if (fn.typedValue) {
+    return item(rows.findIndex(code),"This export has an explicit type. Inspect both the assigned value and its declared type.",70,
+      "Which implementation will consumers receive through this export?");
+  }
+  if (fn.typeOnly) {
+    const extra = /,\s*([a-zA-Z_]\w*)>\s*;?$/.exec(current);
+    const forwarded = extra && old === current.slice(0,extra.index)+current.slice(extra.index).replace(/^,\s*\w+/, "");
+    const alias = fn.name.replace(/^type /,"");
+    return item(rows.findIndex(code), forwarded
+      ? alias+" now passes "+extra[1]+" as an additional type argument. This changes the declared type seen by consumers."
+      : "The declaration of "+alias+" changes at compile time. Check its consumers with the type checker.",95,
+      "Which inputs should TypeScript accept or reject when callers rely on "+alias+" inference?");
+  }
+  // Verify additions to a literal match arm, keeping its original result.
+  const labels = (s:string) => [...s.matchAll(/["']([a-zA-Z0-9_.-]+)["']/g)].map(m=>m[1]);
+  const pureArm = (source:string) => fn.file.endsWith(".rb")
+    ? /^when\s+(?:"[\w.-]+"|'[\w.-]+')(?:\s*,\s*(?:"[\w.-]+"|'[\w.-]+'))*$/.test(source)
+    : /^"[\w.-]+"(?:\s*\|\s*"[\w.-]+")*\s*=>/.test(source);
+  const branchLabels = pureArm(current) && pureArm(old) && before.length===1 && rows.filter(code).length===1;
+  if (branchLabels && (fn.file.endsWith(".rb") && old.startsWith("when ") && current.startsWith("when ") ||
+      fn.file.endsWith(".rs") && old.includes("=>") && current.split("=>")[1]===old.split("=>")[1])) {
+    const prior = labels(old.split("=>")[0]), now = labels(current.split("=>")[0]);
+    const added = now.filter(s=>!prior.includes(s));
+    if (added.length && prior.length && prior.every(s=>now.includes(s))) {
+      const result = current.split("=>")[1]?.trim().replace(/,$/,"");
+      return item(rows.findIndex(code),added.join(", ")+" now takes the same branch as "+prior.join(", ")+
+        (result ? " and returns "+result : "")+".",94,
+        "Should "+added[0]+" have the same result as "+prior[0]+" for both valid and invalid inputs?");
+    }
+  }
+  if (fn.file.endsWith(".cs")) {
+    const arm = /^([\w.]+)\s*=>\s*([\w.]+)\(([^()]*)\),?$/.exec(current);
+    if (arm && !before.length) return item(rows.findIndex(code),
+      "The new case for "+arm[1]+" routes "+(arm[3]||"the request")+" to "+arm[2]+".",94,
+      "If "+arm[2]+" cannot supply a value, which fallback should the caller receive?");
+  }
+  if (fn.file.endsWith(".java")) {
+    const a = /^(return\s+\w+\()([\w.]+::\w+)(\);)$/.exec(old);
+    const b = /^(return\s+\w+\()([\w.]+::\w+)(\);)$/.exec(current);
+    if (a && b && a[1]===b[1] && a[2]!==b[2]) return item(rows.findIndex(code),
+      fn.name+" now uses "+b[2]+" in place of "+a[2]+".",94,
+      "Which input distinguishes "+b[2]+" from "+a[2]+", and what should the caller receive?");
+  }
+  if (fn.file.endsWith(".py") && before.length===2) {
+    const temp = /^(\w+)\s*=\s*([\w.]+)$/.exec(before[0]);
+    if (temp && before[1].replace(new RegExp("\\b"+temp[1]+"\\b","g"),temp[2])===current &&
+        before[1]!==current && /\bif\b.+\belse\b/.test(current)) {
+      return item(rows.findIndex(code),"The condition now reads "+temp[2]+" directly. Both result expressions are unchanged.",86,
+        "Do both settings of "+temp[2]+" preserve the previous result, including error cases?");
+    }
+  }
+  if (/\.[cm]?[jt]sx?$/.test(fn.file)) {
+    const keys = /for\s*\(const (\w+) of (\w+)\.keys\(\)\)/.exec(old);
+    const pairs = /for\s*\(const \[(\w+),\s*(\w+)\] of (\w+)\)/.exec(current);
+    if (keys && pairs && keys[2]===pairs[3] && old.includes(keys[2]+".getAll("+keys[1]+")") &&
+        current.includes(".push("+pairs[2]+")") && !current.includes(".getAll(")) {
+      return item(match(/^for\s*\(/),"The loop now accumulates repeated keys as it reads each pair, avoiding a new lookup of every value per key.",96,
+        "When repeated keys are interleaved and the first value is empty, are all values kept in their original order?");
+    }
+  }
   // Require the previous call with the same arguments before explaining
   // a receiver change. Binding a new, unrelated callback is different.
   if (/\.[cm]?[jt]sx?$/.test(fn.file)) {
@@ -177,29 +237,58 @@ function contextFor(data: PRGraphData, analysis: PRAnalysis) {
 export function buildGuide(data: PRGraphData, analysis: PRAnalysis, sources: {head: Source[]; base: Source[]}): ReviewGuide {
   const contents = (files: Source[]) => new Map(files.map(f => [f.path, f.content]));
   const head = contents(sources.head), base = contents(sources.base);
-  const context = contextFor(data,analysis);
+  let context: ReviewGuide["context"] = contextFor(data,analysis);
   const changes = new Map<string, ImpactFunction[]>();
   for (const fn of analysis.changed) {
     if (fn.revision !== "head" || fn.isTest || fn.testSupport) continue;
     if (!changes.has(fn.file)) changes.set(fn.file, []);
     changes.get(fn.file)!.push(fn);
   }
+  let namespaceContext = false;
   const candidates: {score: number; edit: GuideEdit}[] = [];
   for (const file of data.nodes) {
     const functions = changes.get(file.file);
-    if (!functions || !file.gitDiff || file.type !== "File") continue;
-    const spans = functions.sort((a,b) => a.line - b.line || (b.end ?? 0) - (a.end ?? 0));
+    if (!file.gitDiff || file.type !== "File" || !head.has(file.file)) continue;
+    const cpp = /\.(?:cpp|h|hpp|cc)$/.test(file.file);
+    if (!functions && !cpp) continue;
+    const spans = (functions ?? []).sort((a,b) => a.line - b.line || (b.end ?? 0) - (a.end ?? 0));
     const active: ImpactFunction[] = [];
     let i = 0;
     for (const block of blocks(file.gitDiff, head.get(file.file)?.split("\n") ?? [],
       base.get(file.previousFilename ?? file.file)?.split("\n") ?? [])) {
+      if (cpp) {
+        const n = block.added.findIndex(s=>/^#\s*define\s+\w+\s+namespace\s+\w+\s*\{$/.test(s));
+        if (n>=0) {
+          namespaceContext = true;
+          context = {summary:"A preprocessor macro now opens a C++ namespace. Compiler definitions can change the exported symbol names. The graph uses the source defaults.",
+            question:"Can a downstream project compile and link both with the default namespace and with a custom namespace?",
+            evidence:{file:file.file,line:block.line+n,text:block.added[n]}};
+        }
+      }
       if (!block.added.some(code)) continue;
+      if (file.file.endsWith(".php") && block.added.some(s=>/^public\s+function\s+\w+\(.*\).*;$/.test(s))) {
+        // A single PHP insertion can contain more than one contract method.
+        for (const fn of spans) {
+          const text = block.added[fn.line-block.line];
+          if (candidates.length>=800) break;
+          if (fn.status!=="added" || !text || !/^public\s+function\s+\w+\(.*\).*;$/.test(text)) continue;
+          const owner = fn.name.split(".")[0];
+          if (!/^\w+$/.test(owner) || !new RegExp("^\\s*interface\\s+"+owner+"\\b","m").test(head.get(file.file)!)) continue;
+          candidates.push({score:95,edit:{fn,line:fn.line,after:concise(text),
+            explanation:fn.name+" becomes part of the interface contract. Implementations and test doubles must support its signature.",
+            question:"Which implementations and mocks of "+owner+" still assume that "+fn.name.split(".").at(-1)+" is optional?"}});
+        }
+      }
       const pos = block.line + block.added.findIndex(code);
       while (i < spans.length && spans[i].line <= pos) active.push(spans[i++]);
       while (active.length && (active.at(-1)!.end ?? active.at(-1)!.line) < pos) active.pop();
       const fn = active.at(-1);
       if (!fn || candidates.length >= 800) continue;
       const entry = explain(fn, block);
+      if (entry && fn.movedFrom && entry.score<20) {
+        entry.edit.explanation = "The implementation previously under "+fn.movedFrom.name+" now appears in "+fn.name+". Check the new call site.";
+        entry.score = 65;
+      }
       if (entry) candidates.push(entry);
     }
   }
@@ -211,11 +300,21 @@ export function buildGuide(data: PRGraphData, analysis: PRAnalysis, sources: {he
       explanation:"This class now tells Python how to reconstruct an object during copying or unpickling.",
       question:"Do shallow copies, deep copies and pickle round trips preserve the identity that callers rely on?"}});
   }
+  const testFiles = new Set(analysis.testMap?.edited.map(t=>t.test.file));
+  if (!context && !analysis.partial && analysis.commentOnly?.length && !changes.size && testFiles.size &&
+      data.nodes.filter(f=>f.type==="File").every(f=>analysis.commentOnly?.includes(f.file) ||
+        (testFiles.has(f.file) && /(?:^|\/)(?:tests?|__tests__|specs?)\/|[._-](?:test|spec)\./i.test(f.file))) &&
+      analysis.changed.every(f=>f.isTest || f.testSupport)) {
+    const example = analysis.testMap.edited.find(t=>t.example && t.exampleLine && t.assertion);
+    context = {summary:"The production edits identified here are comments. The executable change is in the tests.",
+      ...(example && {evidence:{file:example.test.file,line:example.exampleLine!,text:example.example!},
+        question:"Would "+example.test.name+" catch a regression if the test environment did not supply this setup?"})};
+  }
   const chosen = new Set<string>();
   const edits: GuideEdit[] = [];
   // A wording-only edit can be a real output change. Leave it in Blast
   // radius but lead with the changed scenarios when they exist.
-  if (context?.evidence && candidates.every(c=>c.score <= 1))
+  if (context?.evidence && candidates.every(c=>c.score <= (namespaceContext ? 12 : 1)))
     return {edits,context};
   const destinations = new Set(analysis.paths.map(p=>p.edges.at(-1)?.to.id));
   for (const {edit,score} of candidates.sort((a,b) => b.score - a.score ||
@@ -228,9 +327,11 @@ export function buildGuide(data: PRGraphData, analysis: PRAnalysis, sources: {he
   }
   let path: ImpactPath | undefined, best = -Infinity;
   const scores = new Map<string,number>();
+  const focus = new Map(analysis.testMap?.focus?.map(h=>[h.test.id+"\n"+h.target.id,h]));
   for (const p of analysis.paths) {
     const start = p.edges[0].from, target = p.edges.at(-1)!.to;
-    const score = (target.id === edits[0]?.fn.id ? 120 : 0) + (p.revision === "head" ? 80 : 0)
+    const hint = focus.get(start.id+"\n"+target.id);
+    const score = (hint ? hint.different ? -100 : 36 : 0) + (target.id === edits[0]?.fn.id ? 120 : 0) + (p.revision === "head" ? 80 : 0)
       + (start.isTest && start.status !== "unchanged" ? 45 : !start.isTest && start.status === "unchanged" ? 30 : 0)
       + (start.file !== target.file ? 8 : 0) + (p.previous ? 3 : 0)
       - Math.abs(p.edges.length - 2) - p.edges.filter(e => e.inferred).length * 3;
@@ -240,6 +341,33 @@ export function buildGuide(data: PRGraphData, analysis: PRAnalysis, sources: {he
       edit.path = p;
     }
     if (score > best) { best = score; path = p; }
+  }
+  // The reading order must belong to the visible change. Keep separate
+  // type references and historical call paths out of the runtime summary.
+  if (edits.length) path = edits[0].path;
+  for (const edit of edits) {
+    const hints = analysis.testMap?.focus?.filter(h=>h.target.id===edit.fn.id) ?? [];
+    const other = hints.filter(h=>h.different);
+    if (other.length) edit.testNote = other.length+" linked test call"+(other.length===1?" passes":"s pass")+" a different flag from those named by the new guard. Inspect the arguments in Tests.";
+    else if (hints.length) {
+      const named = hints.find(h=>h.test.id===edit.path?.edges[0].from.id) ?? hints[0];
+      edit.testNote = named.test.name+" · "+named.detail;
+    }
+  }
+  // A changed case label can expose an existing guarded assignment. Quote
+  // the actual guard and outcome only when both are inside this same arm.
+  for (const edit of edits) {
+    if (!edit.fn.file.endsWith(".rb") || !edit.after.startsWith("when ") || !edit.question) continue;
+    const next = head.get(edit.fn.file)?.split("\n").slice(edit.line, Math.min(edit.line+8,edit.fn.end ?? edit.line)) ?? [];
+    for (let i=0; i<next.length-1; i++) {
+      if (/^\s*(?:when|else|end)\b/.test(next[i])) break;
+      const guard = /^\s*if (.{1,80})$/.exec(next[i]);
+      const assign = /^\s*([\w.]+(?:\[\d+\])?)\s*=\s*(\d+|true|false|nil)\s*$/.exec(next[i+1]);
+      if (guard && assign) {
+        edit.question = "When "+guard[1].trim()+", should the newly accepted input also set "+assign[1]+" to "+assign[2]+"?";
+        break;
+      }
+    }
   }
   // Distinguish test reachability from evidence about the specific option.
   // Count literal mentions in test source, without treating them as executions.

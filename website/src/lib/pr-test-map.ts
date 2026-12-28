@@ -18,6 +18,8 @@ export interface TestMap {
   edited: TestEvidence[];
   unchanged: ImpactFunction[];
   removed: ImpactFunction[];
+  /** Call-path relevance only. Neither a token match nor a literal argument proves execution. */
+  focus?: { test: ImpactFunction; target: ImpactFunction; line: number; detail: string; different?: boolean }[];
 }
 
 type Source = { path: string; content: string };
@@ -141,15 +143,38 @@ function related(test: ImpactFunction, rows: Lines, index: Index) {
   };
 }
 
-function assertionIn(test: ImpactFunction, source: string[] = [], added?: Lines) {
+function assertionIn(test: ImpactFunction, source: string[] = [], added?: Lines, callLine?: number) {
   let assertion: string | undefined, testLine = test.line, best = -1;
   const end = Math.min(test.end ?? test.line, test.line + 240, source.length);
   for (let line = test.line; line <= end; line++) {
     let value = source[line-1].trim();
+    // Compiler checks are executable specifications of a type change.
+    // Preserve the actual statement, including two adjacent negative cases.
+    if (/\.[cm]?tsx?$/.test(test.file) && /^\/\/\s*@ts-expect-error\b/.test(value) && added?.has(line)) {
+      const examples: string[] = [];
+      for (let at=line; at<end && at<line+4; at+=2) {
+        const directive = added.get(at), expr = added.get(at+1);
+        if (!directive || !/^\/\/\s*@ts-expect-error\b/.test(directive) || !expr || expr.startsWith("//")) break;
+        examples.push(directive,expr);
+      }
+      if (examples.length) return {assertion:examples.join("\n"), testLine:line};
+    }
     if (value.length > 200 || /^(?:#|\/\/|\*|\/\*|"""|''')/.test(value)) continue;
     const php = /\.php$/i.test(test.file) && /^(?:\$this->|(?:self|static|Assert)::)assert[A-Z]\w*\s*\(/.test(value);
     const gtest = /\.(?:cc|cpp|hpp|h)$/i.test(test.file) && /^(?:EXPECT|ASSERT)_\w+\s*\(/.test(value);
-    if (php || gtest) {
+    const ruby = /\.rb$/.test(test.file) && /\.(?:must|wont)_\w+\b|^expect\(.+\)\.to\b/.test(value);
+    const cs = /\.cs$/.test(test.file) && /\.Should(?:Be|Equal|Throw|Not)\w*\s*\(/.test(value);
+    const guard = /\.go$/.test(test.file) && /^if .+\{$/.test(value) && /^t\.(?:Fatal|Error)f?\(/.test(source[line]?.trim());
+    const rust = /\.rs$/.test(test.file) && /^assert(?:_eq|_ne)?!\(/.test(value);
+    if (/\.[cm]?[jt]sx?$/.test(test.file) && /^assert\.(?:deepStrictEqual|deepEqual)\(.*\{$/.test(value)) {
+      const chunk = source.slice(line-1,Math.min(end,line+7)).map(s=>s.trim());
+      const last = chunk.findIndex(s=>/^\}\);?$/.test(s));
+      if (last>0 && chunk.slice(0,last+1).join("").length<400) value = chunk.slice(0,last+1).join("\n");
+    }
+    if (guard) {
+      value += "\n" + source[line].trim();
+      if (source[line+1]?.trim() === "}") value += "\n}";
+    } else if (php || gtest || rust) {
       // PHPUnit and GoogleTest often split expected values across lines.
       // Show a bounded, complete statement at its actual starting line.
       for (let at = line + 1; !value.endsWith(";") && at <= Math.min(end, line + 5); at++) {
@@ -158,9 +183,10 @@ function assertionIn(test: ImpactFunction, source: string[] = [], added?: Lines)
         value += "\n" + part;
       }
       if (!value.endsWith(");")) continue;
-    } else if (!/^(?:(?:await )?(?:assert\b|assert[A-Z]|assert_(?:eq|ne)!\(|self\.assert|expect\(|t\.assert\.\w+\(|Assert\.\w+\(|(?:EXPECT|ASSERT)_\w+\(|t\.(?:is|deepEqual|true|false|throws|equal)\b|require\.(?:Equal|True|False)\b))/.test(value)) continue;
+    } else if (!ruby && !cs && !/^(?:(?:await )?(?:assert\b|assert[A-Z]|assert_(?:eq|ne)!\(|self\.assert|expect\(|t\.assert\.\w+\(|Assert\.\w+\(|(?:EXPECT|ASSERT)_\w+\(|t\.(?:is|deepEqual|true|false|throws|equal)\b|require\.(?:Equal|True|False)\b))/.test(value)) continue;
     if (/[({,]$/.test(value)) continue;
     const score = (added?.has(line) ? 3 : 0)
+      + (value.includes("\n") ? 2 : 0) + (line === callLine ? 5 : 0) + (guard ? 3 : 0)
       + (/\bis\s+(?:copy\.(?:deep)?copy|pickle\.loads)\(|assert\.strictEqual\(this,/.test(value) ? 3 : 0)
       + (/==|\bin\b|\b(?:Equal|is|deepEqual)\(|\.to[A-Z]/.test(value) ? 1 : 0)
       + (/^assert\s.*["']/.test(value) ? 1 : 0);
@@ -172,12 +198,13 @@ function assertionIn(test: ImpactFunction, source: string[] = [], added?: Lines)
   for (const [n, text] of added ?? []) {
     if (!assertion || n >= testLine || text.length > 170 || text.length < 5 ||
         /^(?:#|\/\/|\*|@|def |async def |func |test\(|it\(|assert|require\.|self\.assert|["']{3})/.test(text)) continue;
-    if (!/["'\x60]|\b\d+\b/.test(text)) continue;
+    if (!/["'\x60]|\b(?:\d+|true|false|True|False)\b/.test(text)) continue;
     // Prefer associative input keys also present in the expected output
     // over incidental literals such as fixture dates.
     const expectedKey = /\.php$/i.test(test.file) && [...text.matchAll(/["'](\w+)["']\s*=>/g)]
       .some(([,key]) => assertion.includes('"' + key + '"') || assertion.includes("'" + key + "'"));
-    const weight = (/^\(.*[,)]$/.test(text) ? 6 : 0) + (/\w+\(.*\)\./.test(text) ? 6 : 0)
+    const weight = (/^let \w+ = &?\[/.test(text) ? 8 : 0) + (/^\(.*[,)]$/.test(text) ? 6 : 0) + (/\w+\(.*\)\./.test(text) ? 6 : 0)
+      + (n === callLine ? 7 : 0)
       + (expectedKey ? 8 : 0)
       + (/[:=]/.test(text) ? 2 : 0) + (/["']/.test(text) ? 2 : 0) + (/\d/.test(text) ? 1 : 0)
       + (/\b(?:get|post|request|query|invoke|call|run)\b|[Rr]equest\(/.test(text) ? 2 : 0);
@@ -238,29 +265,107 @@ export function buildTestMap(data: PRGraphData, analysis: PRAnalysis, sources: {
     const prior = endpoints.get(target.id);
     if (!prior || rank(path) < rank(prior)) endpoints.set(target.id, path);
   }
-  if (!tests.length) return { edited: [], removed, unchanged: [...unchanged.values()] };
+
 
   const files = new Set(changed.map(fn => fn.file));
+  for (const test of unchanged.values()) files.add(test.file);
   const head = new Map(sources.head.filter(s => files.has(s.path)).map(s => [s.path,s.content.split("\n")]));
   const lines = edits(data, head, changed);
   const index: Index = new Map();
   for (const fn of changed) {
     const rows = lines.get(fn.id);
-    if (!rows || fn.isTest || fn.testSupport || /(?:^|\/)(?:tests?|specs?|__tests__)\/|[._-](?:test|spec)\./i.test(fn.file)) continue;
+    if (!rows || fn.isTest || fn.testSupport || fn.typeOnly || /(?:^|\/)(?:tests?|specs?|__tests__)\/|[._-](?:test|spec)\./i.test(fn.file)) continue;
     for (const [name,term] of terms(rows)) {
       if (!index.has(name)) index.set(name, []);
       const candidates = index.get(name)!;
       if (candidates.length < 7) candidates.push({target:fn,term});
     }
   }
+  // Restrict branch hints to a changed condition and an existing graph path.
+  // A method may be reached with a different flag, so never infer coverage
+  // from a link or from a shared word in a test description.
+  const focus: NonNullable<TestMap["focus"]> = [];
+  const guards = new Map<string, {options: Set<string>; flags?: string[]; literal?: string; contract?: string}>();
+  const constants = new Map<string,string | undefined>();
+  for (const {path,content} of sources.head) {
+    if (!path.endsWith(".cs")) continue;
+    const classes = [...content.matchAll(/^[ \t]*(?:(?:public|internal|static|sealed|partial)\s+)*class\s+(\w+)/gm)];
+    if (classes.length!==1) continue;
+    for (const m of content.matchAll(/^[ \t]*(?:public|internal)\s+const string (\w+)\s*=\s*"([\w.-]{1,48})";/gm)) {
+      const key = classes[0][1]+"."+m[1];
+      constants.set(key,constants.has(key) ? undefined : m[2]);
+    }
+  }
+  for (const fn of changed) {
+    if (!targets.has(fn.id)) continue;
+    const options = new Set<string>();
+    let flags: string[] | undefined, literal: string | undefined, contract: string | undefined;
+    for (const {text} of statements(lines.get(fn.id) ?? new Map())) {
+      if (fn.file.endsWith(".php") && fn.status==="added" && /^public function \w+\(.*\).*;$/.test(text))
+        contract = fn.name.split(".")[0];
+      const arm = /^(\w+\.\w+)\s*=>/.exec(text);
+      if (arm && fn.file.endsWith(".cs")) { literal = constants.get(arm[1]); continue; }
+      if (!/\b(?:if|when|case|unless)\b/.test(text)) continue;
+      for (const hit of text.matchAll(/\.(\w{4,})\b(?!\s*\()/g)) {
+        if (!generic.has(hit[1].toLowerCase())) options.add(hit[1]);
+      }
+      const mask = /\bif\s*\(\s*\(\s*\w+\s*&\s*\(([\w |]+)\)\s*\)\s*!=\s*0/.exec(text);
+      if (mask) flags = mask[1].split("|").map(v=>v.trim()).filter(Boolean);
+    }
+    if (options.size || flags?.length || literal || contract) guards.set(fn.id,{options,flags,literal,contract});
+  }
+  const focused = new Set<string>();
+  let inspected = 0;
+  for (const [id, targets] of paths) {
+    if (inspected > 20_000) break;
+    for (const path of targets.values()) {
+      const test = path.edges[0].from, target = path.edges.at(-1)!.to;
+      const check = guards.get(target.id);
+      if (!check) continue;
+      const source = head.get(test.file);
+      if (!source) continue;
+      const at = path.edges[0].line;
+      if (check.flags && path.edges.length===1 && at) {
+        // A different symbol could alias a flag. State exactly what was passed.
+        const [owner,method] = target.name.split(".");
+        const args = [...(source[at-1] ?? "").matchAll(/\.(\w+)\(\s*(\w+)\.(\w+)\s*\)/g)]
+          .filter(m => m[1]===method && m[2]===owner);
+        if (args.length===1) {
+          const different = !check.flags.includes(args[0][3]);
+          focus.push({test,target,line:at,different,detail:"This call passes "+args[0][3]+". The edited guard checks "+check.flags.join(" or ")+"."});
+          if (!different) focused.add(id);
+          break;
+        }
+      }
+      const end = Math.min(test.end ?? test.line,test.line+150,source.length);
+      let match = false;
+      for (let line=test.line; line<=end && ++inspected<=20_000; line++) {
+        const value = source[line-1].trim();
+        if (value.length>300 || /^(?:#|\/\/|\*|\/\*|@)/.test(value)) continue;
+        const code = value.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\/\/.*|#.*/g," ");
+        const option = code.match(/\b\w+\b/g)?.find(word=>check.options.has(word));
+        const literal = check.literal && value.includes('"'+check.literal+'"');
+        const mock = check.contract && /\b(?:mock|createMock|createStub|mockBuilder)\s*\(\s*(\w+)::class\b/i.exec(code)?.[1]===check.contract;
+        if (!option && !literal && !mock) continue;
+        focus.push({test,target,line,detail:mock ? "This test mocks "+check.contract+", whose contract changed." :
+          literal ? 'Test source mentions "'+check.literal+'", the constant in the new switch case.' :
+          "Test source mentions "+option+" from the edited condition."});
+        focused.add(id);
+        match=true;
+        break;
+      }
+      if (match) break;
+    }
+  }
   const edited = tests.map((test): TestEvidence => {
     const endpoints = paths.get(test.id), rows = lines.get(test.id);
-    const evidence = { test, ...assertionIn(test, head.get(test.file), rows) };
+
     // A wrapper may be closer to the test than the branch it exercises.
     // Use a shared key to choose among existing paths, never to add an edge.
     const hint = rows && related(test, rows, index);
     const matched = hint && endpoints?.get(hint.target.id);
     const path = matched ?? (endpoints && [...endpoints.values()].sort((a,b) => rank(a) - rank(b))[0]);
+    const evidence = { test, ...assertionIn(test, head.get(test.file), rows, path?.edges[0].line) };
     if (path) {
       const target = path.edges.at(-1)!.to;
       const reason = path.edges.some(e => e.inferred) ? "Static path includes an inferred call." : "Static call path found.";
@@ -272,10 +377,18 @@ export function buildTestMap(data: PRGraphData, analysis: PRAnalysis, sources: {
       const comparison = traitEvidence(test, rows, analysis.traitChanges);
       if (comparison) return comparison;
     }
+    if (evidence.assertion?.startsWith("//") && evidence.assertion.includes("@ts-expect-error")) {
+      const refs = analysis.typeReferences?.filter(ref => ref.file===test.file && ref.line>=test.line && ref.line<=(test.end ?? test.line));
+      if (refs?.length && refs.every(r=>r.target.id===refs[0].target.id)) {
+        return {...evidence,kind:"related",target:refs[0].target,
+          reason:"A type reference connects this compiler expectation to the edited declaration. This is a compile-time check."};
+      }
+    }
     if (hint && evidence.assertion) return { ...evidence, kind:"related", ...hint };
     return { ...evidence, kind:"unresolved", reason:"No path to a changed function was resolved in this index." };
   });
   const order = {path:0, related:1, unresolved:2};
   edited.sort((a,b) => order[a.kind] - order[b.kind]);
-  return { edited, unchanged: [...unchanged.values()], removed };
+  const existing = [...unchanged.values()].sort((a,b)=>Number(focused.has(b.id))-Number(focused.has(a.id)));
+  return { edited, unchanged: existing, removed, ...(focus.length && {focus}) };
 }

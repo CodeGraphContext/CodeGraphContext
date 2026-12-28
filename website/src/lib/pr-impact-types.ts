@@ -9,6 +9,8 @@ export interface CodeNode {
   end_line?: number;
   isTest?: boolean;
   testSupport?: boolean;
+  typeOnly?: boolean;
+  typedValue?: boolean;
   sourceHash?: number;
   rustImpl?: { type: string; trait: string };
   signature?: { name:string; genericArity:number; parameters:string[]; required:number };
@@ -38,6 +40,9 @@ export interface ImpactFunction {
   status: "added" | "modified" | "deleted" | "unchanged";
   isTest: boolean;
   testSupport?: boolean;
+  typeOnly?: boolean;
+  typedValue?: boolean;
+  movedFrom?: { name: string; file: string; line: number };
   revision: "base" | "head";
 }
 
@@ -91,6 +96,8 @@ export interface ReviewFinding {
 }
 
 export interface PRAnalysis extends ImpactReport {
+  recoveredTests?: { found: number; loaded: number };
+  typeReferences?: { name: string; file: string; line: number; via?: {name:string; file:string; line:number}; target: ImpactFunction }[];
   findings?: ReviewFinding[];
   testMap?: import("./pr-test-map").TestMap;
   guide?: import("./pr-guide").ReviewGuide;
