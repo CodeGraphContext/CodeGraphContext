@@ -2,6 +2,9 @@
 
 We welcome contributions! Please follow these steps:
 
+Join the [community Discord](https://discord.gg/dR4QY32uYQ) for questions and collaboration.
+Read the [CI guide](CI.md) for local checks and how to request a PR graph.
+
 ## General Guidelines
 
 *   Ensure your code adheres to the existing style and conventions of the project.

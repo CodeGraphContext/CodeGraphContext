@@ -87,6 +87,7 @@ def check():
         "CLI_COMPLETE_REFERENCE.md", "QUICK_REFERENCE.md", "BUNDLES.md", "MCP_TOOLS.md", "TESTING.md",
     )]
     sources += sorted(SITE.rglob("*.html"))
+    sources += sorted((ROOT / "docs/translations").glob("README*.md"))
     link_count = 0
 
     def validate_link(source, link):
@@ -101,6 +102,10 @@ def check():
                 target /= "index.html"
             else:
                 return
+        # GitHub translation headings use Unicode slugs, unlike Python-Markdown.
+        # Check their file targets without guessing the rendered heading IDs.
+        if target.parent == ROOT / "docs/translations":
+            fragment = ""
         if not target.exists():
             errors.append(f"{source.relative_to(ROOT)}: missing target {link}")
         elif fragment and target.suffix in {".md", ".html"}:

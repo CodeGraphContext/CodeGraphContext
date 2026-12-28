@@ -1,51 +1,35 @@
 name: Relate backend
 
 on:
-  pull_request:
-  push:
-    branches: [main]
+  workflow_call:
+    inputs:
+      full:
+        type: boolean
+        default: false
   workflow_dispatch:
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+permissions:
+  contents: read
 
 jobs:
   relate:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            python: "3.10"
-            extras: dev
-          - os: ubuntu-latest
-            python: "3.11"
-            extras: dev
-          - os: ubuntu-latest
-            python: "3.12"
-            extras: dev,relate
-          - os: ubuntu-latest
-            python: "3.14"
-            extras: dev,relate
-          - os: macos-latest
-            python: "3.10"
-            extras: dev
-          - os: macos-latest
-            python: "3.11"
-            extras: dev
-          - os: macos-latest
-            python: "3.12"
-            extras: dev,relate
-          - os: windows-latest
-            python: "3.10"
-            extras: dev
-          - os: windows-latest
-            python: "3.11"
-            extras: dev
-          - os: windows-latest
-            python: "3.12"
-            extras: dev
+        include: >-
+          ${{ fromJSON((inputs.full || github.event_name == 'workflow_dispatch')
+            && '[{"os":"ubuntu-latest","python":"3.10","extras":"dev"},
+            {"os":"ubuntu-latest","python":"3.11","extras":"dev"},
+            {"os":"ubuntu-latest","python":"3.12","extras":"dev,relate"},
+            {"os":"ubuntu-latest","python":"3.14","extras":"dev,relate"},
+            {"os":"macos-latest","python":"3.10","extras":"dev"},
+            {"os":"macos-latest","python":"3.11","extras":"dev"},
+            {"os":"macos-latest","python":"3.12","extras":"dev,relate"},
+            {"os":"windows-latest","python":"3.10","extras":"dev"},
+            {"os":"windows-latest","python":"3.11","extras":"dev"},
+            {"os":"windows-latest","python":"3.12","extras":"dev"}]'
+            || '[{"os":"ubuntu-latest","python":"3.10","extras":"dev"},
+            {"os":"ubuntu-latest","python":"3.12","extras":"dev,relate"}]') }}
     runs-on: ${{ matrix.os }}
     env:
       PYTHONUTF8: "1"
@@ -53,8 +37,10 @@ jobs:
       ENABLE_VECTOR_RESOLVE: "false"
       CGC_EMBEDDED_BUFFER_POOL_MB: "128"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
           cache: pip

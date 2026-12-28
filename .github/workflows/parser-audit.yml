@@ -1,7 +1,8 @@
 name: Parser audit
 on:
-  push:
-    branches: [codex/parser-audit-20261018]
+  workflow_dispatch:
+  schedule:
+    - cron: "15 20 * * *"
 permissions:
   contents: read
 concurrency:
@@ -14,8 +15,10 @@ jobs:
     env:
       CGC_EMBEDDED_BUFFER_POOL_MB: "512"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
           cache: pip
@@ -28,24 +31,19 @@ jobs:
           tests/unit/tools/test_python_call_resolution_patterns.py
           -q --tb=short --junitxml=parser-audit-baseline.xml
       - name: Run adversarial audit
-        continue-on-error: true
         if: always()
         run: |
-          if test -f scripts/audit_language_parsers.py; then
-            python scripts/audit_language_parsers.py --output parser-audit.json
-          fi
+          python scripts/audit_language_parsers.py --output parser-audit.json
       - name: Run build and mapper extractor audit
-        continue-on-error: true
         if: always()
         run: python scripts/audit_build_parsers.py
-      - name: Save audit evidence and grammar cache
+      - name: Save audit evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: parser-audit-evidence
           path: |
             parser-audit*.xml
             parser-audit.json
             build-parser-audit.json
-            ~/.cache/tree-sitter-language-pack
           retention-days: 7

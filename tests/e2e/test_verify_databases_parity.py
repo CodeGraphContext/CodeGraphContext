@@ -340,6 +340,10 @@ async def _run_database_parity_e2e(temp_test_dir):
                 continue
         db_types_to_run.append(db)
         
+    required = set(filter(None, os.getenv("CGC_REQUIRED_PARITY_BACKENDS", "").split(",")))
+    missing = required.difference(db_types_to_run)
+    if missing:
+        pytest.fail(f"Missing required parity backends {sorted(missing)}. {skip_reasons}")
     db_types = db_types_to_run
     results = {}
     
@@ -355,6 +359,8 @@ async def _run_database_parity_e2e(temp_test_dir):
             }
         except Exception as e:
             if db_type == "neo4j" and "failed to connect" in str(e).lower():
+                if "neo4j" in required:
+                    raise
                 pytest.skip("Neo4j server is not running/available. "
                             "Skipped backends -> " + ("; ".join(skip_reasons) if skip_reasons else "(none recorded)"))
             raise e

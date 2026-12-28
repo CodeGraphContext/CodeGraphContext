@@ -1,4 +1,5 @@
 {
+  "ignoreCommand": "sh scripts/ignore-preview.sh",
   "functions": {
     "api/v1/query.ts": {
       "maxDuration": 10

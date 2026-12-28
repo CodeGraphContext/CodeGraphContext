@@ -1,23 +1,15 @@
 name: Build Test
 
 on:
-  push:
-    branches:
-      - main
-  pull_request:
-  schedule:
-    - cron: "30 18 * * *"
-  workflow_dispatch:  
+  workflow_call:
+    inputs:
+      full:
+        type: boolean
+        default: false
 
-# Cancel superseded runs of the SAME pull request only; pushes to main and
-# scheduled runs are never cancelled (#1326).
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+permissions:
+  contents: read
 
-# Deterministic pool for CI. 2 GiB: ladybug 0.20.x exhausts a 1 GiB pool on
-  # the parity fixture, while the unconstrained 4 GiB default faulted natively
-  # on runners sharing memory with the Neo4j container.
 env:
   CGC_EMBEDDED_BUFFER_POOL_MB: "2048"
 
@@ -27,14 +19,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.12", "3.13", "3.14"]
+        python-version: ${{ fromJSON(inputs.full && '["3.12","3.13","3.14"]' || '["3.12"]') }}
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
           cache: 'pip'
@@ -42,13 +36,7 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install build
-          pip install .[dev,parsing]
+          python -m pip install '.[dev,parsing]'
 
-      - name: Build package
-        run: python -m build
-
-      - name: Run Unit and Integration Tests
-        run: |
-          chmod +x tests/run_tests.sh
-          ./tests/run_tests.sh fast
+      - name: Run unit and integration tests
+        run: bash tests/run_tests.sh fast

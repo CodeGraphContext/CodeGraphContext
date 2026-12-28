@@ -25,7 +25,7 @@
   <a href="https://pypi.org/project/codegraphcontext/">
     <img src="https://img.shields.io/pypi/dm/codegraphcontext?style=flat-square" alt="PyPI ダウンロード数">
   </a>
-  <a href="LICENSE">
+  <a href="../../LICENSE">
     <img src="https://img.shields.io/github/license/CodeGraphContext/CodeGraphContext?style=flat-square" alt="ライセンス">
   </a>
   <img src="https://img.shields.io/badge/MCP-Compatible-green?style=flat-square" alt="MCP 互換">

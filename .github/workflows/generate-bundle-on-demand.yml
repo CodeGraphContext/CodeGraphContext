@@ -4,302 +4,203 @@ on:
   workflow_dispatch:
     inputs:
       repo_url:
-        description: 'GitHub Repository URL (e.g., https://github.com/owner/repo)'
+        description: Public GitHub repository URL
         required: true
         type: string
       repo_owner:
-        description: 'Repository Owner (auto-filled by API)'
-        required: false
+        description: Repository owner supplied by the website
         type: string
       repo_name:
-        description: 'Repository Name (auto-filled by API)'
-        required: false
+        description: Repository name supplied by the website
         type: string
       email:
-        description: 'Email Address for notifications (auto-filled by API)'
-        required: false
+        description: Optional notification address
         type: string
 
 permissions:
-  contents: write  # Required to create/update releases
+  contents: read
 
 jobs:
   generate-bundle:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    
+    timeout-minutes: 45
+    outputs:
+      repository: ${{ steps.validate.outputs.repository }}
+      bundle: ${{ steps.metadata.outputs.bundle }}
+      size: ${{ steps.export.outputs.size }}
     steps:
-      - name: Checkout CodeGraphContext
-        uses: actions/checkout@v4
-      
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      
-      - name: Install uv
-        run: curl -LsSf https://astral.sh/uv/install.sh | sh
-      
-      - name: Install CodeGraphContext
-        run: |
-          uv pip install --system -e .
-          uv pip install --system tree-sitter tree-sitter-language-pack huggingface_hub
-      
-      - name: Parse repository URL
-        id: parse-url
-        run: |
-          REPO_URL="${{ github.event.inputs.repo_url }}"
-          
-          # Extract owner and repo name from URL
-          if [[ "$REPO_URL" =~ github\.com/([^/]+)/([^/]+) ]]; then
-            OWNER="${BASH_REMATCH[1]}"
-            REPO="${BASH_REMATCH[2]}"
-            # Remove .git suffix if present
-            REPO="${REPO%.git}"
-          else
-            echo "Error: Invalid GitHub URL format"
-            exit 1
-          fi
-          
-          echo "owner=$OWNER" >> $GITHUB_OUTPUT
-          echo "repo=$REPO" >> $GITHUB_OUTPUT
-          echo "Parsed: $OWNER/$REPO"
-      
-      - name: Checkout target repository
-        uses: actions/checkout@v4
-        with:
-          repository: ${{ steps.parse-url.outputs.owner }}/${{ steps.parse-url.outputs.repo }}
-          path: ${{ steps.parse-url.outputs.repo }}
-          fetch-depth: 1
-      
-      - name: Get repository metadata
-        id: repo-meta
-        run: |
-          cd ${{ steps.parse-url.outputs.repo }}
-          
-          # Get commit SHA
-          COMMIT_SHA=$(git rev-parse HEAD)
-          COMMIT_SHORT=$(git rev-parse --short HEAD)
-          echo "commit_sha=$COMMIT_SHA" >> $GITHUB_OUTPUT
-          echo "commit_short=$COMMIT_SHORT" >> $GITHUB_OUTPUT
-          
-          # Try to get the latest tag
-          TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "main")
-          echo "tag=$TAG" >> $GITHUB_OUTPUT
-          
-          # Get current date
-          DATE=$(date +%Y%m%d)
-          echo "date=$DATE" >> $GITHUB_OUTPUT
-          
-          # Get repository size
-          REPO_SIZE=$(du -sh . | cut -f1)
-          echo "repo_size=$REPO_SIZE" >> $GITHUB_OUTPUT
-      
-      - name: Cache CGC Index
-        uses: actions/cache@v4
-        with:
-          path: ~/.codegraphcontext
-          key: cgc-index-${{ steps.parse-url.outputs.owner }}-${{ steps.parse-url.outputs.repo }}-${{ steps.repo-meta.outputs.commit_sha }}
-          restore-keys: |
-            cgc-index-${{ steps.parse-url.outputs.owner }}-${{ steps.parse-url.outputs.repo }}-
-
-      - name: Index repository
-        id: index
-        run: |
-          cd ${{ steps.parse-url.outputs.repo }}
-          echo "🔍 Indexing ${{ steps.parse-url.outputs.owner }}/${{ steps.parse-url.outputs.repo }}..."
-          
-          # Run indexing with timeout (30 minutes max)
-          timeout 30m cgc index . || {
-            echo "Error: Indexing timed out or failed"
-            exit 1
-          }
-          
-          echo "✅ Indexing complete"
-      
-      - name: Export to .cgc bundle
-        id: export
-        run: |
-          BUNDLE_NAME="cgc__${{ steps.parse-url.outputs.owner }}__${{ steps.parse-url.outputs.repo }}__${{ steps.repo-meta.outputs.tag }}__${{ steps.repo-meta.outputs.commit_short }}.cgc"
-          echo "📦 Creating bundle: $BUNDLE_NAME"
-          
-          cgc bundle export "$BUNDLE_NAME" --repo "$(pwd)/${{ steps.parse-url.outputs.repo }}"
-          
-          # Get bundle size
-          BUNDLE_SIZE=$(du -h "$BUNDLE_NAME" | cut -f1)
-          echo "bundle_name=$BUNDLE_NAME" >> $GITHUB_OUTPUT
-          echo "bundle_size=$BUNDLE_SIZE" >> $GITHUB_OUTPUT
-          
-          echo "✅ Bundle created: $BUNDLE_SIZE"
-      
-      - name: Generate bundle metadata
-        run: |
-          cat > bundle-metadata.json <<EOF
-          {
-            "repository": "${{ steps.parse-url.outputs.owner }}/${{ steps.parse-url.outputs.repo }}",
-            "commit": "${{ steps.repo-meta.outputs.commit_sha }}",
-            "commit_short": "${{ steps.repo-meta.outputs.commit_short }}",
-            "tag": "${{ steps.repo-meta.outputs.tag }}",
-            "generated_at": "$(date -u +"%Y-%m-%dT%H:%M:%SZ")",
-            "bundle_name": "${{ steps.export.outputs.bundle_name }}",
-            "bundle_size": "${{ steps.export.outputs.bundle_size }}",
-            "repo_size": "${{ steps.repo-meta.outputs.repo_size }}",
-            "workflow_run_id": "${{ github.run_id }}",
-            "workflow_run_url": "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          }
-          EOF
-          
-          cat bundle-metadata.json
-      
-      - name: Upload bundle as artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ steps.parse-url.outputs.repo }}-bundle
-          path: |
-            ${{ steps.export.outputs.bundle_name }}
-            bundle-metadata.json
-          retention-days: 30
-      
-      - name: Publish to Hugging Face Registry
+      - name: Validate website inputs
+        id: validate
         shell: python
         env:
-          HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          HF_ADMIN_WRITE_TOKEN: ${{ secrets.HF_ADMIN_WRITE_TOKEN }}
-          HF_REGISTRY_REPO: ${{ vars.HF_REGISTRY_REPO || secrets.HF_REGISTRY_REPO || 'codegraphcontext/registry' }}
+          URL: ${{ inputs.repo_url }}
+          OWNER: ${{ inputs.repo_owner }}
+          NAME: ${{ inputs.repo_name }}
+          EMAIL: ${{ inputs.email }}
         run: |
-          import os
-          import json
-          import base64
-          import requests
-          from datetime import datetime, timezone
+          import os, re
+          match = re.fullmatch(r'https?://(?:www\.)?github\.com/([\w-]+)/([\w.-]+)/?', os.environ['URL'], re.ASCII)
+          if not match:
+              raise SystemExit('Expected a GitHub repository URL')
+          owner, name = match.groups()
+          name = name.removesuffix('.git')
+          if not name.strip('.') or os.environ['OWNER'] not in ('', owner) or os.environ['NAME'] not in ('', name):
+              raise SystemExit('Invalid repository coordinates')
+          if os.environ['EMAIL'] and not re.fullmatch(r'[\w.+-]+@[\w.-]+\.[a-zA-Z]{2,}', os.environ['EMAIL']):
+              raise SystemExit('Expected a single email address')
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+              print(f'repository={owner}/{name}', file=out)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          repository: ${{ steps.validate.outputs.repository }}
+          path: target
+      - id: metadata
+        name: Identify the exact source revision
+        working-directory: target
+        env:
+          REPOSITORY: ${{ steps.validate.outputs.repository }}
+        run: |
+          sha=$(git rev-parse HEAD)
+          tag=$(git describe --tags --exact-match 2>/dev/null || echo main)
+          [[ "$tag" =~ ^[a-zA-Z0-9._-]+$ ]] || tag=main
+          {
+            echo "sha=$sha"
+            echo "version=$tag"
+            echo "bundle=cgc__${REPOSITORY/\//__}__${tag}__${sha:0:7}.cgc"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: output/*.cgc
+          key: bundle-${{ github.sha }}-${{ steps.validate.outputs.repository }}-${{ steps.metadata.outputs.sha }}-${{ steps.metadata.outputs.version }}
+      - name: Index and export without publishing credentials
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          BUNDLE: ${{ steps.metadata.outputs.bundle }}
+        run: |
+          python -m pip install '.[parsing]'
+          mkdir -p output
+          (cd target && timeout 30m cgc index .)
+          cgc bundle export "output/$BUNDLE" --repo "$PWD/target"
+      - name: Record bundle metadata
+        id: export
+        working-directory: output
+        env:
+          BUNDLE: ${{ steps.metadata.outputs.bundle }}
+          REPOSITORY: ${{ steps.validate.outputs.repository }}
+          VERSION: ${{ steps.metadata.outputs.version }}
+          SHA: ${{ steps.metadata.outputs.sha }}
+        run: |
+          test -s "$BUNDLE"
+          size=$(du -h "$BUNDLE" | cut -f1)
+          echo "size=$size" >> "$GITHUB_OUTPUT"
+          jq -n --arg size "$size" --arg date "$(date -u +%FT%TZ)" --arg repo_size "$(du -sh ../target | cut -f1)" '
+            {repository: env.REPOSITORY, commit: env.SHA, commit_short: env.SHA[0:7], tag: env.VERSION,
+             generated_at: $date, bundle_name: env.BUNDLE, bundle_size: $size, repo_size: $repo_size,
+             workflow_run_id: env.GITHUB_RUN_ID,
+             workflow_run_url: (env.GITHUB_SERVER_URL + "/" + env.GITHUB_REPOSITORY + "/actions/runs/" + env.GITHUB_RUN_ID)}
+          ' > bundle-metadata.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bundle
+          path: output/
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    needs: generate-bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: registry-manifest
+      queue: max
+    steps:
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install huggingface_hub
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bundle
+          path: incoming
+      - name: Commit the bundle and updated registry together
+        shell: python
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN || secrets.HF_ADMIN_WRITE_TOKEN }}
+          REGISTRY: ${{ vars.HF_REGISTRY_REPO || secrets.HF_REGISTRY_REPO || 'codegraphcontext/registry' }}
+          REPOSITORY: ${{ needs.generate-bundle.outputs.repository }}
+        run: |
+          import base64, json, os, re
           from pathlib import Path
-          from huggingface_hub import HfApi
+          from huggingface_hub import CommitOperationAdd, HfApi
 
-          hf_token = os.environ.get("HF_TOKEN") or os.environ.get("HF_ADMIN_WRITE_TOKEN")
-          if not hf_token:
-              print("Error: Hugging Face token is missing. Please set HF_TOKEN or HF_ADMIN_WRITE_TOKEN in secrets.")
-              exit(1)
+          registry = os.environ['REGISTRY']
+          api = HfApi(token=os.environ['HF_TOKEN'])
+          meta = json.loads(Path('incoming/bundle-metadata.json').read_text())
+          bundle = meta['bundle_name']
+          repo = os.environ['REPOSITORY']
+          if not re.fullmatch(r'cgc__[\w.-]+\.cgc', bundle) or meta['repository'] != repo:
+              raise SystemExit('Unexpected bundle metadata')
+          revision = api.dataset_info(registry).sha
+          # Abort if the current manifest is unavailable. Never replace it with an empty list.
+          manifest = json.loads(Path(api.hf_hub_download(registry, 'manifest.json', repo_type='dataset',
+                                                        revision=revision)).read_text())
+          filename = bundle + '.base64'
+          version = meta['tag']
+          manifest['bundles'] = [row for row in manifest['bundles']
+                                 if (row['repo'].lower(), row.get('version')) != (repo.lower(), version)]
+          manifest['bundles'].append({
+              'name': repo.split('/')[1], 'repo': repo, 'bundle_name': filename, 'version': version,
+              'size': meta['bundle_size'], 'generated_at': meta['generated_at'], 'source': 'server-indexed',
+              'download_url': f'https://huggingface.co/datasets/{registry}/resolve/main/bundles/{filename}',
+          })
+          Path('encoded').write_bytes(base64.b64encode((Path('incoming') / bundle).read_bytes()))
+          api.create_commit(repo_id=registry, repo_type='dataset', parent_commit=revision,
+                            commit_message=f'Publish {repo} at {meta["commit_short"]}', operations=[
+              CommitOperationAdd(path_in_repo='bundles/' + filename, path_or_fileobj='encoded'),
+              CommitOperationAdd(path_in_repo='manifest.json',
+                                 path_or_fileobj=json.dumps(manifest, indent=2).encode()),
+          ])
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+              print(f'Published {repo} at {meta["commit_short"]}. Download with `cgc registry download {bundle}`.', file=summary)
 
-          hf_repo = os.environ.get("HF_REGISTRY_REPO", "codegraphcontext/registry")
-          api = HfApi(token=hf_token)
-
-          # 1. Base64 encode the .cgc file
-          bundle_name = "${{ steps.export.outputs.bundle_name }}"
-          bundle_path = Path(bundle_name)
-          base64_filename = bundle_path.name.replace(".cgc", "") + ".cgc.base64"
-          base64_path = Path("bundles") / base64_filename
-          base64_path.parent.mkdir(exist_ok=True)
-
-          with open(bundle_path, "rb") as f:
-              cgc_data = f.read()
-
-          base64_data = base64.b64encode(cgc_data)
-          with open(base64_path, "wb") as f:
-              f.write(base64_data)
-
-          print(f"Base64 encoded {bundle_path} -> {base64_path}")
-
-          # 2. Fetch the current manifest from Hugging Face
-          manifest_path = Path("manifest.json")
-          manifest_url = f"https://huggingface.co/datasets/{hf_repo}/raw/main/manifest.json"
-          try:
-              headers = {"Authorization": f"Bearer {hf_token}"}
-              r = requests.get(manifest_url, headers=headers, timeout=10)
-              if r.status_code == 200:
-                  manifest = r.json()
-              else:
-                  print(f"Manifest fetch returned status {r.status_code}. Starting fresh.")
-                  manifest = {"bundles": []}
-          except Exception as e:
-              print(f"No existing manifest found or failed to download: {e}. Starting fresh.")
-              manifest = {"bundles": []}
-
-          # 3. Compile the new entry
-          repo_owner = "${{ steps.parse-url.outputs.owner }}"
-          repo_name = "${{ steps.parse-url.outputs.repo }}"
-          repo_full = f"{repo_owner}/{repo_name}"
-          clean_repo_name = repo_full.replace("/", "_")
-          version = "${{ steps.repo-meta.outputs.tag }}"
-          generated_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-          new_entry = {
-              "name": repo_name,
-              "repo": repo_full,
-              "bundle_name": base64_filename,
-              "version": version,
-              "size": "${{ steps.export.outputs.bundle_size }}",
-              "download_url": f"https://huggingface.co/datasets/{hf_repo}/resolve/main/bundles/{base64_filename}",
-              "generated_at": generated_at,
-              "source": "server-indexed"
-          }
-
-          # De-duplicate existing entries
-          manifest["bundles"] = [
-              b for b in manifest.get("bundles", [])
-              if not (b.get("repo", "").lower() == repo_full.lower() and b.get("version") == version)
-          ]
-          manifest["bundles"].append(new_entry)
-
-          # Write updated manifest locally
-          with open(manifest_path, "w") as f:
-              json.dump(manifest, f, indent=2)
-
-          print("Manifest updated successfully.")
-
-          # 4. Upload the files to Hugging Face dataset
-          # Upload base64 bundle
-          api.upload_file(
-              path_or_fileobj=str(base64_path),
-              path_in_repo=f"bundles/{base64_filename}",
-              repo_id=hf_repo,
-              repo_type="dataset",
-          )
-          print("Uploaded base64 bundle to HF.")
-
-          # Upload manifest.json
-          api.upload_file(
-              path_or_fileobj=str(manifest_path),
-              path_in_repo="manifest.json",
-              repo_id=hf_repo,
-              repo_type="dataset",
-          )
-          print("Uploaded manifest.json to HF. Migration to HF successful!")
-      
-      - name: Send completion notification email
-        if: ${{ github.event.inputs.email != '' }}
-        continue-on-error: true
-        uses: dawidd6/action-send-mail@v3
+  notify:
+    needs: [generate-bundle, publish]
+    if: inputs.email != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check optional mail configuration
+        id: mail
+        env:
+          USERNAME: ${{ secrets.MAIL_USERNAME }}
+          PASSWORD: ${{ secrets.MAIL_PASSWORD }}
+        run: |
+          if [[ -n "$USERNAME" && -n "$PASSWORD" ]]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Bundle published. Email delivery is not configured."
+          fi
+      - uses: dawidd6/action-send-mail@23dcd4cda5c371c0d0ce1dc09d65d627bf91018d # v25
+        if: steps.mail.outputs.configured == 'true'
         with:
           server_address: smtp.gmail.com
           server_port: 465
           username: ${{ secrets.MAIL_USERNAME }}
           password: ${{ secrets.MAIL_PASSWORD }}
-          subject: "🎉 CGC Bundle Ready: ${{ steps.parse-url.outputs.owner }}/${{ steps.parse-url.outputs.repo }}"
-          to: ${{ github.event.inputs.email }}
-          from: CodeGraphContext <noreply@yourdomain.com>
+          subject: "CGC bundle ready for ${{ needs.generate-bundle.outputs.repository }}"
+          to: ${{ inputs.email }}
+          from: CodeGraphContext <${{ secrets.MAIL_USERNAME }}>
           body: |
-            Your code graph index is ready!
-            
-            Repository: ${{ steps.parse-url.outputs.owner }}/${{ steps.parse-url.outputs.repo }}
-            Bundle: ${{ steps.export.outputs.bundle_name }}
-            Size: ${{ steps.export.outputs.bundle_size }}
-            
-            You can load this bundle into your local CodeGraphContext CLI database using:
-            
-            cgc load ${{ steps.export.outputs.bundle_name }}
-            
-            Or view it directly online in the explorer.
-      
-      - name: Summary
-        run: |
-          echo "## 🎉 Bundle Generation Complete!" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "**Repository**: ${{ steps.parse-url.outputs.owner }}/${{ steps.parse-url.outputs.repo }}" >> $GITHUB_STEP_SUMMARY
-          echo "**Bundle**: ${{ steps.export.outputs.bundle_name }}" >> $GITHUB_STEP_SUMMARY
-          echo "**Size**: ${{ steps.export.outputs.bundle_size }}" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### Download and CLI usage" >> $GITHUB_STEP_SUMMARY
-          echo '```bash' >> $GITHUB_STEP_SUMMARY
-          echo "# The bundle is indexed and hosted directly on the Hugging Face dataset registry!" >> $GITHUB_STEP_SUMMARY
-          echo "cgc registry download ${{ steps.export.outputs.bundle_name }}" >> $GITHUB_STEP_SUMMARY
-          echo "cgc load ${{ steps.export.outputs.bundle_name }}" >> $GITHUB_STEP_SUMMARY
-          echo '```' >> $GITHUB_STEP_SUMMARY
+            Your code graph for ${{ needs.generate-bundle.outputs.repository }} is ready.
+            Bundle size is ${{ needs.generate-bundle.outputs.size }}.
+            cgc registry download ${{ needs.generate-bundle.outputs.bundle }}
+            cgc load ${{ needs.generate-bundle.outputs.bundle }}

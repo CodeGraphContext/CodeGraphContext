@@ -8,6 +8,10 @@ on:
     paths: [pyproject.toml]
   workflow_dispatch:
     inputs:
+      dry_run:
+        description: Build, validate and test distributions without publishing
+        type: boolean
+        default: true
       version:
         description: Exact stable version already on main
         required: true
@@ -23,7 +27,7 @@ jobs:
     outputs:
       version: ${{ steps.release.outputs.version }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -65,13 +69,13 @@ jobs:
       VERSION: ${{ needs.select.outputs.version }}
       CGC_EMBEDDED_BUFFER_POOL_MB: "2048"
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           package-manager-cache: false
@@ -88,7 +92,7 @@ jobs:
           (cd "$RUNNER_TEMP" && cgc version | grep -Fx "CodeGraphContext $VERSION" && codegraphcontext --help >/dev/null)
       - name: Run unit and integration tests
         run: bash tests/run_tests.sh fast
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: distributions
           path: |
@@ -97,6 +101,7 @@ jobs:
           if-no-files-found: error
 
   publish:
+    if: github.event_name != 'workflow_dispatch' || !inputs.dry_run
     needs: [select, build]
     runs-on: ubuntu-latest
     environment: pypi
@@ -104,7 +109,7 @@ jobs:
     permissions:
       id-token: write
     steps:
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: distributions
           path: dist/

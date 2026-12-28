@@ -1,34 +1,45 @@
 name: Deploy Docs to Root GitHub Pages
 
 on:
-  push:
-    branches: [main]
+  workflow_call:
+    secrets:
+      ACTIONS_DEPLOY_KEY:
+        required: true
+
+permissions:
+  contents: read
 
 jobs:
   deploy-root-docs:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    concurrency:
+      group: root-pages
+      queue: max
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout CodeGraphContext
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          python-version: "3.11"
-
-      - name: Install MkDocs
+          persist-credentials: false
+          ref: main
+          fetch-depth: 0
+      - name: Avoid publishing an older site over newer inputs
+        id: current
         run: |
-          pip install mkdocs mkdocs-material
-
-      - name: Build docs
-        working-directory: docs
-        run: mkdocs build --clean
-
-      - name: Deploy to codegraphcontext.github.io
-        uses: peaceiris/actions-gh-pages@v4
+          if git diff --quiet "$GITHUB_SHA" HEAD -- docs/docs docs/custom_theme docs/hooks docs/mkdocs.yml scripts/check_documentation.py src/codegraphcontext/tool_definitions.py src/codegraphcontext/core/backend_defaults.py src/codegraphcontext/cli/config_manager.py src/codegraphcontext/tools/graph_builder.py; then
+            echo 'publish=true' >> "$GITHUB_OUTPUT"
+          else
+            echo '::notice::A newer revision changed the documentation inputs.'
+          fi
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.current.outputs.publish == 'true'
+        with:
+          name: pages-${{ github.sha }}
+          path: validated-site
+      - name: Deploy the verified site
+        if: steps.current.outputs.publish == 'true'
+        uses: peaceiris/actions-gh-pages@84c30a85c19949d7eee79c4ff27748b70285e453 # v4.1.0
         with:
           deploy_key: ${{ secrets.ACTIONS_DEPLOY_KEY }}
           external_repository: CodeGraphContext/codegraphcontext.github.io
-          publish_dir: docs/site
+          publish_dir: validated-site
           publish_branch: main
