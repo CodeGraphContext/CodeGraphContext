@@ -35,13 +35,6 @@ _JAVA_NON_CLASS_RETURN_TYPES = frozenset({
 })
 
 
-def _extract_bean_name(args_text: str, default_name: str) -> str:
-    """Extract explicit bean name from @Bean('name') / @Bean(name='name'), else default_name."""
-    if not args_text:
-        return default_name
-    match = re.search(r'(?:(?:name|value)\s*=\s*)?["\']([^"\']+)["\']', args_text)
-    return match.group(1) if match else default_name
-
 # ── ORM / Datasource annotation constants (#843) ─────────────────────────────
 
 # JPA / Hibernate class-level annotations that map a class to a DB table
@@ -936,6 +929,34 @@ class JavaTreeSitterParser:
         _walk(tree.root_node)
         return injections
 
+    def _bean_method_name(self, method: Any) -> Optional[str]:
+        """Read @Bean's first explicit name, falling back to its method name."""
+        modifiers = self._get_modifiers_node(method)
+        method_name = method.child_by_field_name("name")
+        if not modifiers or not method_name:
+            return None
+        for annotation in modifiers.named_children:
+            if annotation.type not in ("annotation", "marker_annotation"):
+                continue
+            name, _ = self._get_annotation_details(annotation)
+            if name.rsplit(".", 1)[-1] != "Bean":
+                continue
+            arguments = annotation.child_by_field_name("arguments")
+            for arg in arguments.named_children if arguments else ():
+                if arg.type == "element_value_pair":
+                    key = arg.child_by_field_name("key")
+                    if not key or self._get_node_text(key) not in ("name", "value"):
+                        continue  # e.g. initMethod and destroyMethod
+                    arg = arg.child_by_field_name("value")
+                if arg and arg.type == "element_value_array_initializer":
+                    arg = next((n for n in arg.named_children if n.type != "comment"), None)
+                if arg and arg.type == "string_literal":
+                    explicit = self._get_node_text(arg)[1:-1]
+                    if explicit:
+                        return explicit
+            return self._get_node_text(method_name)
+        return None
+
     def _extract_spring_bean_provisions(
         self,
         tree: Any,
@@ -961,12 +982,8 @@ class JavaTreeSitterParser:
             if node.type == "method_declaration":
                 owner = self._enclosing_type_declaration(node)
                 if _is_configuration_class(owner):
-                    bean_args = None
-                    for ann_name, ann_args in self._get_node_annotations(node):
-                        if ann_name == "Bean" or ann_name.endswith(".Bean"):
-                            bean_args = ann_args
-                            break
-                    if bean_args is not None:
+                    bean_name = self._bean_method_name(node)
+                    if bean_name is not None:
                         name_node = node.child_by_field_name("name")
                         type_node = node.child_by_field_name("type")
                         if name_node and type_node:
@@ -983,7 +1000,7 @@ class JavaTreeSitterParser:
                                     "bean_type": raw_type,
                                     "source_package": package_name,
                                     "imports": import_names,
-                                    "bean_name": _extract_bean_name(bean_args, func_name),
+                                    "bean_name": bean_name,
                                 })
             for child in node.children:
                 _walk(child)
