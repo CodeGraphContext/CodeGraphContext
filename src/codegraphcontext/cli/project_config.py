@@ -8,6 +8,7 @@ import logging
 from pathlib import Path
 from typing import List, Optional, Dict, Any
 from rich.console import Console
+from rich.markup import escape
 
 console = Console()
 logger = logging.getLogger(__name__)
@@ -59,10 +60,10 @@ def load_project_config(project_root: Optional[Path] = None) -> Dict[str, Any]:
                 config["prompts"] = []
             return config
     except json.JSONDecodeError as e:
-        console.print(f"[yellow]Warning: Invalid JSON in {config_file}: {e}[/yellow]")
+        console.print(f"[yellow]Warning: Invalid JSON in {escape(str(config_file))}: {escape(str(e))}[/yellow]")
         return {"prompts": []}
     except Exception as e:
-        console.print(f"[yellow]Warning: Could not load config: {e}[/yellow]")
+        console.print(f"[yellow]Warning: Could not load config: {escape(str(e))}[/yellow]")
         return {"prompts": []}
 
 
@@ -75,7 +76,7 @@ def save_project_config(config: Dict[str, Any], project_root: Optional[Path] = N
         with open(config_file, "w", encoding="utf-8") as f:
             json.dump(config, f, indent=2)
     except Exception as e:
-        console.print(f"[red]Error saving project config: {e}[/red]")
+        console.print(f"[red]Error saving project config: {escape(str(e))}[/red]")
         raise
 
 
@@ -95,11 +96,11 @@ def add_prompt_file(prompt_path: str, project_root: Optional[Path] = None) -> bo
     
     # Check if file exists
     if not prompt_file.exists():
-        console.print(f"[red]❌ File not found: {prompt_path}[/red]")
+        console.print(f"[red]❌ File not found: {escape(str(prompt_path))}[/red]")
         return False
     
     if not prompt_file.is_file():
-        console.print(f"[red]❌ Not a file: {prompt_path}[/red]")
+        console.print(f"[red]❌ Not a file: {escape(str(prompt_path))}[/red]")
         return False
     
     # Make path relative to project root if it's absolute and within project
@@ -121,14 +122,14 @@ def add_prompt_file(prompt_path: str, project_root: Optional[Path] = None) -> bo
     
     # Check for duplicates
     if prompt_path_str in config["prompts"]:
-        console.print(f"[yellow]⚠ Prompt file already registered: {prompt_path_str}[/yellow]")
+        console.print(f"[yellow]⚠ Prompt file already registered: {escape(prompt_path_str)}[/yellow]")
         return False
     
     # Add to config
     config["prompts"].append(prompt_path_str)
     save_project_config(config, project_root)
     
-    console.print(f"[green]✅ Added prompt file: {prompt_path_str}[/green]")
+    console.print(f"[green]✅ Added prompt file: {escape(prompt_path_str)}[/green]")
     return True
 
 
@@ -174,11 +175,11 @@ def remove_prompt_file(prompt_path: str, project_root: Optional[Path] = None) ->
     config["prompts"] = [p for p in config["prompts"] if p not in (prompt_path, prompt_path_normalized)]
     
     if len(config["prompts"]) == original_length:
-        console.print(f"[yellow]⚠ Prompt file not found in config: {prompt_path}[/yellow]")
+        console.print(f"[yellow]⚠ Prompt file not found in config: {escape(str(prompt_path))}[/yellow]")
         return False
     
     save_project_config(config, project_root)
-    console.print(f"[green]✅ Removed prompt file: {prompt_path}[/green]")
+    console.print(f"[green]✅ Removed prompt file: {escape(str(prompt_path))}[/green]")
     return True
 
 
