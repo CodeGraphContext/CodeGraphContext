@@ -47,7 +47,7 @@ def ingest(
         auth_provider = PlainTextAuthProvider(username=username, password=password)
 
     ssl_context = None
-    if ssl_verify:
+    if ssl_verify or ssl_ca_certs is not None:
         import ssl
 
         ssl_context = ssl.create_default_context(

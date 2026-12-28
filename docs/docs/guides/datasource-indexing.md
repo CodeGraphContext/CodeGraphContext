@@ -28,6 +28,17 @@ Replace the placeholders with the intended connection settings. Optional `--name
 
 The ingesters write `Datasource`, `DbTable`, `DbColumn`, and `RedisKeyPattern` nodes. Tables link to columns using **`HAS_COLUMN`**; tables and patterns link to `Datasource` using **`STORED_IN`**. Useful properties include `DbTable.fqn`, `DbColumn.type`, `DbColumn.is_primary_key`, and `RedisKeyPattern.key_type`.
 
+### Check verified TLS on a test server
+
+Use a disposable graph context and a read-only database account. Use a host listed in the server certificate and a PEM file containing the issuing CA. An explicit CA bundle enables verification even without `--ssl-verify`. To use the system trust store, pass only `--ssl-verify`.
+
+```bash
+cgc datasource mysql --host mysql.example.test --user reader --password "$MYSQL_PASSWORD" --database sandbox --ssl-verify --ssl-ca-certs ./test-ca.pem --context tls-test
+cgc datasource cassandra --host cassandra.example.test --keyspace sandbox --ssl-verify --ssl-ca-certs ./test-ca.pem --context tls-test
+```
+
+Check the table count against the test schema. Repeat with an unrelated CA and confirm the command exits with a connection error before writing any schema metadata. Repeat the MySQL check with each driver installed separately. The [MySQL Connector/Python connection options](https://dev.mysql.com/doc/connector-python/en/connector-python-connectargs.html) control certificate and hostname verification separately.
+
 ## Code-to-storage coverage
 
 Source indexing has separate extraction passes for supported Java ORM annotations, SQL/query constructs, MyBatis XML mappers, and Spring Data derived queries. These can write:
