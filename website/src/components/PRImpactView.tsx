@@ -121,7 +121,7 @@ function Summary({ report, analysis: a, explore, initialPath }: {
       {a.notes.map(note => <p key={note}>{note}</p>)}
     </details>}
     {!a.changed.length && <p className="rounded-xl border border-white/10 p-5 text-sm leading-relaxed text-slate-300">
-      No changes could be mapped to a function. Imports, configuration and top-level edits may still affect behavior. See Files for the diff.
+      {a.guide?.context?.summary ?? "No changes could be mapped to a function. Imports, configuration and top-level edits may still affect behavior. See Files for the diff."}
     </p>}
     {!!(selected || path) && <div ref={scrollTarget} className="overflow-hidden rounded-2xl border border-white/[.13] bg-[#0c121e]">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-4 py-3 sm:px-5">

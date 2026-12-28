@@ -56,6 +56,88 @@ test('reads pinned sources and tests, with deletion and rename preimages only', 
   for (const path of ['a.tsx','a.mts','a.mjs','a.cts','a.cjs']) assert.ok(PR_SOURCE.test(path));
 });
 
+test('recovers export-ignored PR sources at the head SHA and reconstructs the old test', async t => {
+  const urls = [];
+  t.mock.method(globalThis, 'fetch', async (url, opts) => {
+    urls.push(url);
+    assert.equal(opts.credentials, 'omit');
+    if (url.startsWith('/api/')) return archive({'src/Formatter.php':'current'});
+    return new Response(url.endsWith('Test.php') ? 'before\nafter\n' : 'new');
+  });
+  const added = {status:'added'};
+  const result = await load([
+    node('src/Formatter.php', added),
+    node('tests/Format #1Test.php', { additions:1, deletions:0, gitDiff:'@@ -1 +1,2 @@\n before\n+after' }),
+    node('src/Other.php', added),
+    node('removed.php', {status:'deleted', additions:0, deletions:1, gitDiff:'@@ -1 +0,0 @@\n-old'}),
+    node('../escape.php', added), node('notes.md', added),
+  ], {headRepo:'fork/project'});
+  assert.deepEqual(urls.sort(), [
+    '/api/github-zip/org/project/' + commit,
+    'https://raw.githubusercontent.com/fork/project/' + commit + '/src/Other.php',
+    'https://raw.githubusercontent.com/fork/project/' + commit + '/tests/Format%20%231Test.php',
+  ]);
+  assert.equal(result.partial, false);
+  assert.deepEqual(result.notes, []);
+  assert.deepEqual(Object.fromEntries(result.head.map(f=>[f.path,f.content])), {
+    'src/Formatter.php':'current', 'tests/Format #1Test.php':'before\nafter\n', 'src/Other.php':'new',
+  });
+  assert.deepEqual(result.base, [
+    {path:'tests/Format #1Test.php',content:'before\n'}, {path:'removed.php',content:'old\n'},
+  ]);
+});
+
+test('caps archive recovery requests and reserves room for missing tests', async t => {
+  const urls = [];
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.startsWith('/api/')) return archive({'kept.py':'ok'});
+    urls.push(url);
+    return new Response('pass');
+  });
+  const paths = Array.from({length:90}, (_,i) => 'src/file' + i + '.py');
+  paths.push('tests/test_new.py');
+  const result = await load(paths.map(p => node(p, {status:'added'})), {headRepo:'bad/../path'});
+  assert.equal(urls.length, 72);
+  assert.ok(urls.every(url => url.startsWith('https://raw.githubusercontent.com/org/project/' + commit + '/')));
+  assert.ok(result.head.some(f => f.path === 'tests/test_new.py'));
+  assert.ok(result.head.some(f => f.path === 'kept.py'));
+  assert.ok(result.partial);
+  assert.match(result.notes.join(' '), /19 changed source files unavailable at the PR head/);
+});
+
+test('reports missing test files by revision and rejects unreadable recovery responses', async t => {
+  const raw = [];
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.startsWith('/api/')) return archive({'main.py':'pass'});
+    if (url.includes('/compare/')) return Response.json({ merge_base_commit:{sha:mergeBase} });
+    raw.push(url);
+    if (url.endsWith('binary.py')) return new Response('a\0b');
+    if (url.endsWith('large.py')) return new Response(new Uint8Array(384*1024+1).fill(97));
+    if (url.endsWith('invalid.py')) return new Response(new Uint8Array([255]));
+    return new Response('gone', { status:404 });
+  });
+  const result = await load([
+    node('tests/test_gone.py'), node('tests/binary.py', {status:'added'}),
+    node('large.py', {status:'added'}), node('invalid.py', {status:'added'}),
+  ]);
+  assert.ok(result.partial);
+  assert.equal(raw.length, 5);
+  assert.equal(raw.at(-1), 'https://raw.githubusercontent.com/org/project/' + mergeBase + '/tests/test_gone.py');
+  assert.deepEqual(result.head,[{path:'main.py',content:'pass'}]);
+  assert.match(result.notes.join(' '), /4 changed source files unavailable at the PR head \(2 test files\)/);
+  assert.match(result.notes.join(' '), /1 changed source file unavailable at the merge base \(1 test file\)/);
+});
+
+test('cancellation during a missing source request aborts the analysis', async t => {
+  const controller = new AbortController();
+  t.mock.method(globalThis, 'fetch', async (url, opts) => {
+    if (url.startsWith('/api/')) return archive({'main.py':'pass'});
+    controller.abort();
+    opts.signal.throwIfAborted();
+  });
+  await assert.rejects(load([node('test_main.py')], {}, controller.signal), {name:'AbortError'});
+});
+
 test('uses the actual merge base for missing patches, never a moving branch', async t => {
   const urls = [];
   t.mock.method(globalThis, 'fetch', async url => {

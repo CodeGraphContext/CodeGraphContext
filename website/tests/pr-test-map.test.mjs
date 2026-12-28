@@ -154,3 +154,44 @@ test("a linked test opens on the first executable edit after a function header a
   const [row] = sample(changes,[path(edited,handler)]).edited;
   assert.equal(row.targetLine,7);
 });
+
+test("a removed Rust trait override can have a related assertion, never a head call path",()=>{
+  const file="buffer.rs";
+  const removed=fn("<Buffer as A>::hint",{file,revision:"base",status:"deleted"});
+  const retained=fn("<Buffer as B>::hint",{file,status:"unchanged"});
+  const testCase=fn("test_hints",{file,isTest:true,status:"added"});
+  function check(other){
+    const rows=["let x = Buffer::new();","assert_eq!(A::hint(&x), None);",
+      "let actual = B::hint(&"+other+");","assert_eq!(actual.lower(), 5);"];
+    const gitDiff="@@ -0,0 +1,4 @@\n+"+rows.join("\n+");
+    return buildTestMap({nodes:[{type:"File",file,gitDiff}]},
+      {changed:[removed,testCase],paths:[],traitChanges:[{removed,retained,removedTrait:"A",retainedTrait:"B",method:"hint"}]},
+      {head:[{path:file,content:rows.join("\n")}],base:[]}).edited[0];
+  }
+  assert.equal(check("x").kind,"related");
+  assert.equal(check("x").target.revision,"base");
+  assert.equal(check("x").path,undefined);
+  assert.equal(check("other").kind,"unresolved");
+});
+
+test("verified paths must terminate in production even when the caller is an edited test",()=>{
+  const helper=fn("Run", {file:"tests/Helpers.cs",testSupport:true});
+  const target=fn("RunQuery", {file:"database.cs"});
+  const theory=fn("DefaultTimeout",{file:"tests/Theory.cs",isTest:true});
+  const helperOnly=path(theory,helper);
+  const testBody=["Assert.Equal(21, result.Timeout);"];
+  const changes=[[helper,["Run();"]],[theory,testBody],[target,["return DB.Query();"]]];
+  assert.equal(sample(changes,[helperOnly]).edited[0].kind,"unresolved");
+  const through={revision:"head",edges:[...helperOnly.edges,...path(helper,target).edges]};
+  const item=sample(changes,[helperOnly,through]).edited[0];
+  assert.equal(item.path,through);
+  assert.equal(item.assertion,testBody[0]);
+});
+
+test("C++ macro assertions show complete multiline expectations",()=>{
+  const check=fn("group.overflow",{file:"test/numbers.cc",isTest:true});
+  const lines=['EXPECT_THROW_MSG(parse(input),','  invalid_input, "overflow");'];
+  const row=sample([[check,lines]]).edited[0];
+  assert.equal(row.assertion,lines.map(s=>s.trim()).join("\n"));
+  assert.equal(row.testLine,1);
+});

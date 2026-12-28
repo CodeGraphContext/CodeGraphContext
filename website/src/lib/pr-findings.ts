@@ -69,7 +69,7 @@ function indexTargets(analysis: PRAnalysis) {
   const groups = new Map<string, Group>();
   const files = new Map<string, Group[]>();
   for (const target of analysis.changed) {
-    if (target.isTest || !changed(target)) continue;
+    if (target.isTest || target.testSupport || !changed(target)) continue;
     const group: Group = {target, testFiles:new Set(), edits:[], replaced:new Map()};
     groups.set(target.id, group);
     if (!files.has(target.file)) files.set(target.file, []);
@@ -246,6 +246,15 @@ export function buildFindings(
       continue;
     }
     if (target.revision !== "head" || !edits.length) continue;
+    // Only graph-backed questions with a verified edit enter Findings.
+    // Source-only questions stay with the diff in the reading guide.
+    const guide = analysis.guide?.edits.find(item=>item.question && item.fn.id === target.id);
+    const evidence = guide && edits.find(e=>e.line === guide.line);
+    if (guide?.question && evidence) {
+      add("contract",94,"question",guide.question,guide.explanation+(guide.testNote ? " "+guide.testNote : ""),evidence,
+        test && changed(origin(test)) ? test : group.entry ?? caller ?? test);
+      continue;
+    }
     const existingCaller = caller && !changed(origin(caller)) && target.status === "modified";
     const required = existingCaller && caller.edges.length === 1 && !caller.edges[0].inferred &&
       appendedParameter(target,edits[0]);

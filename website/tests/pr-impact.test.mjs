@@ -40,9 +40,9 @@ test('traces unchanged callers and linked tests across files, retaining call evi
   const g = graph(nodes, edges);
   const result = analyzeImpact(data, g, g);
   assert.deepEqual(names(result.changed), ['Client.connect']);
-  assert.deepEqual(names(result.callers), ['Client.send', 'fetch', 'helper']);
+  assert.deepEqual(names(result.callers), ['Client.send', 'fetch']);
   assert.deepEqual(names(result.tests), ['test_fetch']);
-  assert.equal(result.paths.length, 4);
+  assert.equal(result.paths.length, 3);
   assert.deepEqual(sequence(result.paths[0]), ['test_fetch', 'fetch', 'Client.send', 'Client.connect']);
   assert.equal(result.paths[0].edges[1].inferred, true);
   assert.equal(result.paths[0].edges[2].line, 17);
@@ -151,4 +151,37 @@ test('preserves independent call paths before and after a helper extraction', ()
   assert.deepEqual(sequence(now),['run','open','helper']);
   assert.deepEqual(sequence({edges:now.previous}),['run','open']);
   assert.ok(now.previous.every(e => e.from.revision === 'base' && e.to.revision === 'base'));
+});
+
+test('only comment lines disappear, including in mixed logic and comment diffs', () => {
+  const base=graph([fn(1,'log','debug.go',1,3),fn(2,'run','debug.go',4,6),fn(3,'TestLog','debug_test.go',1,3,{isTest:true})],[call(3,1)]);
+  const head={...base,commentLines:new Map([['debug.go',new Set([2])]])};
+  const lint='@@ -1,0 +2 @@\n+  //nolint:gosec';
+  const comment=analyzeImpact(pr(change('debug.go',lint)),head,base);
+  assert.deepEqual(comment.commentOnly,['debug.go']);
+  assert.equal(comment.changed.length+comment.tests.length+comment.paths.length,0);
+  const mixed=analyzeImpact(pr(change('debug.go',lint+'\n@@ -4 +5 @@\n-old\n+new')),head,base);
+  assert.deepEqual(names(mixed.changed),['run']);
+  assert.equal(mixed.commentOnly,undefined);
+});
+
+test('a test may traverse helpers but the final destination must be production',()=>{
+  const input=graph([fn(1,'TestDefault','tests/Example.cs',1,1,{isTest:true}),fn(2,'Run','tests/Example.cs',3),fn(3,'Apply','lib/Example.cs')],[call(1,2),call(2,3)]);
+  const testEdit=change('tests/Example.cs','@@ -3 +3 @@\n-old\n+new');
+  const helpers=analyzeImpact(pr(testEdit),input,input);
+  assert.equal(helpers.tests.length,0);
+  assert.equal(helpers.changed[0].testSupport,true);
+  const both=analyzeImpact(pr(testEdit,change('lib/Example.cs','@@ -1 +1 @@\n-a\n+b')),input,input);
+  assert.deepEqual(both.paths.map(sequence),[['TestDefault','Run','Apply']]);
+  assert.equal(both.tests.length,1);
+  assert.equal(both.callers.length,0);
+});
+
+test('overload identity does not depend on insertion order or a display suffix',()=>{
+  const method=(id,type,overloaded)=>fn(id,'Store.Get'+(overloaded?'('+type+')':''),'store.cs',id,id,{
+    signature:{name:'Store.Get',genericArity:0,parameters:[type],required:1}
+  });
+  const a=analyzeImpact(pr(change('store.cs','@@ -0,0 +1 @@\n+int Get(int id) {}')),
+    graph([method(1,'int',true),method(2,'string',true)]), graph([method(1,'string',false)]));
+  assert.deepEqual(a.changed.map(f=>[f.name,f.status]),[['Store.Get(int)','added']]);
 });

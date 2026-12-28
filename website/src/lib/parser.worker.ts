@@ -173,6 +173,7 @@ const QUERIES: Record<string, LangQueries> = {
   javascript: {
     definitions: `
       (function_declaration   name: (identifier) @def.name) @def.node
+      (pair value: (function_expression name: (identifier) @def.name) @def.node)
       (class_declaration      name: (identifier) @def.name) @def.node
       (method_definition      name: (property_identifier) @def.name) @def.node
       (lexical_declaration
@@ -201,6 +202,7 @@ const QUERIES: Record<string, LangQueries> = {
   typescript: {
     definitions: `
       (function_declaration   name: (identifier) @def.name) @def.node
+      (pair value: (function_expression name: (identifier) @def.name) @def.node)
       (class_declaration      name: (type_identifier) @def.name) @def.node
       (method_definition      name: (property_identifier) @def.name) @def.node
       (interface_declaration  name: (type_identifier) @def.name) @def.node
@@ -281,7 +283,7 @@ const QUERIES: Record<string, LangQueries> = {
     definitions: `
       (function_definition declarator:
         (function_declarator declarator:
-          [(identifier)(qualified_identifier)] @def.name)) @def.node
+          [(identifier)(field_identifier)(qualified_identifier)] @def.name)) @def.node
       (class_specifier  name: (type_identifier) @def.name) @def.node
       (struct_specifier name: (type_identifier) @def.name) @def.node
       (enum_specifier   name: (type_identifier) @def.name) @def.node
@@ -448,8 +450,11 @@ const QUERIES: Record<string, LangQueries> = {
     `,
     calls: `
       (invocation_expression function: (identifier) @call.name)
+      (invocation_expression function: (generic_name (identifier) @call.name))
       (invocation_expression
         function: (member_access_expression name: (identifier) @call.name))
+      (invocation_expression
+        function: (member_access_expression name: (generic_name (identifier) @call.name)))
       (object_creation_expression type: (identifier) @call.name)
     `,
     inherits: `
@@ -869,8 +874,13 @@ async function processNextBatch() {
     }
 
     if (indexOptions.prAnalysis) {
-      const language = await getLanguageForFile(f.path);
-      const key = getLanguageQueryKey(f.path);
+      // .h is shared by C and C++. Select the grammar before parsing, while
+      // keeping the original path for diffs, includes and GitHub links.
+      const cppHeader = /\.h$/i.test(f.path) &&
+        /^[ \t]*(?:template\s*<|(?:inline\s+)?namespace\b|class\s+\w+|using\s+\w+\s*=|std::)/m.test(f.content);
+      const grammarPath = cppHeader ? f.path + "pp" : f.path;
+      const language = await getLanguageForFile(grammarPath);
+      const key = getLanguageQueryKey(grammarPath);
       if (!language || !key) continue;
       const { definitions, calls } = getCompiledQueries(language, key);
       if (!definitions || !calls) continue;

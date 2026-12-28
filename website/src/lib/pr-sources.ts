@@ -172,23 +172,43 @@ export async function loadPRSources(
   const current = changes.filter(n => n.status !== "deleted" && PR_SOURCE.test(n.file));
   const result: PRSources = { head: [], base: [], partial: false, notes: [] };
   const note = (message: string) => { result.partial = true; result.notes.push(message); };
+  const unavailable = (paths: string[], revision: string) => {
+    const missing = [...new Set(paths)];
+    if (!missing.length) return;
+    const tests = missing.filter(path => isTest.test(path)).length;
+    const count = (n: number) => n === 1 ? "file" : "files";
+    note(`${missing.length} changed source ${count(missing.length)} unavailable at the ${revision}` +
+      (tests ? ` (${tests} test ${count(tests)}).` : "."));
+  };
   if (!changes.length) {
     note("No changed files matched the supported source languages.");
     return result;
   }
 
   progress("Loading repository source at " + commit.slice(0, 8));
+  const origin = headRepo && validRepo(headRepo) ? headRepo : repo;
+  const headEntry = (path: string, size: number): Entry =>
+    ({ path, size, bytes: () => raw(origin, commit, path, signal) });
   let entries: Entry[] = [];
   let limit = MAX_FILES;
   try {
     if (headSizeKB > 150 * 1024) throw new Error("Use a bounded source selection.");
     entries = await archive(repo, commit, signal);
     if (!entries.length) throw new Error("Empty source archive.");
+    // Git archives omit paths marked export-ignore, including entire test
+    // suites. Recover only missing PR files at the same head SHA. Rank them
+    // with the archive so changed files share the usual byte and file limits.
+    const present = new Set(entries.map(e => e.path));
+    const omitted = new Set(current.map(n => n.file).filter(path => !present.has(path)));
+    if (omitted.size) {
+      progress("Recovering changed sources and tests missing from the archive");
+      const extra = Array.from(omitted, path => headEntry(path, 0));
+      entries.push(...prioritize(extra, changes).slice(0, RAW_LIMIT));
+    }
   } catch {
     signal.throwIfAborted();
     progress("Finding related sources and tests");
     limit = RAW_LIMIT;
-    const origin = headRepo && validRepo(headRepo) ? headRepo : repo;
     const files = new Map<string, number>();
     try {
       const bytes = await read(`https://api.github.com/repos/${repo}/git/trees/${commit}?recursive=1`, signal, 16 * MiB);
@@ -202,7 +222,7 @@ export async function loadPRSources(
       note("Repository tree unavailable. Only changed files could be requested.");
     }
     for (const n of current) if (!files.has(n.file)) files.set(n.file, 0);
-    entries = Array.from(files, ([path, size]) => ({ path, size, bytes: () => raw(origin, commit, path, signal) }));
+    entries = Array.from(files, ([path, size]) => headEntry(path, size));
   }
 
   const ranked = prioritize(entries, changes);
@@ -230,7 +250,7 @@ export async function loadPRSources(
   }
   await collect(ranked, limit, head);
   if (head.size < ranked.length) note(`Read ${head.size} of ${ranked.length} eligible source files within browser limits.`);
-  if (current.some(n => !head.has(n.file))) note("Some changed sources were unavailable.");
+  unavailable(current.map(n => n.file).filter(path => !head.has(path)), "PR head");
   result.head = Array.from(head, ([path, content]) => ({ path, content }));
 
   const missing: string[] = [];
@@ -260,7 +280,7 @@ export async function loadPRSources(
       }
     } catch { signal.throwIfAborted(); }
   }
-  if (missing.some(path => !base.has(path))) note("Original definitions were unavailable for some changes.");
+  unavailable(missing.filter(path => !base.has(path)), "merge base");
   result.base = Array.from(base, ([path, content]) => ({ path, content }));
   signal.throwIfAborted();
   return result;
