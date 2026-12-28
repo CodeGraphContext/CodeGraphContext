@@ -64,6 +64,7 @@ class GraphBuilder:
         self.last_index_summary: Dict[str, Any] = {}
         self.parsers = {
             ".py": "python",
+            ".pyi": "python",
             ".ipynb": "python",
             ".js": "javascript",
             ".jsx": "javascript",

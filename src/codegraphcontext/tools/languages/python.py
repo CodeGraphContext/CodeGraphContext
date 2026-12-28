@@ -169,13 +169,19 @@ class PythonTreeSitterParser:
             root_node = tree.root_node
 
             functions = self._find_functions(root_node)
-            functions.extend(self._find_lambda_assignments(root_node, index_source))
+            is_stub = Path(path).suffix == ".pyi"
+            if not is_stub:
+                functions.extend(self._find_lambda_assignments(root_node, index_source))
             classes = self._find_classes(root_node)
             star_imports: set = set()
             imports = self._find_imports(root_node, star_imports)
-            function_calls = self._find_calls(root_node)
-            self._attach_module_context(functions, function_calls, root_node, index_source)
-            variables = self._find_variables(root_node)
+            if is_stub:
+                function_calls = []
+                variables = self._stub_aliases(root_node)
+            else:
+                function_calls = self._find_calls(root_node)
+                self._attach_module_context(functions, function_calls, root_node, index_source)
+                variables = self._find_variables(root_node)
 
             return {
                 "path": str(original_file_path), # Always return the original path
@@ -196,6 +202,43 @@ class PythonTreeSitterParser:
             if temp_py_file and temp_py_file.exists():
                 os.remove(temp_py_file)
                 info_logger(f"Removed temporary file: {temp_py_file}")
+
+    def _stub_aliases(self, root_node):
+        """Keep explicit and implicit type aliases in the existing Variable schema."""
+        aliases = []
+        query = "(assignment) @alias (type_alias_statement) @alias"
+        for node, _ in execute_query(self.language, query, root_node):
+            left = node.child_by_field_name("left")
+            right = node.child_by_field_name("right")
+            if not left or not right:
+                continue
+            if node.type == "type_alias_statement":
+                # PEP 695 wraps the name (and optional type parameters) in a type.
+                while left.type != "identifier" and left.named_children:
+                    left = left.named_children[0]
+            else:
+                annotation = node.child_by_field_name("type")
+                if annotation:
+                    if self._get_node_text(annotation).split(".")[-1] != "TypeAlias":
+                        continue
+                elif right.type not in {"identifier", "attribute", "subscript", "binary_operator"}:
+                    continue
+                elif right.type == "binary_operator" and self._get_node_text(right.child_by_field_name("operator")) != "|":
+                    continue
+            context, kind, _ = self._get_parent_context(node)
+            if left.type != "identifier" or kind == "function_definition":
+                continue
+            aliases.append({
+                "name": self._get_node_text(left),
+                "line_number": node.start_point[0] + 1,
+                "value": self._get_node_text(right),
+                "type": "TypeAlias",
+                "context": context,
+                "class_context": context,
+                "lang": self.language_name,
+                "is_dependency": False,
+            })
+        return aliases
 
     def _attach_module_context(self, functions, function_calls, root_node, index_source: bool = False):
         """Represent module-level executable code as Python's <module> frame."""
