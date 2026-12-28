@@ -350,3 +350,7 @@ Created and maintained by **Shashank Shekhar Singh**.
 - [GitHub](https://github.com/Shashankss1205) · [LinkedIn](https://www.linkedin.com/in/shashank-shekhar-singh-a67282228/) · [Email](mailto:shashankshekharsingh1205@gmail.com)
 - [Discord](https://discord.com/invite/dR4QY32uYQ) · [Issues](https://github.com/CodeGraphContext/CodeGraphContext/issues) · [Demo video](https://youtu.be/KYYSdxhg1xU)
 - [Roadmap](docs/docs/roadmap.md) · [MIT License](LICENSE)
+
+## Sponsors
+
+<a href="https://neon.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://neon.com/badges/open-source/sponsored-by-neon-dark.svg"><img src="https://neon.com/badges/open-source/sponsored-by-neon-light.svg" alt="Sponsored by Neon" height="32"></picture></a>
