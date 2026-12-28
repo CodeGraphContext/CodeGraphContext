@@ -82,7 +82,7 @@ export function explorerData(data: PRGraphData, impact: PRAnalysis): PRGraphData
     symbols.set(fn.id, {
       id: fn.id, name: fn.name, file: fn.file, type: "Function", line_number: fn.line,
       prZone: direct ? "direct" : directCaller ? "primary" : "secondary",
-      status: fn.status, val: direct ? 10 : 5,
+      status: fn.status, isTest: fn.isTest, val: direct ? 10 : 5,
     });
   }
   impact.changed.forEach(fn => include(fn));

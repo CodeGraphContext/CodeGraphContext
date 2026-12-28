@@ -10,7 +10,7 @@ async function load(name) {
   });
   return import('data:text/javascript;base64,' + Buffer.from(outputText).toString('base64'));
 }
-const { neighborhood, representative, sourceUrl, chain } = await load('pr-traces');
+const { diagramName, neighborhood, representative, sourceUrl, chain } = await load('pr-traces');
 const { reviewMarkdown } = await load('pr-report');
 const func = (id, extra = {}) => ({ id, name: id, file: 'src/a #.ts', line: 12, status: 'unchanged', revision: 'head', ...extra });
 const subject = func('target', { status: 'modified' });
@@ -24,6 +24,13 @@ const analysis = {
   addedEdges: [path.edges[0]], removedEdges: [], nearby: [],
 };
 const report = { meta: {repo:'org/project', prNumber: 2, commit:'a'.repeat(40)}, commit:'aaaaaaaa', github:'https://github.com/org/project/pull/2' };
+
+test('diagram labels preserve dots inside test names and expressions', () => {
+  const example = 'test(JSON.stringify(t.base) + " + " + JSON.stringify(t.input))';
+  assert.equal(diagramName(example), example);
+  assert.equal(diagramName('Session.send'), 'Session.send');
+  assert.equal(diagramName('RequestsTestCase.test_mixed_case_scheme_acceptable'), 'test_mixed_case_scheme_acceptable');
+});
 
 test('graph selects a changed test path, deduplicates repeated edges and keeps revision boundaries', () => {
   const active = representative(analysis);

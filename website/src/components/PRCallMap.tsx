@@ -2,7 +2,7 @@ import { forwardRef, useMemo } from "react";
 import { Network } from "lucide-react";
 import type { PRReport } from "../lib/pr-report";
 import type { ImpactEdge, ImpactFunction, ImpactPath, PRAnalysis } from "../lib/pr-impact-types";
-import { label, neighborhood, representative } from "../lib/pr-traces";
+import { diagramName, label, neighborhood, representative } from "../lib/pr-traces";
 
 const ink = {
   test: { line: "#56e4bc", bg: "#0e2b29", border: "#206755" },
@@ -38,7 +38,7 @@ export function PRCallMap({ analysis, path, focus, onFocus, print }: Props) {
   function node(fn: ImpactFunction, left: number, y: number, selected = false) {
     const paint = tone(fn);
     const file = fn.file.split("/").pop() + ":" + fn.line;
-    const name = fn.name.length > 25 && fn.name.includes(".") ? fn.name.split(".").pop() : fn.name;
+    const name = diagramName(fn.name);
     const boundary = Math.max(name.lastIndexOf("_", 23), name.lastIndexOf(" ", 23)) + 1;
     const split = boundary >= 10 && name.length - boundary <= 24 ? boundary : 24;
     const lines = name.length > 23 && /^[ -~]+$/.test(name)
