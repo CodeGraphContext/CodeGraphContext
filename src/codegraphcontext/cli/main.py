@@ -2089,15 +2089,15 @@ def delete(
 @app.command()
 def report(
     output: Optional[str] = typer.Option(None, "--output", "-o", help="Output file path. Defaults to CGC_REPORT.md in the current directory."),
-    java: bool = typer.Option(False, "--java", "-j", help="Include Spring/Maven Java sections."),
+    java: bool = typer.Option(False, "--java", "--spring", "-j", help="Include Spring/Maven Java sections."),
     repo: Optional[str] = typer.Option(None, "--repo", "-r", help="Repository root to scope the report to. Defaults to auto-detection from the current directory."),
     context: Optional[str] = typer.Option(None, "--context", "-c", help="Specific context to use"),
 ):
     """
     Generate a CGC_REPORT.md with god nodes, complexity, cross-module connections, and suggested queries.
 
-    Use --java to also include Spring endpoint tables, bean stereotype counts,
-    and Maven module dependency summaries.
+    Use --java or --spring to include Spring endpoints, bean counts, transaction
+    boundaries, injected dependencies and Maven modules for the selected repository.
 
     Examples:
         cgc report
@@ -2121,7 +2121,7 @@ def report(
         console.print(f"[green]✓[/green] Report written to [bold]{output_path}[/bold]")
         # Print a short preview (first ~40 lines)
         preview_lines = report_text.splitlines()[:40]
-        console.print("\n".join(preview_lines))
+        console.print("\n".join(preview_lines), markup=False)
         if len(report_text.splitlines()) > 40:
             console.print(f"[dim]... ({len(report_text.splitlines())} lines total, see {output_path})[/dim]")
     except Exception as exc:
