@@ -8,8 +8,10 @@ import {
     getClientIp,
     isAllowedOrigin,
     isAuthorizedRequest,
+    isValidEmail,
     markRepoJobActive,
     normalizeRepoKey,
+    parseGitHubRepoUrl,
     setRepoCooldown,
 } from './lib/security.js';
 
@@ -54,28 +56,27 @@ export default async function handler(req: any, res: any) {
         });
     }
 
-    const rawRepoUrl = req.body.repoUrl;
-    const repoUrl = rawRepoUrl ? rawRepoUrl.trim() : rawRepoUrl;
-    const email = req.body.email ? req.body.email.trim() : '';
+    const { repoUrl, email: rawEmail } = req.body ?? {};
 
     // Validate input
     if (!repoUrl) {
         return res.status(400).json({ error: 'Repository URL is required' });
     }
 
-    // Validate GitHub URL format
-    // Allow optional trailing slash and .git extension
-    const githubUrlPattern = /^https?:\/\/(www\.)?github\.com\/([^\/]+)\/([^\/]+)(\.git)?\/?$/;
-    const match = repoUrl.match(githubUrlPattern);
-
-    if (!match) {
+    // Surrounding whitespace from a paste is fine; everything else must match exactly
+    const repository = parseGitHubRepoUrl(typeof repoUrl === 'string' ? repoUrl.trim() : repoUrl);
+    if (!repository) {
         return res.status(400).json({
             error: 'Invalid GitHub URL format. Expected: https://github.com/owner/repo'
         });
     }
 
-    const owner = match[2];
-    const repo = match[3].replace('.git', '');
+    const email = typeof rawEmail === 'string' ? rawEmail.trim() : (rawEmail ?? '');
+    if (email !== '' && !isValidEmail(email)) {
+        return res.status(400).json({ error: 'Invalid email address' });
+    }
+
+    const { owner, repo } = repository;
     const normalizedRepo = normalizeRepoKey(owner, repo);
 
     // Avoid duplicate or abusive triggers for the same repository
@@ -162,7 +163,7 @@ export default async function handler(req: any, res: any) {
                 body: JSON.stringify({
                     ref: 'main',
                     inputs: {
-                        repo_url: repoUrl,
+                        repo_url: repository.url,
                         repo_owner: owner,
                         repo_name: repo,
                         email: email

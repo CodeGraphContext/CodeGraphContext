@@ -1,0 +1,143 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { beforeEach, test } from 'node:test';
+import ts from 'typescript';
+import {
+  __resetSecurityStateForTests, isValidEmail, parseGitHubRepoUrl,
+} from '../api/lib/security.js';
+
+const source = await readFile(new URL('../api/trigger-bundle.ts', import.meta.url), 'utf8');
+const { outputText } = ts.transpileModule(source, {
+  compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 },
+});
+const securityUrl = new URL('../api/lib/security.js', import.meta.url).href;
+const { default: handler } = await import(
+  `data:text/javascript;base64,${Buffer.from(outputText.replace('./lib/security.js', securityUrl)).toString('base64')}`
+);
+
+const VALID_URLS = [
+  ['https://github.com/psf/requests', 'psf', 'requests'],
+  ['https://github.com/psf/requests/', 'psf', 'requests'],
+  ['https://github.com/psf/requests.git', 'psf', 'requests'],
+  ['https://github.com/psf/requests.git/', 'psf', 'requests'],
+  ['http://www.github.com/psf/requests', 'psf', 'requests'],
+  ['https://github.com/Org-1/foo_bar.js', 'Org-1', 'foo_bar.js'],
+  // `.git` is only a suffix when it ends the name
+  ['https://github.com/octocat/octocat.github.io', 'octocat', 'octocat.github.io'],
+  ['https://github.com/octocat/.github', 'octocat', '.github'],
+];
+
+const INVALID_URLS = [
+  // fragments and query strings
+  'https://github.com/o/r#readme', 'https://github.com/o/r#$(id)', 'https://github.com/o/r?tab=readme',
+  'https://github.com/o/r?x=`id`', 'https://github.com/o/r/#', 'https://github.com/o#x/r',
+  // whitespace and newlines
+  'https://github.com/o/r r', 'https://github.com/o /r', 'https://github.com/o/r\tx',
+  'https://github.com/o/r\nx', 'https://github.com/o/r\r\nx=y', 'https://github.com/o/r\u2028x', 'https://github.com/o/r\0',
+  // shell syntax
+  'https://github.com/o/$(id)', 'https://github.com/$(id)/r', 'https://github.com/o/`id`', 'https://github.com/o/r`id`',
+  'https://github.com/o/${HOME}', 'https://github.com/o/$HOME', 'https://github.com/o/r";id;"', "https://github.com/o/r'",
+  'https://github.com/o/r;id', 'https://github.com/o/r|id', 'https://github.com/o/r&id', 'https://github.com/o/r>x', 'https://github.com/o/r\\',
+  // anything that is not exactly owner/repo on github.com
+  'https://github.com/o', 'https://github.com/o/', 'https://github.com/o/r/tree/main', 'https://github.com/o/r//',
+  'https://github.com//r', 'https://github.com/o/..', 'https://github.com/o/.', 'https://github.com/o/.git', 'https://github.com/o/r.git.git',
+  'https://github.com/-o/r', 'https://github.com/o_x/r', 'https://github.com/o/r%20x', 'https://github.com/ö/r',
+  `https://github.com/${'o'.repeat(40)}/r`, `https://github.com/o/${'r'.repeat(101)}`,
+  'https://github.com.example/o/r', 'https://user@github.com/o/r', 'https://gitlab.com/o/r', 'xhttps://github.com/o/r',
+  'github.com/o/r', 'git@github.com:o/r.git', 'javascript:https://github.com/o/r',
+];
+
+const INVALID_EMAILS = [
+  'a', 'a@b', '@b.co', 'a@.co', 'a@b.co,c@d.co', 'a@b.co c@d.co', 'a@b.co\nBcc: c@d.co', 'Name <a@b.co>',
+  '$(id)@b.co', '`id`@b.co', 'a@$(id).co', '"a"@b.co', 'a@b.co#x', '-a@b.co', `${'a'.repeat(65)}@b.co`,
+  { toString: () => 'a@b.co' }, ['a@b.co'], 1, true,
+];
+
+beforeEach(() => {
+  __resetSecurityStateForTests();
+  process.env.GITHUB_TOKEN = 'test-token';
+  for (const name of ['GITHUB_REPOSITORY', 'BUNDLE_TRIGGER_API_KEY', 'BUNDLE_TRIGGER_ALLOWED_ORIGINS', 'HF_REGISTRY_REPO']) {
+    delete process.env[name];
+  }
+});
+
+/** Runs the handler with every outgoing request mocked; nothing reaches the network. */
+async function post(t, body) {
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (url, init = {}) => {
+    requests.push({ url: String(url), method: init.method ?? 'GET', body: init.body });
+    if (init.method === 'POST') return new Response(null, { status: 204 });
+    if (String(url).includes('/runs?')) return Response.json({ workflow_runs: [{ id: 7, html_url: 'https://example.invalid/7' }] });
+    if (String(url).includes('huggingface.co')) return new Response('', { status: 404 });
+    return Response.json({ size: 1024 });
+  });
+  t.mock.method(globalThis, 'setTimeout', (callback) => { callback(); });
+  t.mock.method(console, 'log', () => {});
+  const res = {
+    headers: {},
+    setHeader(name, value) { this.headers[name] = value; },
+    status(code) { this.statusCode = code; return this; },
+    json(payload) { this.payload = payload; return this; },
+  };
+  // A fresh address per call keeps the per-IP rate limit out of the way
+  const headers = { 'content-type': 'application/json', 'x-forwarded-for': `test-${Math.random()}` };
+  await handler({ method: 'POST', headers, body }, res);
+  t.mock.restoreAll();
+  const dispatches = requests.filter(({ method }) => method === 'POST');
+  return { res, requests, inputs: dispatches.map(({ body: sent }) => JSON.parse(sent).inputs) };
+}
+
+test('parses repository URLs and rebuilds a canonical one', () => {
+  for (const [url, owner, repo] of VALID_URLS) {
+    assert.deepEqual(parseGitHubRepoUrl(url), { owner, repo, url: `https://github.com/${owner}/${repo}` }, url);
+  }
+});
+
+test('rejects everything that is not exactly a repository URL', () => {
+  const surrounded = [' https://github.com/o/r', 'https://github.com/o/r ', 'https://github.com/o/r\n', '\nhttps://github.com/o/r'];
+  for (const url of [...INVALID_URLS, ...surrounded, '', null, undefined, 1, {}, ['https://github.com/o/r']]) {
+    assert.equal(parseGitHubRepoUrl(url), null, JSON.stringify(url));
+  }
+});
+
+test('accepts one plain email address only', () => {
+  for (const email of ['a@b.co', 'first.last+tag@mail.example.org', 'x_y%z@a-b.example']) {
+    assert.equal(isValidEmail(email), true, email);
+  }
+  for (const email of [...INVALID_EMAILS, '', `a@${'b'.repeat(63)}.${'c'.repeat(63)}.${'d'.repeat(63)}.${'e'.repeat(63)}.co`]) {
+    assert.equal(isValidEmail(email), false, JSON.stringify(email));
+  }
+});
+
+test('answers 400 to invalid input without any outgoing request', async (t) => {
+  const bodies = [
+    undefined, {}, { repoUrl: 5 }, { repoUrl: ['https://github.com/o/r'] },
+    ...INVALID_URLS.filter((url) => url.trim() === url).map((repoUrl) => ({ repoUrl })),
+    ...INVALID_EMAILS.map((email) => ({ repoUrl: 'https://github.com/o/r', email })),
+  ];
+  for (const body of bodies) {
+    const { res, requests } = await post(t, body);
+    assert.equal(res.statusCode, 400, JSON.stringify(body));
+    assert.deepEqual(requests, [], JSON.stringify(body));
+  }
+});
+
+test('dispatches only the rebuilt URL and validated values', async (t) => {
+  for (const [url, owner, repo] of VALID_URLS) {
+    __resetSecurityStateForTests();
+    const { res, inputs } = await post(t, { repoUrl: ` ${url}\n`, email: ' a@b.co ' });
+    assert.equal(res.statusCode, 202, url);
+    assert.deepEqual(inputs, [{
+      repo_url: `https://github.com/${owner}/${repo}`, repo_owner: owner, repo_name: repo, email: 'a@b.co',
+    }], url);
+  }
+});
+
+test('treats a missing or empty email as no notification', async (t) => {
+  for (const email of [undefined, null, '', '  ']) {
+    __resetSecurityStateForTests();
+    const { res, inputs } = await post(t, { repoUrl: 'https://github.com/o/r', email });
+    assert.equal(res.statusCode, 202);
+    assert.equal(inputs[0].email, '');
+  }
+});

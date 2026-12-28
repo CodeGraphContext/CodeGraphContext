@@ -14,6 +14,7 @@ npm run dev
 npm run build
 npm run test:summary
 npm run test:pr
+npm run test:api
 ```
 
 Vite emits `dist/`. `scripts/sync_viz_dist.sh` at the repository root copies a built website into the Python package's visualization assets when preparing that bundle. See [updating docs and website](../docs/UPDATING_DOCS.md) for checks and deployment behavior.
