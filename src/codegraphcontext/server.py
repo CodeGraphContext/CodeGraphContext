@@ -424,11 +424,6 @@ class MCPServer:
     def find_code_tool(self, **args) -> Dict[str, Any]:
         return analysis_handlers.find_code(self.code_finder, **args)
 
-    def get_graph_schema_tool(self) -> Dict[str, Any]:
-        from .tools.graph_schema import get_graph_schema
-
-        return get_graph_schema()
-
     def list_indexed_repositories_tool(self, **args) -> Dict[str, Any]:
         return management_handlers.list_indexed_repositories(self.code_finder, **args)
 
@@ -480,6 +475,11 @@ class MCPServer:
     def search_registry_bundles_tool(self, **args) -> Dict[str, Any]:
         return management_handlers.search_registry_bundles(self.code_finder, **args)
     
+    def get_graph_schema_tool(self) -> Dict[str, Any]:
+        from .tools.graph_schema import get_graph_schema
+
+        return get_graph_schema()
+
     def get_repository_stats_tool(self, **args) -> Dict[str, Any]:
         return management_handlers.get_repository_stats(self.code_finder, **args)
 
