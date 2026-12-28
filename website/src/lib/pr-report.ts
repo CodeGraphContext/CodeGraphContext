@@ -100,12 +100,60 @@ export function createReport(data: PRGraphData) {
 
 export type PRReport = ReturnType<typeof createReport>;
 
+/** A finding follows the latest live revision. Never carry a stale finding ID. */
+export function findingUrl(url: string, id?: string) {
+  const parsed = new URL(url, "https://cgc.codes");
+  parsed.searchParams.delete("finding");
+  if (id) parsed.searchParams.set("finding", id);
+  return url.startsWith("/") ? parsed.pathname + parsed.search + parsed.hash : parsed.href;
+}
+
 // Keep untrusted file paths within a single inline code span in GitHub Markdown.
 // A fence longer than any run of backticks also protects pipes, links and @mentions.
 function literal(path: string) {
   const clean = path.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ");
   const fence = "`".repeat(1 + Math.max(0, ...(clean.match(/`+/g) ?? []).map(run => run.length)));
   return `${fence} ${clean} ${fence}`;
+}
+
+const heading = { regression: "Potential regression", test: "Test to add", question: "Review question" };
+
+// Do not let a user-controlled title, path or symbol trigger a GitHub mention,
+// close a Markdown link, or consume the comment budget.
+function bounded(value: string, size: number) {
+  return value.length > size ? value.slice(0, size - 1) + "…" : value;
+}
+
+function prose(value: string, size: number) {
+  const clean = bounded(value, size).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ");
+  return clean.replace(/[\\`*_{}[\]()<>#+!|~@&]/g, "\\$&");
+}
+
+function findingMarkdown(report: PRReport, url: string, impact: PRAnalysis) {
+  const findings = impact.findings?.filter(f => f.path.edges.length) ?? [];
+  if (!findings.length) return [];
+  const lines = ["", "**Review findings**", ""];
+  for (const finding of findings.slice(0, 8)) {
+    const { path, kind, line } = finding;
+    const target = path.edges[path.edges.length - 1].to;
+    const before = path.revision === "base";
+    const sha = before ? impact.baseCommit : report.meta.commit;
+    const source = target.file.split("/").map(encodeURIComponent).join("/").replace(/\(/g, "%28").replace(/\)/g, "%29");
+    const atLine = sha && source.length <= 1500;
+    const href = atLine ? `https://github.com/${report.meta.repo}/blob/${sha}/${source}#L${line}` : report.github + "/files";
+    const steps = [path.edges[0].from, ...path.edges.map(e => e.to)];
+    const chain = steps.map(fn => bounded(fn.name, 90)).join(" → ");
+    const revision = before ? "before PR" : "PR head";
+    const inferred = path.edges.some(e => e.inferred) ? ", includes inferred calls" : "";
+    lines.push(
+      `- **[${heading[kind]}](${findingUrl(url, finding.id)})** · ${prose(finding.title, 180)}  `,
+      `  ${prose(finding.detail, 500)}  `,
+      `  ${literal(chain)} (${revision}${inferred})  `,
+      `  [${atLine ? "Source" : "PR diff"}](${href}) · ${literal(bounded(target.file, 200) + ":" + line)}`,
+    );
+  }
+  if (findings.length > 8) lines.push("", `[View all ${findings.length} findings](${findingUrl(url)})`);
+  return lines;
 }
 
 export function reviewMarkdown(report: PRReport, url: string, impact?: PRAnalysis) {
@@ -117,7 +165,9 @@ export function reviewMarkdown(report: PRReport, url: string, impact?: PRAnalysi
       `**${changed.length} changed functions** · ${callers.length} unchanged callers · ${tests.length} linked tests`,
       `CGC indexed ${impact.filesIndexed} files at ${literal(commit)}. ${impact.partial ? "Partial analysis. " : ""}Static paths only. Tests were not run.`,
     ];
-    if (paths.length) {
+    const evidence = findingMarkdown(report, url, impact);
+    if (evidence.length) lines.push(...evidence);
+    else if (paths.length) {
       lines.push("", "**Call paths**", "");
       const examples = [paths[0], paths.find(p => !p.edges[0].from.isTest)].filter(Boolean);
       for (const path of new Set(examples)) {

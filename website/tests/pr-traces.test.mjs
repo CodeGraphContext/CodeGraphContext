@@ -11,7 +11,7 @@ async function load(name) {
   return import('data:text/javascript;base64,' + Buffer.from(outputText).toString('base64'));
 }
 const { diagramName, neighborhood, representative, sourceUrl, chain } = await load('pr-traces');
-const { reviewMarkdown } = await load('pr-report');
+const { findingUrl, reviewMarkdown } = await load('pr-report');
 const func = (id, extra = {}) => ({ id, name: id, file: 'src/a #.ts', line: 12, status: 'unchanged', revision: 'head', ...extra });
 const subject = func('target', { status: 'modified' });
 const hub = func('entry');
@@ -56,4 +56,38 @@ test('share Markdown identifies inferred and partial static results and never cl
   assert.match(body,/Partial analysis/);
   assert.match(body,/Tests were not run/);
   assert.match(body,/1 added · 0 removed/);
+});
+
+test('every finding links to its own evidence chain, exact source line and revision', () => {
+  const url = 'https://cgc.codes/pr-reviewer/org/project/pull/2?live=1&finding=stale';
+  const edit = { id:'risk', title:'Review returned values', detail:'Check callers.', kind:'regression', line:29, path };
+  const checked = { ...edit, id:'add test', title:'Preserve case', kind:'test', path:direct };
+  const base = { revision:'base', edges:[edge(func('before', {revision:'base'}), {...subject,revision:'base'})] };
+  const ask = { ...edit, id:'ask', kind:'question', path:base };
+  const data = {...analysis, paths:[path,direct],findings:[edit,checked,ask]};
+  const body = reviewMarkdown(report,url,data);
+  assert.ok(body.includes('[Potential regression](' + findingUrl(url,'risk') + ')'));
+  assert.match(body,/Test to add\].*live=1&finding=add\+test/);
+  assert.match(body,/Review question\].*live=1&finding=ask/);
+  assert.match(body,/test_one → entry → target.*PR head, includes inferred calls/);
+  assert.match(body,/entry → target.*\(PR head\)/);
+  assert.match(body,/before → target.*before PR/);
+  assert.ok(body.includes('[Source](https://github.com/org/project/blob/'+report.meta.commit+'/src/a%20%23.ts#L29)'));
+  assert.ok(body.includes('[PR diff]('+report.github+'/files)'));
+  assert.ok(reviewMarkdown(report,url,{...data,baseCommit:'b'.repeat(40)}).includes('b'.repeat(40)+'/src/a%20%23.ts#L29'));
+  assert.equal(findingUrl('/pr-reviewer?live=1&finding=stale'),'/pr-reviewer?live=1');
+});
+
+test('finding copy bounds output and protects Markdown from symbols, paths and source text', () => {
+  const weird = func('weird`\n@owner', {file:'src/test )](evil).js'});
+  const risk = {id:'a)b', kind:'regression', title:'[example](https://example.com)\n@user\u202e',
+    detail:'x'.repeat(30000), snippet:'sensitive-source', line:25, path:{revision:'head',edges:[edge(spec,weird)]}};
+  const body=reviewMarkdown(report,'https://cgc.codes/pr-reviewer?live=1',{...analysis,findings:Array(50).fill(risk)});
+  assert.doesNotMatch(body,/^@user|\u202e|sensitive-source|\[example\]\(/m);
+  assert.ok(body.includes('` src/test )](evil).js:25 `'));
+  assert.ok(body.includes('`` test_one → weird` @owner ``'));
+  assert.match(body,/finding=a%29b/);
+  assert.match(body,/%29%5D%28evil%29.js#L25/);
+  assert.ok(body.length<15000);
+  assert.match(body,/View all 50 findings/);
 });

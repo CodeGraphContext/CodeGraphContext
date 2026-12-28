@@ -1,6 +1,10 @@
 import type { ImpactEdge, ImpactFunction, ImpactPath, PRAnalysis } from "./pr-impact-types";
 import type { PRReport } from "./pr-report";
 
+export const findingLabels = {
+  regression: "Potential regression", test: "Test to add", question: "Review question",
+} as const;
+
 export const endOf = (path: ImpactPath) => path.edges[path.edges.length - 1].to;
 export const startOf = (path: ImpactPath) => path.edges[0].from;
 export const chain = (path: ImpactPath) => [startOf(path), ...path.edges.map(e => e.to)];

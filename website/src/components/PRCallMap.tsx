@@ -1,8 +1,8 @@
 import { forwardRef, useMemo } from "react";
 import { Network } from "lucide-react";
 import type { PRReport } from "../lib/pr-report";
-import type { ImpactEdge, ImpactFunction, ImpactPath, PRAnalysis } from "../lib/pr-impact-types";
-import { diagramName, label, neighborhood, representative } from "../lib/pr-traces";
+import type { ImpactEdge, ImpactFunction, ImpactPath, PRAnalysis, ReviewFinding } from "../lib/pr-impact-types";
+import { chain, diagramName, endOf, label, neighborhood, representative } from "../lib/pr-traces";
 
 const ink = {
   test: { line: "#56e4bc", bg: "#0e2b29", border: "#206755" },
@@ -87,7 +87,119 @@ export function PRCallMap({ analysis, path, focus, onFocus, print }: Props) {
   </svg>;
 }
 
-export const PRImpactCard = forwardRef<SVGSVGElement, {report: PRReport; analysis: PRAnalysis}>(({report, analysis}, ref) => {
+const variants = {
+  regression: { text: "Potential regression", color: "#ffb18b" },
+  test: { text: "Test to add", color: "#56e4bc" },
+  question: { text: "Review question", color: "#baa9ff" },
+};
+
+// Reserve extra width for wide and non-Latin glyphs. Keep each export self-contained.
+function wrap(value: string, width: number, limit: number) {
+  const lines = [""];
+  let used = 0;
+  for (const ch of value.replace(/[\p{Cc}\p{Cf}]/gu, " ").replace(/\s+/g, " ").trim()) {
+    const cost = /[^ -~]/.test(ch) ? 1.05 : /[WM@%]/.test(ch) ? 1 : /[il., ']/.test(ch) ? .37 : /[A-Z]/.test(ch) ? .82 : .66;
+    if (used + cost > width) {
+      const last = lines.length - 1;
+      if (lines.length === limit) {
+        lines[last] = lines[last].trimEnd() + "…";
+        break;
+      }
+      const split = lines[last].lastIndexOf(" ");
+      let carry = "";
+      if (ch !== " " && split > lines[last].length * .6) {
+        carry = lines[last].slice(split + 1);
+        lines[last] = lines[last].slice(0, split);
+      }
+      lines.push(carry);
+      used = carry.length * .82;
+      if (ch === " ") continue;
+    }
+    lines[lines.length - 1] += ch;
+    used += cost;
+  }
+  return lines;
+}
+
+/** Use only the actual evidence chain. A second row folds back for longer paths. */
+function FindingPath({ finding }: { finding: ReviewFinding }) {
+  const steps = chain(finding.path);
+  const twoRows = steps.length > 4;
+  const cols = twoRows ? Math.ceil(steps.length / 2) : steps.length;
+  const gap = cols > 4 ? 34 : 46;
+  const w = Math.min(460, (1112 - gap * (cols - 1)) / cols);
+  const x = (1200 - (cols * w + (cols - 1) * gap)) / 2;
+  const h = twoRows ? 98 : 128;
+  const chars = Math.floor((w - 28) / 10.7);
+  return <g fontFamily={mono}>
+    {steps.map((fn,i) => {
+      const lower = i >= cols;
+      const left = x + (lower ? 2 * cols - i - 1 : i) * (w + gap);
+      const top = twoRows ? (lower ? 449 : 319) : 367;
+      const edge = finding.path.edges[i];
+      const paint = tone(fn);
+      const filename = fn.file.split("/").pop();
+      const file = filename + ":" + (edge ? edge.line ?? fn.line : finding.line);
+      const name = fn.name.length <= chars * 2 ? fn.name : diagramName(fn.name);
+      const split = Math.max(name.lastIndexOf(".", chars - 1), name.lastIndexOf("_", chars - 1)) + 1;
+      const at = split > chars / 2 ? split : chars;
+      const lines = name.length > chars && /^[ -~]+$/.test(name)
+        ? [name.slice(0,at),fit(name.slice(at),chars)] : [fit(name,chars)];
+      const down = i === cols - 1;
+      const length = (down ? 32 : gap) - 8;
+      return <g key={i} transform={`translate(${left} ${top})`}>
+        {edge && <g transform={down ? `translate(${w/2} ${h+4}) rotate(90)` : lower
+          ? `translate(-4 ${h/2}) rotate(180)` : `translate(${w+4} ${h/2})`}>
+          <path d={`M0 0H${length-6}`} stroke="#9eb0cf" strokeWidth="2.6" strokeDasharray={edge.inferred ? "5 4" : undefined}/>
+          <path d={`M${length} 0l-10 -6v12z`} fill="#9eb0cf"/>
+        </g>}
+        <rect width={w} height={h} rx="12" fill={paint.bg} stroke={paint.border} strokeWidth="1.7"/>
+        <circle cx="19" cy="20" r="4.5" fill={paint.line}/>
+        <text x="32" y="25" fontFamily={sans} fontSize="15" fontWeight="bold" fill={paint.line}>{label(fn)}</text>
+        {lines.map((part,j) => <text key={j} x="14" y={h/2 + 6 + (j - (lines.length - 1)/2)*20}
+          fontSize="17" fontWeight="bold" fill="#f3f7ff">{part}</text>)}
+        <text x="14" y={h-12} fontSize="16" fill="#bdcadb">{fit(file,chars)}</text>
+      </g>;
+    })}
+  </g>;
+}
+
+function FindingContent({ finding, analysis }: { finding: ReviewFinding; analysis: PRAnalysis }) {
+  const variant = variants[finding.kind];
+  const { path } = finding;
+  const title = wrap(finding.title, 31, 2);
+  const detail = wrap(finding.detail, 52, title.length === 1 ? 3 : 2);
+  return <>
+    <path d="M44 78H1156" stroke="#324156" />
+    <circle cx="51" cy="112" r="6" fill={variant.color}/>
+    <text x="70" y="119" fontSize="21" fontWeight="bold" fill={variant.color}>{variant.text}</text>
+    <text x="1156" y="119" textAnchor="end" fontFamily={mono} fontSize="18" fill="#c2cde2">
+      {fit(endOf(path).file + ":" + finding.line, 65)}
+    </text>
+    {title.map((line,i) => <text key={i} x="44" y={166 + i*37} fontWeight="bold" fontSize="34" fill="#f4f7ff">{line}</text>)}
+    {detail.map((line,i) => <text key={i} x="44" y={166 + title.length*37 + i*27} fontSize="21" fill="#d0daec">{line}</text>)}
+    <rect x="32" y="278" width="1136" height="280" fill="url(#call-grid)"/>
+    <text x="44" y="301" fontSize="17" fontWeight="bold" fill="#b7c6de">
+      Call path · {path.revision === "base" ? "Before PR" : "PR head"}
+    </text>
+    <text x="1156" y="301" textAnchor="end" fontSize="17" fill="#b7c6de">
+      {path.edges.some(edge => edge.inferred) ? "Dashed arrows indicate inferred calls" : "Static calls"}
+    </text>
+    <FindingPath finding={finding}/>
+    <text x="44" y="582" fontSize="18" fill="#bfcee4">
+      {analysis.changed.length} changed functions · {analysis.callers.length} unchanged callers · {analysis.tests.length} linked tests
+    </text>
+  </>;
+}
+
+interface CardProps {
+  report: PRReport;
+  analysis: PRAnalysis;
+  /** Omit for the first finding or pass null to export the overview. */
+  selected?: ReviewFinding | null;
+}
+
+export const PRImpactCard = forwardRef<SVGSVGElement, CardProps>(({report, analysis, selected = analysis.findings?.[0]}, ref) => {
   const path = representative(analysis);
   const graph = neighborhood(analysis,path);
   const title = Array.from(report.meta.prTitle.replace(/[\p{Cc}\p{Cf}]/gu, " "));
@@ -106,6 +218,7 @@ export const PRImpactCard = forwardRef<SVGSVGElement, {report: PRReport; analysi
     <Network x="44" y="31" size={28} color="#c0afff"/>
     <text x="84" y="54" fontWeight="bold" fontSize="22" fill="#f2eeff">CodeGraphContext</text>
     <text x="1154" y="54" fontSize="19" fontFamily={mono} fill="#c1b5ef" textAnchor="end">{fit(report.meta.repo,54)} #{report.meta.prNumber}</text>
+    {selected?.path.edges.length ? <FindingContent finding={selected} analysis={analysis}/> : <>
     <text x="44" y="110" fontSize="30" fontWeight="bold" fill="#f4f7ff">{title.length > limit ? title.slice(0,limit).join("") + "…" : title.join("")}</text>
     <text x="44" y="158" fontSize="21" fontWeight="600">
       <tspan fill={ink.changed.line}>{analysis.changed.length} changed functions</tspan>
@@ -118,6 +231,7 @@ export const PRImpactCard = forwardRef<SVGSVGElement, {report: PRReport; analysi
       {path ? "Static call graph · " + (path.revision === "base" ? "before this PR" : "PR head") : "No upstream path found for this change"}
       {inferred && " · Dashed arrows indicate inferred calls"}
     </text>
+    </>}
     <path d="M44 602H1156" stroke="#324156" />
     <text x="44" y="646" fontSize="18" fontFamily={mono} fill="#cbbcff">cgc.codes  /  {report.commit}</text>
     <text x="1156" y="646" fontSize="18" textAnchor="end" fill="#b7c1d6">

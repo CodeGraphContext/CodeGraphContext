@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
-  ArrowRight, ArrowUpRight, Check, ChevronRight, Copy, Download, FileCode2, Files,
+  ArrowRight, ArrowUpRight, Check, ListChecks, ChevronRight, Copy, Download, FileCode2, Files,
   GitBranch, GitCommitHorizontal, Github, GitPullRequest, Link2, List, Network,
   Search, Share2, Workflow,
 } from "lucide-react";
@@ -10,9 +10,11 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } 
 import { usePRAnalysis } from "../hooks/usePRAnalysis";
 import { PRImpactView } from "./PRImpactView";
 import { PRImpactCard } from "./PRCallMap";
-import type { PRAnalysis } from "../lib/pr-impact-types";
+import { PRFindings } from "./PRFindings";
+import { findingLabels } from "../lib/pr-traces";
+import type { PRAnalysis, ReviewFinding, ImpactPath } from "../lib/pr-impact-types";
 import { PRChangeMap, PRShareCard } from "./PRChangeMap";
-import { MAP_LIMIT, createReport, renderCardPng, reviewMarkdown, type ReportFile, type PRReport } from "../lib/pr-report";
+import { MAP_LIMIT, createReport, findingUrl, renderCardPng, reviewMarkdown, type ReportFile, type PRReport } from "../lib/pr-report";
 import type { PRGraphData } from "../lib/pr-mock-data";
 
 const button = "inline-flex shrink-0 items-center justify-center gap-2 rounded-lg px-3.5 py-2 text-sm font-semibold transition-colors";
@@ -20,12 +22,16 @@ const secondary = `${button} border border-white/15 bg-white/[0.03] hover:bg-whi
 const primary = `${button} border border-violet-400/50 bg-violet-600 text-white hover:bg-violet-500`;
 const modal = "max-h-[94dvh] w-[94vw] overflow-auto rounded-xl border-white/15 bg-[#101520] text-slate-100";
 
-function ShareReport({ report, analysis }: { report: PRReport; analysis?: PRAnalysis }) {
+function ShareReport({ report, analysis, selected }: { report: PRReport; analysis?: PRAnalysis; selected?: ReviewFinding }) {
   const card = useRef<SVGSVGElement>(null);
   const [copied, setCopied] = useState("");
   const [fallback, setFallback] = useState("");
   const [saving, setSaving] = useState(false);
-  const url = new URL(report.route, window.location.origin).href;
+  const [choice, setChoice] = useState("");
+  const base = new URL(report.route, window.location.origin);
+  const entries = analysis?.findings ?? [];
+  const picked = entries.find(f => f.id === choice);
+  const url = picked ? findingUrl(base.href, picked.id) : base.href + (entries.length ? "&view=impact" : "");
 
   async function copy(value: string, kind: string) {
     try {
@@ -44,7 +50,7 @@ function ShareReport({ report, analysis }: { report: PRReport; analysis?: PRAnal
       const png = await renderCardPng(card.current);
       const a = document.createElement("a");
       a.href = URL.createObjectURL(png);
-      a.download = `${report.meta.repo.replace("/", "-")}-pr-${report.meta.prNumber}-${report.commit}.png`;
+      a.download = `${report.meta.repo.replace("/", "-")}-pr-${report.meta.prNumber}-${report.commit}${picked ? "-" + picked.id : ""}.png`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 15000);
     } catch {
@@ -55,19 +61,31 @@ function ShareReport({ report, analysis }: { report: PRReport; analysis?: PRAnal
   }
 
   return (
-    <Dialog onOpenChange={() => { setCopied(""); setFallback(""); }}>
+    <Dialog onOpenChange={open => {
+      if (open) setChoice(selected?.id ?? "");
+      setCopied(""); setFallback("");
+    }}>
       <DialogTrigger className={primary}><Share2 size={16} /> Share report</DialogTrigger>
       <DialogContent className={`${modal} max-w-3xl`}>
-        <DialogTitle>{analysis ? "Share the blast radius" : "Share this change map"}</DialogTitle>
+        <DialogTitle>{entries.length ? "Share your review" : analysis ? "Share the blast radius" : "Share this change map"}</DialogTitle>
         <DialogDescription className="text-slate-400">
-          Drop the PNG into a GitHub comment or paste the Markdown summary. Links open {report.meta.source === "github" ? "the latest PR" : "this saved example"}.
+          {entries.length ? "The PNG captures your selection. Markdown includes every finding and its call path. Links follow the latest PR." :
+            <>Drop the PNG into a GitHub comment or paste the Markdown summary. Links open {report.meta.source === "github" ? "the latest PR" : "this saved example"}.</>}
         </DialogDescription>
-        <div className="overflow-hidden rounded-lg border border-white/10">{analysis ? <PRImpactCard ref={card} report={report} analysis={analysis}/> : <PRShareCard ref={card} report={report} />}</div>
+        {!!entries.length && <label className="flex min-w-0 flex-wrap items-center gap-2 text-sm font-medium">
+          PNG and link
+          <select className="min-w-0 flex-1 basis-60 rounded-lg border border-white/15 bg-[#0b111d] p-2 text-sm"
+            aria-label="PNG and link" value={choice} onChange={e => {setChoice(e.target.value);setCopied("");setFallback("");}}>
+            <option value="">Blast radius overview</option>
+            {entries.map(f => <option key={f.id} value={f.id}>{findingLabels[f.kind]} · {f.title}</option>)}
+          </select>
+        </label>}
+        <div className="min-w-0 overflow-hidden rounded-lg border border-white/10">{analysis ? <PRImpactCard ref={card} report={report} analysis={analysis} selected={picked ?? null}/> : <PRShareCard ref={card} report={report} />}</div>
         <div className="flex flex-wrap gap-2" aria-live="polite">
           <button className={secondary} onClick={() => copy(url, "link")}>
             {copied === "link" ? <Check size={16} /> : <Link2 size={16} />} {copied === "link" ? "Link copied" : "Copy link"}
           </button>
-          <button className={secondary} onClick={() => copy(reviewMarkdown(report, url, analysis), "markdown")}>
+          <button className={secondary} onClick={() => copy(reviewMarkdown(report, base.href, analysis), "markdown")}>
             {copied === "markdown" ? <Check size={16} /> : <Copy size={16} />} {copied === "markdown" ? "Markdown copied" : "Copy Markdown"}
           </button>
           <button className={`${primary} sm:ml-auto`} disabled={saving} onClick={download}>
@@ -167,8 +185,22 @@ export default function PRReportView({ data, onExplore }: { data: PRGraphData; o
   const { meta, files } = report;
   const live = meta.source === "github";
   const state = usePRAnalysis(data);
-  const [showFiles, setShowFiles] = useState(!live);
+  const query = new URLSearchParams(window.location.search);
+  const [view, setView] = useState<"review" | "impact" | "files">(
+    !live ? "files" : query.get("view") === "impact" ? "impact" : "review"
+  );
+  const [selection, setSelection] = useState(query.get("finding") ?? "");
+  const [focusPath, setFocusPath] = useState<ImpactPath>();
   const impact = state.analysis;
+  const entries = impact?.findings ?? [];
+  const finding = entries.find(f => f.id === selection) ?? entries[0];
+  const stale = !!selection && !!impact && selection !== finding?.id;
+  const showFiles = view === "files";
+  const review = view === "review" && !!finding;
+  function openImpact(path?: ImpactPath) {
+    setFocusPath(path);
+    setView("impact");
+  }
   async function exploreCalls() {
     const { explorerData } = await import("../lib/pr-analysis");
     if (impact) onExplore(explorerData(data, impact));
@@ -200,7 +232,7 @@ export default function PRReportView({ data, onExplore }: { data: PRGraphData; o
         <h1 className="min-w-0 flex-1 basis-96 break-words text-2xl font-semibold leading-tight tracking-tight text-white lg:text-3xl">{meta.prTitle}</h1>
         <div className="flex flex-wrap gap-2">
           <a className={secondary} href={report.github} target="_blank" rel="noreferrer"><Github size={16} /> GitHub <ArrowUpRight size={14} /></a>
-          {!!files.length && <ShareReport report={report} analysis={!showFiles && impact?.changed.length ? impact : undefined} />}
+          {!!files.length && <ShareReport report={report} analysis={!showFiles && impact?.changed.length ? impact : undefined} selected={review ? finding : undefined} />}
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-slate-400">
@@ -218,15 +250,22 @@ export default function PRReportView({ data, onExplore }: { data: PRGraphData; o
         <span className="font-mono font-semibold text-rose-300">−{report.deletions.toLocaleString("en-US")}</span>
         {report.fromPatches && <span className="text-xs text-amber-200">Visible patches only</span>}
       </div>
-      {live && <div className="mb-4 flex items-center gap-5 border-b border-white/10 text-sm font-semibold">
-        <button className="flex items-center gap-2 border-b-2 border-transparent pb-3 text-slate-400 aria-pressed:border-violet-400 aria-pressed:text-violet-200" aria-pressed={!showFiles} onClick={() => setShowFiles(false)}>
-          <Network size={17}/>Blast radius
+      {live && <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-white/10 text-sm font-semibold sm:gap-x-6">
+        {!!entries.length && <button className="flex items-center gap-1.5 border-b-2 border-transparent pb-3 text-slate-400 aria-pressed:border-violet-400 aria-pressed:text-violet-200" aria-pressed={review} onClick={() => setView("review")}>
+          <ListChecks className="hidden sm:block" size={17}/>Findings <span className="rounded-md bg-violet-400/15 px-1.5 text-xs leading-5 text-violet-200">{entries.length}</span>
+        </button>}
+        <button className="flex items-center gap-2 border-b-2 border-transparent pb-3 text-slate-400 aria-pressed:border-violet-400 aria-pressed:text-violet-200" aria-pressed={!review && !showFiles} onClick={() => openImpact()}>
+          <Network className="hidden sm:block" size={17}/>Blast radius
         </button>
-        <button className="flex items-center gap-2 border-b-2 border-transparent pb-3 text-slate-400 aria-pressed:border-violet-400 aria-pressed:text-violet-200" aria-pressed={showFiles} onClick={() => setShowFiles(true)}>
-          <Files size={16}/>Files
+        <button className="flex items-center gap-2 border-b-2 border-transparent pb-3 text-slate-400 aria-pressed:border-violet-400 aria-pressed:text-violet-200" aria-pressed={showFiles} onClick={() => setView("files")}>
+          <Files className="hidden sm:block" size={16}/>Files
         </button>
       </div>}
-      {!showFiles ? <PRImpactView state={state} report={report} files={() => setShowFiles(true)} explore={exploreCalls} /> : current ? (
+      {stale && !showFiles && <p role="status" className="mb-3 text-sm text-amber-200">The linked finding is unavailable on this revision. Showing the latest analysis.</p>}
+      {!showFiles && impact && !entries.length && !stale && <p className="mb-3 text-sm text-slate-400">No review rule matched a traceable change in this index. Other risks may still exist.</p>}
+      {review ? <PRFindings report={report} analysis={impact} finding={finding}
+        onSelect={setSelection} inspect={() => openImpact(finding.path)} />
+        : !showFiles ? <PRImpactView state={state} report={report} files={() => setView("files")} explore={exploreCalls} initialPath={focusPath} /> : current ? (
         <div className="grid overflow-hidden rounded-2xl border border-white/[.13] bg-[#0d121d] lg:grid-cols-[minmax(0,1fr)_320px]">
           <div className="flex min-w-0 flex-col">
             <div className="flex items-center justify-between gap-2 border-b border-white/10 px-4 py-3 sm:px-5">
