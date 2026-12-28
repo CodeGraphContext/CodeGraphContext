@@ -2914,6 +2914,7 @@ def build_function_call_groups(
             return matches[0] if len(matches) == 1 else None
 
         for call in file_data.get("function_calls", []):
+            call_kind = call.get("call_kind") or "call"
             call_to_resolve = (
                 {**call, "package": caller_package}
                 if caller_package and not call.get("package")
@@ -2961,6 +2962,7 @@ def build_function_call_groups(
                     if callback_targets:
                         for target_fp, target_name, target_line in callback_targets:
                             resolved_calls.append({
+                                "call_kind": call_kind,
                                 "type": "function",
                                 "caller_name": enclosing_fn["name"],
                                 "caller_file_path": caller_file_path,
@@ -2980,6 +2982,7 @@ def build_function_call_groups(
                             })
                         continue
                     resolved_calls.append({
+                        "call_kind": call_kind,
                         "type": "parameter",
                         "caller_name": enclosing_fn["name"],
                         "caller_file_path": caller_file_path,
@@ -3108,6 +3111,7 @@ def build_function_call_groups(
                         if fn["name"] == caller_name:
                             continue
                         resolved_calls.append({
+                            "call_kind": call_kind,
                             "type": "function",
                             "caller_name": caller_name,
                             "caller_file_path": caller_file_path,
@@ -3158,6 +3162,7 @@ def build_function_call_groups(
                         caller_name, _, caller_line_number = context
                     if caller_name:
                         resolved_calls.append({
+                            "call_kind": call_kind,
                             "type": "function",
                             "caller_name": caller_name,
                             "caller_file_path": caller_file_path,
@@ -3272,6 +3277,7 @@ def build_function_call_groups(
                 called_name = resolved["called_name"]
                 resolved["called_label"] = file_symbol_labels.get(called_fp, {}).get(called_name, "Function")
 
+            resolved["call_kind"] = call_kind
             resolved_calls.append(resolved)
 
             if caller_lang == "java" and resolved.get("type") == "function":

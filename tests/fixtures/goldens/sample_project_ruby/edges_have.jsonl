@@ -87,9 +87,9 @@
 {"from": {"offset": 8, "table": 1}, "to": {"offset": 2, "table": 3}, "type": "CONTAINS", "properties": {}}
 {"from": {"offset": 9, "table": 1}, "to": {"offset": 3, "table": 3}, "type": "CONTAINS", "properties": {}}
 {"from": {"offset": 9, "table": 1}, "to": {"offset": 4, "table": 3}, "type": "CONTAINS", "properties": {}}
-{"from": {"offset": 5, "table": 1}, "to": {"offset": 0, "table": 3}, "type": "IMPORTS", "properties": {"line_number": 1, "alias": "", "full_import_name": "require_relative 'session'", "imported_name": "session"}}
-{"from": {"offset": 11, "table": 1}, "to": {"offset": 5, "table": 3}, "type": "IMPORTS", "properties": {"line_number": 2, "alias": "", "full_import_name": "require_relative '../class_example'", "imported_name": "../class_example"}}
-{"from": {"offset": 11, "table": 1}, "to": {"offset": 6, "table": 3}, "type": "IMPORTS", "properties": {"line_number": 1, "alias": "", "full_import_name": "require 'minitest/autorun'", "imported_name": "minitest/autorun"}}
+{"from": {"offset": 5, "table": 1}, "to": {"offset": 0, "table": 3}, "type": "IMPORTS", "properties": {"line_number": 1, "alias": "", "full_import_name": "require_relative 'session'", "imported_name": "session", "source": "require_relative 'session'", "kind": "import", "confidence_label": "EXTRACTED"}}
+{"from": {"offset": 11, "table": 1}, "to": {"offset": 5, "table": 3}, "type": "IMPORTS", "properties": {"line_number": 2, "alias": "", "full_import_name": "require_relative '../class_example'", "imported_name": "../class_example", "source": "require_relative '../class_example'", "kind": "import", "confidence_label": "EXTRACTED"}}
+{"from": {"offset": 11, "table": 1}, "to": {"offset": 6, "table": 3}, "type": "IMPORTS", "properties": {"line_number": 1, "alias": "", "full_import_name": "require 'minitest/autorun'", "imported_name": "minitest/autorun", "source": "require 'minitest/autorun'", "kind": "import", "confidence_label": "EXTRACTED"}}
 {"from": {"offset": 0, "table": 2}, "to": {"offset": 10, "table": 1}, "type": "CONTAINS", "properties": {}}
 {"from": {"offset": 0, "table": 2}, "to": {"offset": 11, "table": 1}, "type": "CONTAINS", "properties": {}}
 {"from": {"offset": 1, "table": 3}, "to": {"offset": 6, "table": 4}, "type": "CONTAINS", "properties": {}}

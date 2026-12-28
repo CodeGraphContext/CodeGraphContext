@@ -70,7 +70,7 @@ for reopening in range(2):
         for table in ("CALLS", "HEURISTIC_CALLS"):
             cols = {r["name"] for r in rows(session, f"CALL TABLE_INFO('{table}') RETURN *")}
             assert {"args_key", "confidence", "resolution_tier", "confidence_label",
-                    "source", "resolution_method", "called_name"} <= cols, (table, cols)
+                    "source", "resolution_method", "called_name", "call_kind"} <= cols, (table, cols)
         for table in ("INHERITS", "IMPLEMENTS"):
             assert "confidence_label" in {r["name"] for r in rows(session, f"CALL TABLE_INFO('{table}') RETURN *")}
         for table, binding in [("CALLS", ("File", "Object")),
@@ -91,13 +91,14 @@ for reopening in range(2):
             "line_number": 10, "full_call_name": "callee", "args": ["new"], "resolution_tier": 1}
     writer.write_function_call_groups(fn_to_fn=[call])
     writer.write_function_call_groups(fn_to_fn=[dict(call, line_number=11, resolution_tier=8)])
-    object_call = dict(call, called_name="Factory", called_line_number=3, line_number=12, full_call_name="Factory")
+    object_call = dict(call, call_kind="callable_reference", called_name="Factory", called_line_number=3, line_number=12, full_call_name="Factory")
     writer.write_function_call_groups(file_to_object=[object_call])
     writer.write_function_call_groups(file_to_object=[dict(object_call, resolution_tier=8, line_number=13)])
     with driver.session() as session:
         for table in ("CALLS", "HEURISTIC_CALLS"):
             assert rows(session, f"MATCH (:Function)-[r:{table}]->(:Function) WHERE r.args_key = '[\"new\"]' RETURN count(*) AS n") == [{"n": 1}], table
-            assert rows(session, f"MATCH (:File)-[:{table}]->(:Object) RETURN count(*) AS n") == [{"n": 1}], table
+            assert rows(session, f"MATCH (:File)-[r:{table}]->(:Object) RETURN r.call_kind AS kind") == [{"kind": "callable_reference"}], table
+            assert rows(session, f"MATCH (:Function)-[r:{table}]->(:Function) WHERE r.line_number >= 10 RETURN r.call_kind AS kind") == [{"kind": "call"}], table
         session.run("MATCH (e:Enum), (m:EnumMember) MERGE (e)-[:CONTAINS]->(m)")
         assert rows(session, "MATCH (:Enum)-[:CONTAINS]->(:EnumMember) RETURN count(*) AS n") == [{"n": 1}]
     manager.close_driver()

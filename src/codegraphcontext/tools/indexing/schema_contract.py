@@ -96,6 +96,9 @@ IMPORTS_MERGE_KEYS = ("line_number", "imported_name")
 IMPORTS_PROPERTIES = frozenset({
     "line_number",       # key
     "imported_name",     # key: the imported binding (`default`, `*`, a name, or the specifier)
+    "source",            # literal module specifier from the importer
+    "kind",              # parser classification, defaulting to import
+    "confidence_label",  # extraction provenance
     "alias",             # the local name ("" when none)
     "full_import_name",  # non-JS languages: the qualified name as written (`app.services.proxy_service`)
     "lang",              # the language of the import statement (a Vue/Svelte script block's)
