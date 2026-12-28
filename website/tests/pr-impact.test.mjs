@@ -142,3 +142,13 @@ test('does not mark a high fanout caller partial when there is a representative 
   assert.deepEqual(names(result.callers), ['sender']);
   assert.deepEqual(result.notes, []);
 });
+
+test('preserves independent call paths before and after a helper extraction', () => {
+  const base = graph([fn(1,'open','api.js'), fn(2,'run','run.js')], [call(2,1)]);
+  const head = graph([...base.nodes,fn(3,'helper','api.js',3)], [call(2,1),call(1,3,1)]);
+  const a = analyzeImpact(pr(change('api.js','@@ -1 +1,3 @@\n-old\n+new\n+\n+helper')),head,base);
+  const now = a.paths.find(p=>p.edges.length===2);
+  assert.deepEqual(sequence(now),['run','open','helper']);
+  assert.deepEqual(sequence({edges:now.previous}),['run','open']);
+  assert.ok(now.previous.every(e => e.from.revision === 'base' && e.to.revision === 'base'));
+});

@@ -1,0 +1,156 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import ts from "typescript";
+
+const code = await readFile(new URL("../src/lib/pr-test-map.ts", import.meta.url), "utf8");
+const { outputText } = ts.transpileModule(code, {
+  compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 },
+});
+const { buildTestMap } = await import("data:text/javascript;base64," + Buffer.from(outputText).toString("base64"));
+
+function fn(name, options = {}) {
+  return { name, id: name, file: name + ".py", line: 1, end: 10, revision: "head", isTest: false, status: "modified", ...options };
+}
+const handler = fn("execute");
+const edited = fn("test_execute", { isTest: true, status: "added" });
+const old = fn("test_existing", { isTest: true, status: "unchanged" });
+const deleted = fn("test_deleted", { isTest: true, status: "deleted", revision: "base" });
+const path = (from, to, inferred = false) => ({ edges: [{ from, to, line: 1, inferred }], revision: from.revision });
+
+function sample(changes, paths = [], modify = () => {}) {
+  const data = { nodes: [] };
+  const sources = { head: [], base: [] };
+  for (const [symbol, rows] of changes) {
+    const content = rows.join("\n");
+    sources.head.push({ path: symbol.file, content });
+    data.nodes.push({ type: "File", file: symbol.file, gitDiff: "@@ -0,0 +1," + rows.length + " @@\n+" + rows.join("\n+") });
+  }
+  modify(data, sources);
+  const report = { paths, changed: changes.map(([symbol]) => symbol) };
+  return buildTestMap(data, report, sources);
+}
+
+test("an edited test has one representative path, with unchanged and deleted tests reported separately", () => {
+  const direct = path(edited, handler);
+  const other = fn("other");
+  const paths = [path(edited, other, true), direct, path(old,handler), path(old,other), path(deleted,handler)];
+  const result = sample([[handler,["if item:"]], [other,[]], [edited,["run()", "assert result == 7"]], [deleted,[]]], paths);
+  assert.deepEqual(result.unchanged, [old]);
+  assert.deepEqual(result.removed, [deleted]);
+  assert.equal(result.edited.length, 1);
+  const row = result.edited[0];
+  assert.equal(row.kind, "path");
+  assert.equal(row.path, direct);
+  assert.equal(row.target,handler);
+  assert.equal(row.testLine,2);
+  assert.equal(row.assertion, "assert result == 7");
+  assert.doesNotMatch(row.reason,/inferred/);
+});
+
+test("keep inferred paths labeled and valid when the patch is missing", () => {
+  const inferred = path(edited,handler,true);
+  const missing = buildTestMap({nodes:[]}, {changed:[edited,handler],paths:[inferred]}, {head:[],base:[]});
+  assert.equal(missing.edited[0].kind, "path");
+  assert.match(missing.edited[0].reason,/inferred/);
+  assert.equal(missing.edited[0].assertion,undefined);
+  assert.equal(missing.edited[0].targetLine,1);
+  assert.deepEqual(sample([[handler,[]]],[path(old,handler)]).unchanged,[old]);
+});
+
+test("a base-only, disconnected, mixed or empty path cannot connect today's edited test", () => {
+  const base = {...handler,revision:"base"};
+  const paths = [
+    path({...old,revision:"base"},base), path({...edited,revision:"base"},base), path(edited,base),
+    { revision:"head",edges:[] },
+    { revision:"head",edges:[...path(edited,fn("first")).edges,...path(fn("other"),handler).edges] },
+  ];
+  const result = sample([[edited,[]],[handler,[]]],paths);
+  assert.deepEqual(result.unchanged,[]);
+  assert.equal(result.edited[0].kind,"unresolved");
+  assert.equal(result.edited[0].path,undefined);
+});
+
+test("runner tests can match distinct changed branches by specific identifiers while retaining their own assertions", () => {
+  const help = fn("help"), error = fn("error");
+  const helpTest = fn("help_test", {isTest:true}), errorTest = fn("error_test", {isTest:true});
+  const result = sample([
+    [help, ["if not flagname:", "    option = ctx.auto_option_prefix"]],
+    [error, ["if self.show_flag and self.flagname:"]],
+    [helpTest, ["option = Option(flagname=flagname, show_flag=True)", "runner.invoke(cli, auto_option_prefix=prefix)", "assert expected in result.output"]],
+    [errorTest, ["option = Option(flagname=flagname, show_flag=True)", "assert result.exit_code == 2", "assert 'Missing option' in result.output"]],
+  ]);
+  const [a,b] = result.edited;
+  assert.deepEqual(result.edited.map(m => m.kind),["related","related"]);
+  assert.equal(a.target, help);
+  assert.equal(a.targetLine, 2);
+  assert.match(a.reason,/auto_option_prefix/);
+  assert.equal(b.target,error);
+  assert.equal(b.testLine,3);
+  assert.match(b.assertion,/Missing option/);
+  assert.equal(b.path,undefined);
+});
+
+test("key-based evidence requires a corresponding field and a named test with an assertion", () => {
+  const testCase = fn("throttle extension respects the limit", {isTest:true,file:"tests/suite.ts"});
+  const prod = [handler,["if (name === 'throttle' && enabled) {"]];
+  const rows = ["const client = init({throttle: 3});","t.is(counter, 4);"];
+  const result = sample([prod,[testCase,rows]]);
+  const row = result.edited[0];
+  assert.equal(row.kind,"related");
+  assert.match(row.reason,/throttle/);
+  assert.equal(row.assertion,rows[1]);
+  assert.equal(row.path,undefined);
+  for (const weak of [
+    [testCase,["// configure throttle: 3","t.is(counter, 4);"]],
+    [testCase,["/*","throttle: 3","*/","t.is(counter, 4);"]],
+    [testCase,["log('throttle: 3')","t.is(counter, 4);"]],
+    [testCase,["access(throttle)","t.is(counter, 4);"]],
+    [testCase,[rows[0]]],
+    [edited,rows],
+  ]) assert.equal(sample([prod,weak]).edited[0].kind,"unresolved");
+});
+
+test("a helper in a test file and stale, deleted or ambiguous tokens cannot supply evidence", () => {
+  const rows = ["foo(markerValue, overridePreference)"];
+  const pair = [[handler,rows],[edited,[...rows,"assert x == 5"]]];
+  const one = (...args) => sample(...args).edited[0].kind;
+  assert.equal(one(pair),"related");
+  assert.equal(one([...pair,[fn("ambiguous"),rows]]),"unresolved");
+  assert.equal(one([[{...handler,file:"tests/helper.py"},rows],pair[1]]),"unresolved");
+  assert.equal(one(pair,[],data => { data.nodes[0].gitDiff = "@@ -1 +1 @@\n-" + rows[0] + "\n+noop()"; }),"unresolved");
+  assert.equal(one(pair,[],(_,sources) => { sources.head[0].content = "noop()"; }),"unresolved");
+  assert.equal(one(pair,[],(_,sources) => { sources.head[1].content = "noop()\nassert x == 5"; }),"unresolved");
+  assert.equal(one([[handler,["return result.value"]],[edited,["assert result.value == 5"]]]),"unresolved");
+});
+
+test("a shared option key selects the reachable guard over a closer wrapper without inventing an edge", () => {
+  const testCase = fn("throttle extension respects the limit", {isTest:true,file:"tests/suite.ts"});
+  const helper = fn("combineInternal");
+  const wrapper = path(testCase, handler);
+  const guard = { revision:"head", edges:[...wrapper.edges,...path(handler,helper,true).edges] };
+  const changes = [
+    [handler, ["return combineInternal(true, data)"]],
+    [helper, ["// Expand root properties once", "if (name === 'throttle') {"]],
+    [testCase, ["const client = init({throttle: 3});","t.is(counter, 4);"]],
+  ];
+  const [row] = sample(changes,[wrapper,guard]).edited;
+  assert.equal(row.kind,"path");
+  assert.equal(row.target,helper);
+  assert.equal(row.targetLine,2);
+  assert.equal(row.path,guard);
+  assert.match(row.reason,/inferred/);
+  const [withoutGuard] = sample(changes,[wrapper]).edited;
+  assert.equal(withoutGuard.target,handler);
+  assert.equal(withoutGuard.path,wrapper);
+  assert.equal(withoutGuard.targetLine,1);
+});
+
+test("a linked test opens on the first executable edit after a function header and comments", () => {
+  const changes = [
+    [handler, ["export const action = () => {", "// Updated policy", "", "/* attention", "special cases", "*/", "return 7;"]],
+    [edited, ["assert call() == 7"]],
+  ];
+  const [row] = sample(changes,[path(edited,handler)]).edited;
+  assert.equal(row.targetLine,7);
+});

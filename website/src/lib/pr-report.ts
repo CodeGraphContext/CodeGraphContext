@@ -165,9 +165,41 @@ export function reviewMarkdown(report: PRReport, url: string, impact?: PRAnalysi
       `**${changed.length} changed functions** · ${callers.length} unchanged callers · ${tests.length} linked tests`,
       `CGC indexed ${impact.filesIndexed} files at ${literal(commit)}. ${impact.partial ? "Partial analysis. " : ""}Static paths only. Tests were not run.`,
     ];
+    const guide = impact.guide;
+    if (guide?.edits.length) {
+      lines.push("", "**What changes**", "");
+      for (const edit of guide.edits) {
+        lines.push("- " + literal(bounded(edit.fn.name,110)) + " · " + prose(edit.explanation,260));
+      }
+    }
+    if (guide?.path) {
+      const path = guide.path;
+      const trace = [path.edges[0].from,...path.edges.map(e=>e.to)].map(n=>bounded(n.name,90)).join(" → ");
+      lines.push("", "**Read first** · " + literal(trace) + (path.edges.some(e=>e.inferred) ? " (includes inferred calls)" : "") +
+        (path.revision === "base" ? " (before PR)" : ""));
+    }
+    if (impact.testMap) {
+      const {edited, unchanged, removed} = impact.testMap;
+      const total = (kind:string) => edited.filter(i=>i.kind===kind).length;
+      const testUrl = new URL(findingUrl(url), "https://cgc.codes");
+      testUrl.searchParams.set("view","tests");
+      lines.push("", "**[Test evidence](" + testUrl.href + ")**","",
+        edited.length + " edited · " + total("path") + " with paths · " + total("related") + " likely related · " + total("unresolved") + " unresolved",
+        unchanged.length + " unchanged tests with paths at the PR head · " + removed.length + " removed", "");
+      for (const item of edited.slice(0,5)) {
+        const summary = item.kind === "related" ? "Likely related by identifier" : item.kind === "unresolved" ? "Unresolved" :
+          item.path?.edges.some(e=>e.inferred) ? "Inferred path" : "Call path";
+        const file = item.test.file.split("/").map(encodeURIComponent).join("/").replace(/\(/g,"%28").replace(/\)/g,"%29");
+        const href = file.length > 900 ? report.github+"/files" : "https://github.com/" + meta.repo + "/blob/" + meta.commit + "/" + file + "#L" + (item.testLine ?? item.test.line);
+        const trace = item.path?.edges.map(e => bounded(e.to.name,65)).join(" → ");
+        lines.push("- [" + summary + "](" + href + ") · " + literal(bounded(item.test.name,130)) +
+          (trace ? " → " + literal(trace) : item.target ? " · " + literal(bounded(item.target.name,95)) : ""));
+      }
+      if (edited.length>5) lines.push("- " + (edited.length-5) + " more in the test report");
+    }
     const evidence = findingMarkdown(report, url, impact);
     if (evidence.length) lines.push(...evidence);
-    else if (paths.length) {
+    else if (paths.length && !guide?.path) {
       lines.push("", "**Call paths**", "");
       const examples = [paths[0], paths.find(p => !p.edges[0].from.isTest)].filter(Boolean);
       for (const path of new Set(examples)) {

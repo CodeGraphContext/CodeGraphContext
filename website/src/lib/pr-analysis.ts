@@ -1,6 +1,8 @@
 import { parseFilesIntoGraph } from "./parser";
 import { loadPRSources, PR_SOURCE } from "./pr-sources";
 import { analyzeImpact } from "./pr-impact";
+import { buildTestMap } from "./pr-test-map";
+import { buildGuide } from "./pr-guide";
 import { buildFindings } from "./pr-findings";
 import type { PRGraphData, PRLink, PRNode } from "./pr-mock-data";
 import type { CodeGraph, ImpactFunction, PRAnalysis } from "./pr-impact-types";
@@ -60,7 +62,9 @@ export async function indexPullRequest(
     baseCommit: sources.baseCommit,
   };
   progress("Checking paths for review findings…");
+  report.testMap = buildTestMap(data, report, sources);
   report.findings = buildFindings(data, report, sources);
+  report.guide = buildGuide(data, report, sources);
   if (!report.partial) {
     if (cache.size >= 4) cache.delete(cache.keys().next().value);
     cache.set(key, report);
