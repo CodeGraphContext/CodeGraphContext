@@ -67,6 +67,36 @@ def test_text_output_is_rendered(monkeypatch):
     assert "alpha" in result.output
 
 
+def test_text_preserves_bracketed_paths_and_ranking_reasons(monkeypatch):
+    payload = _payload()
+    payload["files"][0]["path"] = "pages/[id]/page.ts"
+    payload["warnings"] = ["unknown symbol [/bold]"]
+    _install(monkeypatch, lambda *args, **kwargs: payload)
+    result = runner.invoke(cli.app, ["map", ".", "--format", "text"])
+    assert result.exit_code == 0, result.output
+    assert "pages/[id]/page.ts" in result.output
+    assert "[central]" in result.output
+    assert "unknown symbol [/bold]" in result.output
+
+
+def test_focus_error_and_candidates_are_literal_text(monkeypatch):
+    def builder(*args, **kwargs):
+        return {
+            "error": "Ambiguous focus [/bold]",
+            "candidates": [
+                {"type": "Function", "name": "get", "path": "pages/[id]/page.ts", "line": 1},
+                "pages/[index]/page.ts",
+            ],
+        }
+
+    _install(monkeypatch, builder)
+    result = runner.invoke(cli.app, ["map", ".", "--focus", "[/bold]"])
+    assert result.exit_code == 1, result.output
+    assert "Ambiguous focus [/bold]" in result.output
+    assert "pages/[id]/page.ts:1" in result.output
+    assert "pages/[index]/page.ts" in result.output
+
+
 def test_arguments_are_forwarded(monkeypatch):
     seen = {}
 

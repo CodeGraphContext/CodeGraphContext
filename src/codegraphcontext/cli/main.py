@@ -1912,22 +1912,22 @@ def map_command(
             payload = exc.to_dict()
 
         if payload.get("error"):
-            console.print(f"[bold red]Error:[/bold red] {payload['error']}")
+            typer.secho(f"Error: {payload['error']}", fg=typer.colors.RED)
             for candidate in (payload.get("candidates") or [])[:10]:
                 if isinstance(candidate, dict):
-                    console.print(
+                    typer.echo(
                         f"  - {candidate.get('type', '?')} {candidate.get('name')} "
                         f"({candidate.get('path')}:{candidate.get('line')})"
                     )
                 else:
-                    console.print(f"  - {candidate}")
+                    typer.echo(f"  - {candidate}")
             raise typer.Exit(code=1)
 
         if fmt == "json":
             import json
             typer.echo(json.dumps(payload, indent=2, ensure_ascii=False))
         else:
-            console.print(render_repository_map_text(payload))
+            typer.echo(render_repository_map_text(payload), nl=False)
     finally:
         try:
             db_manager.close_driver()
