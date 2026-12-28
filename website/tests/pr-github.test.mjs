@@ -7,7 +7,7 @@ const source = await readFile(new URL('../src/lib/pr-github.ts', import.meta.url
 const { outputText } = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 },
 });
-const { fetchGitHubPR, parsePRUrl, findPRImports, fetchPRSource } = await import(
+const { fetchGitHubPR, fetchReviewPR, parsePRUrl, findPRImports, fetchPRSource } = await import(
   `data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`
 );
 
@@ -135,4 +135,44 @@ test('reports incomplete data, denied requests, missing PRs and cancellation', a
   await assert.rejects(load(), /rate limit/);
   await assert.rejects(load(), /public/);
   await assert.rejects(load(AbortSignal.abort()), { name: 'AbortError' });
+});
+
+const example = JSON.parse(await readFile(new URL(
+  '../public/pr-data/requests-1385-revision.json', import.meta.url,
+)));
+const requests = (landing = false) => fetchReviewPR('psf','requests',1385,new AbortController().signal,landing);
+const limited = () => new Response('', {status:403,headers:{
+  'x-ratelimit-remaining':'0', 'x-ratelimit-reset':String(Math.floor(Date.now()/1000)+1200),
+}});
+
+test('landing example loads a pinned diff only and matches live data without consuming quota', async t => {
+  const fetch = mockAPI(t,example,example.pr,example.files);
+  const saved = await requests(true);
+  assert.equal(fetch.mock.callCount(),1);
+  assert.equal(fetch.mock.calls[0].arguments[0],'/pr-data/requests-1385-revision.json');
+  assert.equal(saved.metadata.pinned,'example');
+  const live = await requests();
+  assert.equal(live.metadata.pinned,undefined);
+  assert.equal(saved.metadata.commit,live.metadata.commit);
+  assert.deepEqual(saved.nodes,live.nodes);
+  assert.ok(saved.nodes.every(node=>node.type==='File' && node.gitDiff.includes('@@')));
+});
+
+test('a quota error on either request uses the labeled example without mixing revisions', async t => {
+  mockAPI(t,limited(),example,pr,new Response('',{status:429}),example);
+  for (const item of [await requests(),await requests()]) {
+    assert.equal(item.metadata.pinned,'limit');
+    assert.equal(item.metadata.commit,example.pr.head.sha);
+    assert.equal(item.nodes.length,3);
+    assert.equal(item.metadata.repo,'psf/requests');
+  }
+});
+
+test('no substitution for other PRs, access errors, stale commits or aborted requests', async t => {
+  const fetch=mockAPI(t, limited(),new Response('',{status:403}),limited(),{...example,pr});
+  await assert.rejects(fetchReviewPR('psf','requests',1386,new AbortController().signal),/Try again after/);
+  await assert.rejects(requests(),/denied access/);
+  await assert.rejects(requests(),/did not match/);
+  await assert.rejects(fetchReviewPR('psf','requests',1385,AbortSignal.abort(),true),{name:'AbortError'});
+  assert.equal(fetch.mock.callCount(),4);
 });

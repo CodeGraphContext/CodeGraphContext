@@ -22,6 +22,8 @@ Vite emits `dist/`. `scripts/sync_viz_dist.sh` at the repository root copies a b
 
 Open [PR Reviewer](https://cgc.codes/pr-reviewer) and paste a public GitHub PR URL. Try [Requests #1385](https://cgc.codes/pr-reviewer/psf/requests/pull/1385?live=1). In **Linked tests**, select the mixed-case URL test and follow its path through the unchanged `Session.send` to `Session.get_adapter`. Click a step to open the source. **Files** retains the changed file list, patches and import hints. **Load latest** runs live analysis for saved examples.
 
+The landing page uses the saved Requests #1385 diff at `01993d21` to conserve GitHub API requests. Live links to that example use the same labeled fallback only when GitHub rate-limits the request. In both cases CGC downloads the matching source and computes the graph and findings in the browser. Other PRs always load their own data.
+
 When CGC finds a relevant change with a static call path, **Findings** opens first. Each item names a potential regression, suggests a test or asks a review question. Click a node to open the call site, or choose **Inspect in blast radius** to see the surrounding callers. Try the [mixed-case URL test](https://cgc.codes/pr-reviewer/psf/requests/pull/1385?live=1&finding=url-test-97tuq6).
 
 The rules look for changes such as comparison boundaries, new exits, removed functions, altered URL handling, new dependencies and simple Python signatures with an added required argument. CGC shows up to two items per category. A suggested test is a scenario to check. The graph cannot establish that a bug exists or that a test is missing. An empty result does not imply a safe change.

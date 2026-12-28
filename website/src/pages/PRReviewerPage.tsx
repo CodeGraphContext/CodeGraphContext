@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { AlertCircle, ArrowRight, GitPullRequest, Github, Loader2, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
-import { fetchGitHubPR, parsePRUrl } from "../lib/pr-github";
+import { fetchReviewPR, parsePRUrl } from "../lib/pr-github";
 import { restoreAddedFiles } from "../lib/pr-report";
 import type { PRGraphData } from "../lib/pr-mock-data";
 import PRReportView from "../components/PRReportView";
@@ -52,13 +52,14 @@ function PRHeader() {
 }
 
 function Loading() {
-  return <p role="status" className="flex items-center justify-center gap-3 py-28 text-slate-300"><Loader2 className="animate-spin text-violet-400" /> Loading change map…</p>;
+  return <p role="status" className="flex items-center justify-center gap-3 py-28 text-slate-300"><Loader2 className="animate-spin text-violet-400" /> Loading pull request…</p>;
 }
 
 function PRContent() {
   const params = useParams();
   const { owner = "psf", repo = "requests", prNumber = "1385" } = params;
-  const live = new URLSearchParams(useLocation().search).get("live") === "1" || !params.owner;
+  const landing = !params.owner;
+  const live = new URLSearchParams(useLocation().search).get("live") === "1" || landing;
   const [data, setData] = useState<PRGraphData | null>(null);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -82,7 +83,7 @@ function PRContent() {
           }
         }
       }
-      return fetchGitHubPR(owner, repo, parsed.number, signal);
+      return fetchReviewPR(owner, repo, parsed.number, signal, landing);
     }
     load().then(result => {
       if (!signal.aborted) setData(result);
@@ -90,7 +91,7 @@ function PRContent() {
       if (!signal.aborted) setError(reason instanceof Error ? reason.message : "Unable to load this pull request.");
     });
     return () => controller.abort();
-  }, [owner, repo, prNumber, live, attempt]);
+  }, [owner, repo, prNumber, live, landing, attempt]);
 
   if (error) {
     return (
