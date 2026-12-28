@@ -7,6 +7,12 @@ export const chain = (path: ImpactPath) => [startOf(path), ...path.edges.map(e =
 export const label = (fn: ImpactFunction) =>
   fn.isTest ? "Test" : fn.status === "unchanged" ? "Unchanged" : fn.status === "deleted" ? "Removed" : "Changed";
 
+// Dots in a generated test description or argument are part of the name.
+export function diagramName(name: string) {
+  if (name.length > 25 && /^[\w$]+(?:\.[\w$]+)+$/.test(name)) return name.slice(name.lastIndexOf(".") + 1);
+  return name;
+}
+
 export function sourceUrl(report: PRReport, analysis: PRAnalysis, fn: ImpactFunction, line = fn.line) {
   const sha = fn.revision === "base" ? analysis.baseCommit : report.meta.commit;
   // A reconstructed preimage may not have a known merge-base SHA. Do not

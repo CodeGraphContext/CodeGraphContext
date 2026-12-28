@@ -12,6 +12,7 @@ export interface PRNode {
   fileChurn?: number;
   layer?: 'UI' | 'Business Logic' | 'Data Access' | 'DevOps / Configuration';
   isOrphan?: boolean;
+  isTest?: boolean;
   signatureChanged?: boolean;
   prevSignature?: string;
   newSignature?: string;
