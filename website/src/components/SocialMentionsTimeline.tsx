@@ -1,5 +1,5 @@
 import React from "react";
-import { FaGlobe, FaYoutube, FaMedium, FaTwitter, FaReddit, FaGithub, FaBook, FaBullhorn, FaStackOverflow, FaRegNewspaper } from "react-icons/fa";
+import { FaGlobe, FaYoutube, FaMedium, FaTwitter, FaReddit, FaGithub, FaBook, FaBullhorn, FaStackOverflow } from "react-icons/fa";
 import { SiVercel } from "react-icons/si";
 import GlassCard from "./GlassCard";
 import SectionDivider from "./SectionDivider";
@@ -21,58 +21,40 @@ export default function SocialMentionsTimeline() {
   ];
 
   return (
-    <section className="py-24 px-4 relative bg-black">
+    <section className="py-12 md:py-16 px-4 relative bg-black">
       <SectionDivider variant="wave" className="absolute top-0 left-0 right-0 z-0 opacity-40" />
-      <div className="container mx-auto max-w-7xl relative z-10">
-        <div className="text-center mb-16">
-          <h2 className="text-3xl sm:text-4xl md:text-5xl font-black mb-6 text-white uppercase tracking-tight py-2">
+      <div className="mx-auto max-w-5xl relative z-10">
+        <div className="text-center mb-8">
+          <h2 className="text-2xl sm:text-3xl md:text-4xl font-black mb-3 text-white uppercase tracking-tight py-2">
             Social Mentions & Recognitions
           </h2>
-          <p className="text-[10px] font-mono text-gray-500 uppercase tracking-widest max-w-3xl mx-auto">
-            CodeGraphContext has been recognized and mentioned across top platforms. Here are some highlights from our journey:
+          <p className="text-sm text-gray-400 max-w-xl mx-auto">
+            Find CodeGraphContext in community discussions, articles and project directories.
           </p>
         </div>
         
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           {links.map((link) => (
             <a
               key={link.url}
               href={link.url}
               target="_blank"
               rel="noopener noreferrer"
-              className="block group"
+              className="block group min-w-0 rounded-2xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-400"
             >
-              <GlassCard 
-                className="h-full p-6 transition-all duration-300 relative overflow-hidden filter grayscale hover:grayscale-0" 
-                hoverable={true}
-              >
-                {/* Colored accent line on the left */}
-                <div 
-                  className="absolute left-0 top-0 bottom-0 w-1 opacity-0 group-hover:opacity-100 transition-opacity"
-                  style={{ backgroundColor: link.color }}
-                />
-                
-                <div className="flex flex-col h-full pl-3">
-                  <div className="flex items-center gap-4 mb-4">
-                    <div 
-                      className="p-3 rounded-full bg-purple-600 text-white group-hover:scale-110 transition-transform duration-300"
-                    >
-                      <span className="text-xl">{link.icon}</span>
-                    </div>
-                    <span className="font-black text-sm uppercase tracking-widest text-white transition-colors">
-                      {link.name}
-                    </span>
-                  </div>
-                  
-                  <div className="mt-auto pt-4 flex items-center justify-between">
-                    <span className="text-[10px] font-mono uppercase tracking-widest text-gray-500 group-hover:text-white transition-colors">
-                      {link.button}
-                    </span>
-                    <span className="text-white opacity-0 group-hover:opacity-100 transition-opacity transform translate-x-[-10px] group-hover:translate-x-0 duration-300 font-bold">
-                      →
-                    </span>
-                  </div>
+              <GlassCard className="h-full rounded-2xl p-4 flex items-center gap-3">
+                <span aria-hidden="true" className="shrink-0 text-xl" style={{ color: link.color }}>
+                  {link.icon}
+                </span>
+                <div className="min-w-0 flex-1 break-words">
+                  <span className="block font-semibold text-sm text-white">{link.name}</span>
+                  <span className="block text-xs text-gray-400 group-hover:text-white">
+                    {link.button}
+                  </span>
                 </div>
+                <span aria-hidden="true" className="shrink-0 text-gray-400 group-hover:text-white">
+                  ↗
+                </span>
               </GlassCard>
             </a>
           ))}
