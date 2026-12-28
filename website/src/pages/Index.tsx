@@ -7,6 +7,7 @@ import DemoSection from "../components/DemoSection";
 import ExamplesSection from "../components/ExamplesSection";
 import CookbookSection from "../components/CookbookSection";
 import Footer from "../components/Footer";
+import PointerGlow from "../components/PointerGlow";
 import TestimonialSection from "../components/TestimonialSection";
 import SocialMentionsTimeline from "../components/SocialMentionsTimeline";
 import ComparisonTable from "../components/ComparisonTable";
@@ -32,6 +33,7 @@ const Index = () => {
       <div>
         <HeroSection />
       </div>
+      <PointerGlow />
       <div id="demo">
         <DemoSection />
       </div>
