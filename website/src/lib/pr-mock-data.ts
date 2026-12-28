@@ -5,6 +5,9 @@ export interface PRNode {
   file: string;
   prZone: 'direct' | 'primary' | 'secondary' | 'none';
   status: 'modified' | 'added' | 'deleted' | 'unchanged' | 'orphaned';
+  additions?: number;
+  deletions?: number;
+  previousFilename?: string;
   complexityDelta?: number;
   fileChurn?: number;
   layer?: 'UI' | 'Business Logic' | 'Data Access' | 'DevOps / Configuration';
@@ -33,6 +36,10 @@ export interface PRGraphData {
   files: string[];
   fileContents: Record<string, string>;
   metadata: {
+    source?: 'github' | 'snapshot' | 'demo';
+    changedFilesCount?: number;
+    additions?: number;
+    deletions?: number;
     prTitle: string;
     prNumber: number;
     author: string;

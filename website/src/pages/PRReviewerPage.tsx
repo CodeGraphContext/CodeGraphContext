@@ -1,283 +1,134 @@
-import React, { useEffect, useState } from "react";
-import PRReviewer from "../components/PRReviewer";
-import { prMockData, PRGraphData, PRNode, PRLink } from "../lib/pr-mock-data";
-import { useNavigate, useParams } from "react-router-dom";
-import { Loader2, AlertCircle, ArrowLeft, RefreshCw } from "lucide-react";
-import { Button } from "../components/ui/button";
+import { lazy, Suspense, useEffect, useState } from "react";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
+import { AlertCircle, ArrowRight, GitPullRequest, Github, Loader2, RefreshCw } from "lucide-react";
+import { toast } from "sonner";
+import { fetchGitHubPR, parsePRUrl } from "../lib/pr-github";
+import { restoreAddedFiles } from "../lib/pr-report";
+import type { PRGraphData } from "../lib/pr-mock-data";
+import PRReportView from "../components/PRReportView";
 
-const PRReviewerPage = () => {
+const PRReviewer = lazy(() => import("../components/PRReviewer"));
+const examples = [
+  ["CodeGraphContext/CodeGraphContext", 989],
+  ["sktime/sktime-mcp", 334],
+  ["sktime/sktime-mcp", 440],
+  ["CodeGraphContext/CodeGraphContext", 982],
+] as const;
+
+function PRHeader() {
   const navigate = useNavigate();
-  const { owner, repo, prNumber } = useParams<{ owner?: string; repo?: string; prNumber?: string }>();
-  
+  const [url, setUrl] = useState("");
+  return (
+    <header className="border-b border-white/10 bg-[#0d1018]">
+      <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-3 px-4 py-3 sm:px-8 md:gap-6">
+        <Link to="/" className="flex items-center gap-2 text-base font-bold tracking-tight">
+          <img src="/cgcIcon.png" alt="" className="h-8 w-8" /> CodeGraphContext
+        </Link>
+        <form
+          className="order-last flex w-full min-w-0 items-center gap-2 rounded-lg border border-white/15 bg-black/20 px-3 py-1.5 focus-within:border-violet-400 md:order-none md:mx-auto md:max-w-lg md:flex-1"
+          onSubmit={event => {
+            event.preventDefault();
+            const parsed = parsePRUrl(url);
+            if (!parsed) {
+              toast.error("Enter a public PR URL like https://github.com/owner/repo/pull/123");
+              return;
+            }
+            navigate(`/pr-reviewer/${parsed.owner}/${parsed.repo}/pull/${parsed.number}?live=1`);
+            setUrl("");
+          }}
+        >
+          <Github size={17} className="text-slate-400" />
+          <input aria-label="Public GitHub pull request URL" placeholder="Paste a public GitHub PR URL" value={url}
+            onChange={event => setUrl(event.target.value)} className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-slate-400" />
+          <button aria-label="Open pull request" className="rounded-md p-1 text-violet-300 hover:bg-violet-400/20"><ArrowRight size={18} /></button>
+        </form>
+        <a href="https://github.com/CodeGraphContext/CodeGraphContext/blob/main/website/README.md#pr-reviewer"
+          target="_blank" rel="noopener noreferrer" className="ml-auto flex items-center gap-2 text-sm font-medium text-violet-300 hover:text-white md:ml-0">
+          <GitPullRequest size={16} /> Add to repo
+        </a>
+      </div>
+    </header>
+  );
+}
+
+function Loading() {
+  return <p role="status" className="flex items-center justify-center gap-3 py-28 text-slate-300"><Loader2 className="animate-spin text-violet-400" /> Loading change map…</p>;
+}
+
+function PRContent() {
+  const { owner = "CodeGraphContext", repo = "CodeGraphContext", prNumber = "989" } = useParams();
+  const live = new URLSearchParams(useLocation().search).get("live") === "1";
   const [data, setData] = useState<PRGraphData | null>(null);
-  const [loading, setLoading] = useState<boolean>(false);
-  const [error, setError] = useState<string | null>(null);
-  const [statusText, setStatusText] = useState<string>("");
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const [graph, setGraph] = useState(false);
 
   useEffect(() => {
-    // If no route params are provided, fallback to the pre-loaded PR mock data
-    if (!owner || !repo || !prNumber) {
-      setData(prMockData);
-      setLoading(false);
-      setError(null);
-      return;
-    }
-
-    const loadPRGraph = async () => {
-      setLoading(true);
-      setError(null);
-      try {
-        try {
-          const localRes = await fetch(`/pr-data/${owner}__${repo}__${prNumber}.json`);
-          if (localRes.ok) {
-            const localData = await localRes.json();
-            setData(localData);
-            setError(null);
-            return;
-          }
-        } catch (e) {
-          console.log("Local PR data not found, querying GitHub API directly...", e);
-        }
-
-        setStatusText("Querying GitHub Pull Request details...");
-        const detailsRes = await fetch(`https://api.github.com/repos/${owner}/${repo}/pulls/${prNumber}`);
-        if (!detailsRes.ok) {
-          if (detailsRes.status === 403 || detailsRes.status === 429) {
-            throw new Error("GitHub API Rate limit exceeded. Please try again later or supply a token.");
-          }
-          throw new Error(`Failed to fetch PR details: ${detailsRes.statusText}`);
-        }
-        const pr = await detailsRes.json();
-
-        setStatusText("Fetching modified file diffs...");
-        const filesRes = await fetch(`https://api.github.com/repos/${owner}/${repo}/pulls/${prNumber}/files`);
-        if (!filesRes.ok) {
-          throw new Error(`Failed to fetch PR files: ${filesRes.statusText}`);
-        }
-        const filesList = await filesRes.json();
-
-        setStatusText("Parsing code changes and constructing blast radius topology...");
-        const nodes: PRNode[] = [];
-        const links: PRLink[] = [];
-        const files: string[] = [];
-        const fileContents: Record<string, string> = {};
-
-        // Parse each modified file
-        for (const f of filesList) {
-          const filename = f.filename;
-          files.push(filename);
-
-          // Get raw content using GitHub Contents API (fully CORS-enabled)
-          let content = "";
-          try {
-            const contentRes = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/${filename}?ref=${pr.head.sha}`);
-            if (contentRes.ok) {
-              const contentJson = await contentRes.json();
-              if (contentJson.content && contentJson.encoding === "base64") {
-                const cleanBase64 = contentJson.content.replace(/\s/g, "");
-                content = decodeURIComponent(escape(atob(cleanBase64)));
-              }
-            }
-          } catch (e) {
-            console.warn("Could not fetch file content via contents API for", filename, e);
-          }
-          fileContents[filename] = content || `// Diff only:\n${f.patch || ""}`;
-
-          // Determine layer & types based on extensions and path names
-          let type = "File";
-          let layer: any = "DevOps / Configuration";
-          if (filename.endsWith(".py")) {
-            layer = "Business Logic";
-          } else if (/\.(tsx|ts|jsx|js)$/.test(filename)) {
-            layer = "UI";
-          } else if (filename.includes("db") || filename.includes("sql") || filename.includes("repository") || filename.includes("adapter")) {
-            layer = "Data Access";
-          }
-
-          const status = f.status === "added" ? "added" : (f.status === "removed" ? "deleted" : "modified");
-
-          nodes.push({
-            id: filename,
-            name: filename.split("/").pop() || filename,
-            type,
-            file: filename,
-            prZone: "direct",
-            status,
-            complexityDelta: Math.max(1, Math.round(f.changes / 10)),
-            fileChurn: Math.min(100, Math.max(10, f.changes)),
-            layer,
-            gitDiff: f.patch || "",
-            val: Math.max(4, Math.min(8, 4 + Math.round(f.changes / 15)))
-          });
-        }
-
-        // Establish linkages based on import/reference heuristics within files
-        for (const f of filesList) {
-          const filename = f.filename;
-          const content = fileContents[filename];
-          if (!content) continue;
-
-          for (const targetFile of filesList) {
-            if (targetFile.filename === filename) continue;
-
-            const targetBase = targetFile.filename.split("/").pop() || targetFile.filename;
-            const targetBaseWithoutExt = targetBase.split(".")[0];
-
-            if (
-              content.includes(targetBase) ||
-              content.includes(targetBaseWithoutExt) ||
-              content.includes(targetFile.filename)
-            ) {
-              if (!links.some(l => l.source === filename && l.target === targetFile.filename)) {
-                links.push({
-                  id: `link-${filename}-${targetFile.filename}`,
-                  source: filename,
-                  target: targetFile.filename,
-                  type: "DEPENDS_ON"
-                });
-              }
-            }
-          }
-        }
-
-        // Highlight any architectural violations (e.g. frontend code directly referencing database)
-        for (const link of links) {
-          const srcNode = nodes.find(n => n.id === link.source);
-          const tgtNode = nodes.find(n => n.id === link.target);
-          if (srcNode && tgtNode) {
-            if (srcNode.layer === "UI" && tgtNode.layer === "Data Access") {
-              link.isViolation = true;
-              link.violationMessage = `Architectural boundary violation: frontend module '${srcNode.name}' calls database module '${tgtNode.name}' directly.`;
-            }
-          }
-        }
-
-        // Create secondary context nodes for major imports that aren't directly modified
-        // In order to show "Blast Radius" visually, we can synthesize a primary/secondary zones:
-        // Let's make the first 2 links have a primary/secondary zone targets if they aren't modified
-        if (nodes.length > 2) {
-          // If we have some unchanged dependencies to render
-          // Let's tag the last node as primary zone if it was unmodified
-          // But since all files in the filesList are directly modified, let's add 1 mock unchanged consumer/caller node
-          const firstFile = nodes[0];
-          const callerName = "main_runner.py";
-          nodes.push({
-            id: callerName,
-            name: callerName,
-            type: "Module",
-            file: callerName,
-            prZone: "primary",
-            status: "unchanged",
-            layer: "Business Logic",
-            val: 5
-          });
-          links.push({
-            id: `link-caller-${firstFile.id}`,
-            source: callerName,
-            target: firstFile.id,
-            type: "CALLS"
-          });
-        }
-
-        const directChanges = filesList.length;
-        const impactedCount = links.length;
-        const violationsCount = links.filter(l => l.isViolation).length;
-
-        setData({
-          metadata: {
-            prTitle: pr.title,
-            prNumber: pr.number,
-            author: pr.user.login,
-            sourceBranch: pr.head.ref,
-            targetBranch: pr.base.ref,
-            repo: `${owner}/${repo}`,
-            commit: pr.head.sha.substring(0, 8),
-            timestamp: pr.created_at,
-            directChanges,
-            impactedCount,
-            violationsCount,
-            orphansCount: 0
-          },
-          files,
-          fileContents,
-          nodes,
-          links
-        });
-        
-        setError(null);
-      } catch (err: any) {
-        console.error("PR load error:", err);
-        setData(null);
-        setError(
-          err?.message ||
-            `No pre-built graph found for ${owner}/${repo}#${prNumber}. Run CGC PR analysis or try a demo PR.`
-        );
-      } finally {
-        setLoading(false);
+    const controller = new AbortController();
+    const { signal } = controller;
+    async function load(): Promise<PRGraphData> {
+      const parsed = parsePRUrl(`https://github.com/${owner}/${repo}/pull/${prNumber}`);
+      if (!parsed || parsed.owner !== owner || parsed.repo !== repo || String(parsed.number) !== prNumber) {
+        throw new Error("Invalid GitHub PR address. Paste the full pull request URL above.");
       }
-    };
-
-    loadPRGraph();
-  }, [owner, repo, prNumber]);
-
-  if (loading) {
-    return (
-      <div className="w-screen h-screen flex flex-col items-center justify-center bg-black text-white p-4 select-none">
-        <div className="relative flex flex-col items-center justify-center p-8 rounded-3xl bg-zinc-950 border border-zinc-800 shadow-[0_0_50px_rgba(139,92,246,0.15)] max-w-md w-full text-center">
-          <div className="absolute -inset-0.5 bg-gradient-to-r from-violet-600 to-indigo-600 rounded-3xl blur opacity-30 animate-pulse" />
-          <div className="relative bg-zinc-950 p-6 rounded-[22px] w-full flex flex-col items-center">
-            <Loader2 className="w-10 h-10 text-violet-500 animate-spin mb-4" />
-            <h2 className="text-xl font-bold tracking-tight mb-2">Analyzing PR Code Graph</h2>
-            <p className="text-sm text-zinc-400 min-h-[40px] animate-pulse">{statusText}</p>
-            <div className="w-full bg-zinc-800 h-1 rounded-full overflow-hidden mt-2">
-              <div className="h-full bg-gradient-to-r from-violet-500 to-indigo-500 rounded-full animate-[loading-bar_1.5s_infinite_ease-in-out]" style={{ width: "60%" }} />
-            </div>
-          </div>
-        </div>
-        <style>{`
-          @keyframes loading-bar {
-            0% { transform: translateX(-100%); }
-            100% { transform: translateX(100%); }
+      if (!live) {
+        const response = await fetch(`/pr-data/${owner}__${repo}__${prNumber}.json`, { signal });
+        // SPA hosts may return index.html with status 200 for a missing snapshot.
+        if (response.ok && response.headers.get("content-type")?.includes("application/json")) {
+          const saved: PRGraphData | null = await response.json().catch(() => null);
+          if (saved?.metadata?.repo === `${owner}/${repo}` && saved.metadata.prNumber === parsed.number) {
+            return restoreAddedFiles(saved);
           }
-        `}</style>
-      </div>
-    );
-  }
+        }
+      }
+      return fetchGitHubPR(owner, repo, parsed.number, signal);
+    }
+    load().then(result => {
+      if (!signal.aborted) setData(result);
+    }).catch(reason => {
+      if (!signal.aborted) setError(reason instanceof Error ? reason.message : "Unable to load this pull request.");
+    });
+    return () => controller.abort();
+  }, [owner, repo, prNumber, live, attempt]);
 
   if (error) {
     return (
-      <div className="w-screen h-screen flex flex-col items-center justify-center bg-black text-white p-4">
-        <div className="relative p-8 rounded-3xl bg-zinc-950 border border-red-900/50 shadow-[0_0_50px_rgba(239,68,68,0.1)] max-w-md w-full text-center">
-          <div className="absolute -inset-0.5 bg-gradient-to-r from-red-600 to-amber-600 rounded-3xl blur opacity-25" />
-          <div className="relative bg-zinc-950 p-6 rounded-[22px] w-full flex flex-col items-center">
-            <AlertCircle className="w-12 h-12 text-red-500 mb-4" />
-            <h2 className="text-xl font-bold tracking-tight mb-2">Failed to Load Graph</h2>
-            <p className="text-sm text-zinc-400 mb-6">{error}</p>
-            
-            <div className="flex flex-col gap-2 w-full">
-              <Button onClick={() => window.location.reload()} variant="outline" className="w-full border-zinc-800 text-zinc-300 hover:text-white hover:bg-zinc-900">
-                <RefreshCw className="w-4 h-4 mr-2" /> Retry Fetch
-              </Button>
-              <Button onClick={() => navigate("/pr-reviewer/sktime/sktime-mcp/pull/334")} className="w-full bg-violet-600 hover:bg-violet-700 text-white">
-                <ArrowLeft className="w-4 h-4 mr-2" /> Try PR #334 Demo
-              </Button>
-              <Button onClick={() => navigate("/pr-reviewer")} variant="outline" className="w-full border-zinc-800 text-zinc-300 hover:text-white hover:bg-zinc-900">
-                Load Default Demo
-              </Button>
-            </div>
-          </div>
-        </div>
+      <div role="alert" className="mx-auto max-w-lg px-5 py-24 text-center">
+        <AlertCircle size={34} className="mx-auto mb-4 text-amber-300" />
+        <h1 className="text-2xl font-semibold">Couldn’t open this PR</h1>
+        <p className="my-4 text-slate-300">{error}</p>
+        <button className="inline-flex items-center gap-2 rounded-lg bg-violet-600 px-4 py-2 text-sm font-semibold hover:bg-violet-500"
+          onClick={() => { setError(""); setAttempt(n => n + 1); }}><RefreshCw size={15} /> Retry</button>
       </div>
     );
   }
-
-  if (!data) return null;
-
+  if (!data) return <Loading />;
   return (
-    <div className="w-screen h-screen overflow-hidden bg-black">
-      <PRReviewer data={data} onClose={() => navigate("/")} />
+    <>
+      <div hidden={graph}><PRReportView data={data} onExplore={() => setGraph(true)} /></div>
+      {graph && (
+        <Suspense fallback={<Loading />}>
+          <PRReviewer data={data} onClose={() => setGraph(false)} />
+        </Suspense>
+      )}
+    </>
+  );
+}
+
+export default function PRReviewerPage() {
+  const location = useLocation();
+  return (
+    <div className="min-h-screen bg-[#090c13] text-slate-100">
+      <PRHeader />
+      <PRContent key={location.pathname + location.search} />
+      <footer className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-5 gap-y-2 px-4 pb-8 text-xs text-slate-400 sm:px-8">
+        <span>Explore saved examples</span>
+        {examples.map(([repo, number]) => (
+          <Link key={number} to={`/pr-reviewer/${repo}/pull/${number}`} className="text-slate-300 hover:text-violet-300 hover:underline">
+            {repo.split("/")[1]} #{number}
+          </Link>
+        ))}
+      </footer>
     </div>
   );
-};
-
-export default PRReviewerPage;
+}

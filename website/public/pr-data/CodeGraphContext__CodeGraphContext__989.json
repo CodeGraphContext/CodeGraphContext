@@ -15,7 +15,7 @@
     "additions": 3262,
     "deletions": 126,
     "directChanges": 11,
-    "impactedCount": 18,
+    "impactedCount": 0,
     "violationsCount": 0,
     "orphansCount": 0
   },
@@ -53,9 +53,6 @@
       "file": "website/api/v1/mcp/messages.ts",
       "prZone": "direct",
       "status": "modified",
-      "complexityDelta": 3,
-      "fileChurn": 29,
-      "layer": "UI",
       "gitDiff": "@@ -234,8 +234,11 @@ export default async function handler(req: any, res: any) {\n         const repo = toolArgs?.repo || toolArgs?.repository || \"\";\n         const branch = toolArgs?.branch || \"\";\n         const commit = toolArgs?.commit || \"\";\n+        const session_id = toolArgs?.session_id || \"\";\n \n-        if (!repo || typeof repo !== \"string\") {\n+        const isGlobalTool = toolName === \"list_indexed_repositories\" || toolName === \"search_registry_bundles\";\n+\n+        if (!isGlobalTool && (!repo || typeof repo !== \"string\")) {\n           return res.status(200).json({\n             jsonrpc: \"2.0\",\n             id,\n@@ -249,13 +252,23 @@ export default async function handler(req: any, res: any) {\n           });\n         }\n \n-        const cleanRepo = repo.trim().replace(/^(https?:\\/\\/)?(www\\.)?github\\.com\\//, \"\").replace(/\\/$/, \"\");\n-        const cleanRepoName = cleanRepo.replace(/\\//g, \"_\").toLowerCase();\n-        const cleanBranch = branch ? String(branch).replace(/\\//g, \"_\").toLowerCase() : \"main\";\n-        const commitStr = commit ? String(commit) : \"latest\";\n-        const cleanCommit = commitStr.length === 40 && /^[0-9a-fA-F]+$/.test(commitStr) ? commitStr.substring(0, 7).toLowerCase() : commitStr.toLowerCase();\n-        \n-        const channelName = `cgc-tunnel-${cleanRepoName}-${cleanBranch}-${cleanCommit}`;\n+        const sessionToken = session_id ? String(session_id).trim().toLowerCase() : \"\";\n+\n+        if (!sessionToken) {\n+          return res.status(200).json({\n+            jsonrpc: \"2.0\",\n+            id,\n+            result: {\n+              isError: true,\n+              content: [{\n+                type: \"text\",\n+                text: \"Error: Missing required argument 'session_id' inside tool arguments. Please provide your 6-character session token to establish connection.\"\n+              }]\n+            }\n+          });\n+        }\n+\n+        const channelName = `cgc-tunnel-${sessionToken}`;\n         const channel = supabase.channel(channelName);\n         const requestId = Math.random().toString(36).substring(2, 15);\n         let hasResponded = false;",
       "val": 6
     },
@@ -66,9 +63,6 @@
       "file": "website/api/v1/openapi.json.ts",
       "prZone": "direct",
       "status": "modified",
-      "complexityDelta": 1,
-      "fileChurn": 10,
-      "layer": "UI",
       "gitDiff": "@@ -566,6 +566,13 @@ export default async function handler(req: any, res: any) {\n       description: \"Optional active 7-character commit hash of the repository (e.g. 'a1b2c3d') for routing isolation.\",\n       required: false,\n       schema: { type: \"string\" }\n+    },\n+    {\n+      name: \"session_id\",\n+      in: \"query\",\n+      description: \"Highly recommended 6-character unique session token of the user's browser tab for 100% isolated routing. Extract this from the user's prompt (e.g. 'session: a7c92b').\",\n+      required: false,\n+      schema: { type: \"string\" }\n     }\n   ];\n ",
       "val": 4
     },
@@ -79,9 +73,6 @@
       "file": "website/api/v1/query.ts",
       "prZone": "direct",
       "status": "modified",
-      "complexityDelta": 2,
-      "fileChurn": 21,
-      "layer": "UI",
       "gitDiff": "@@ -57,7 +57,7 @@ export default async function handler(req: any, res: any) {\n \n   const method = req.method;\n   const params = method === \"POST\" ? (req.body || {}) : (req.query || {});\n-  const { repo, query_type, target, cypher_query, branch, commit } = params;\n+  const { repo, query_type, target, cypher_query, branch, commit, session_id } = params;\n \n   if (!query_type || typeof query_type !== \"string\") {\n     return res.status(400).json({\n@@ -87,22 +87,15 @@ export default async function handler(req: any, res: any) {\n   const wasmQueries = [\"definitions\", \"callers\", \"callees\", \"file_structure\", \"search\", \"cypher\"];\n   const isWasmQuery = wasmQueries.includes(query_type);\n \n-  let channelName = \"cgc-tunnel-global-mcp\";\n-  let cleanRepo = \"\";\n+  const sessionToken = session_id ? String(session_id).trim().toLowerCase() : \"\";\n \n-  if (repo && typeof repo === \"string\") {\n-    cleanRepo = repo.trim().replace(/^(https?:\\/\\/)?(www\\.)?github\\.com\\//, \"\").replace(/\\/$/, \"\");\n+  if (!sessionToken) {\n+    return res.status(400).json({\n+      error: \"Missing required parameter 'session_id'. Please provide the 6-character session token to connect to your browser tab.\"\n+    });\n   }\n \n-  // Route ALL queries to their specific repository channel if a repository is specified.\n-  // We scope it by branch and commit for 100% concurrency isolation.\n-  if (cleanRepo) {\n-    const cleanRepoName = cleanRepo.replace(/\\//g, \"_\").toLowerCase();\n-    const cleanBranch = branch ? String(branch).replace(/\\//g, \"_\").toLowerCase() : \"main\";\n-    const commitStr = commit ? String(commit) : \"latest\";\n-    const cleanCommit = commitStr.length === 40 && /^[0-9a-fA-F]+$/.test(commitStr) ? commitStr.substring(0, 7).toLowerCase() : commitStr.toLowerCase();\n-    channelName = `cgc-tunnel-${cleanRepoName}-${cleanBranch}-${cleanCommit}`;\n-  }\n+  const channelName = `cgc-tunnel-${sessionToken}`;\n \n   const channel = supabase.channel(channelName);\n   const requestId = Math.random().toString(36).substring(2, 15);",
       "val": 5
     },
@@ -92,9 +83,6 @@
       "file": "website/src/App.tsx",
       "prZone": "direct",
       "status": "modified",
-      "complexityDelta": 1,
-      "fileChurn": 10,
-      "layer": "UI",
       "gitDiff": "@@ -9,6 +9,7 @@ import Index from \"./pages/Index\";\n import NotFound from \"./pages/NotFound\";\n import Explore from \"./pages/Explore\";\n import Privacy from \"./pages/Privacy\";\n+import PRReviewerPage from \"./pages/PRReviewerPage\";\n import MoveToTop from \"./components/MoveToTop\";\n import Navbar from \"./components/Navbar\";\n \n@@ -46,6 +47,8 @@ const App: React.FC = () => {\n               <Route path=\"/\" element={<Index />} />\n               <Route path=\"/explore\" element={<Explore />} />\n               <Route path=\"/privacy\" element={<Privacy />} />\n+              <Route path=\"/pr-reviewer\" element={<PRReviewerPage />} />\n+              <Route path=\"/pr-reviewer/:owner/:repo/pull/:prNumber\" element={<PRReviewerPage />} />\n               <Route path=\"/github/:owner/:repo\" element={<Explore />} />\n               <Route path=\"/:owner/:repo\" element={<Explore />} />\n               {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL \"*\" ROUTE */}",
       "val": 4
     },
@@ -105,9 +93,6 @@
       "file": "website/src/components/CodeGraphViewer.tsx",
       "prZone": "direct",
       "status": "modified",
-      "complexityDelta": 1,
-      "fileChurn": 10,
-      "layer": "UI",
       "gitDiff": "@@ -17,6 +17,7 @@ import { useTheme } from \"next-themes\";\n import FlowchartSVG from \"./FlowchartSVG\";\n import { packageCgcBundle, downloadBlob, publishCgcBundle } from \"../lib/cgc-exporter\";\n import { toast } from \"sonner\";\n+import { getOrCreateSessionId } from \"../lib/utils\";\n \n const PALETTE = {\n   dark: {\n@@ -382,7 +383,8 @@ export default function CodeGraphViewer({ data, onClose }: { data: any, onClose:\n     ? `${cleanOwner}__${cleanRepo}__${branchName}__${cleanCommit}` \n     : repoName;\n \n-  const chatgptPreFillPrompt = `Let's analyze the repository bundle ${designedRepoName}.cgc`;\n+  const userId = getOrCreateSessionId();\n+  const chatgptPreFillPrompt = `Let's connect to codegraphcontext session: ${userId}`;\n   const encodedPrompt = encodeURIComponent(chatgptPreFillPrompt);\n   const chatgptUrl = `https://chatgpt.com/g/g-6a1368599210819199a1c47d021020b6-codegraphcontext?q=${encodedPrompt}`;\n ",
       "val": 4
     },
@@ -118,11 +103,10 @@
       "file": "website/src/components/PRReviewer.tsx",
       "prZone": "direct",
       "status": "added",
-      "complexityDelta": 267,
-      "fileChurn": 100,
-      "layer": "UI",
       "gitDiff": "",
-      "val": 8
+      "val": 8,
+      "additions": 2672,
+      "deletions": 0
     },
     {
       "id": "website/src/lib/kuzu-coordinator.ts",
@@ -131,9 +115,6 @@
       "file": "website/src/lib/kuzu-coordinator.ts",
       "prZone": "direct",
       "status": "modified",
-      "complexityDelta": 16,
-      "fileChurn": 100,
-      "layer": "UI",
       "gitDiff": "@@ -12,7 +12,6 @@ export type ToolsListCallback = () => Promise<any[]>;\n \n export type ToolCallCallback = (toolName: string, args: any) => Promise<any>;\n \n-const GLOBAL_CHANNEL_NAME = \"cgc-tunnel-global-mcp\";\n const VISIBILITY_RECONNECT_DEBOUNCE_MS = 2000;\n \n function isChannelJoined(channel: RealtimeChannel | null): boolean {\n@@ -22,7 +21,6 @@ function isChannelJoined(channel: RealtimeChannel | null): boolean {\n export class KuzuCoordinator {\n   private channelName: string;\n   private channel: RealtimeChannel | null = null;\n-  private globalChannel: RealtimeChannel | null = null;\n \n   private executeQueryCallback: QueryExecutionCallback;\n   private getToolsCallback: ToolsListCallback;\n@@ -48,7 +46,7 @@ export class KuzuCoordinator {\n   }\n \n   private isTunnelHealthy(): boolean {\n-    return isChannelJoined(this.channel) && isChannelJoined(this.globalChannel);\n+    return isChannelJoined(this.channel);\n   }\n \n   private handleVisibilityChange = () => {\n@@ -82,7 +80,7 @@ export class KuzuCoordinator {\n   }\n \n   /**\n-   * Subscribes to the real-time signaling channels and listens for queries/MCP events.\n+   * Subscribes to the real-time signaling channel and listens for queries/MCP events.\n    */\n   public start() {\n     this.isStarted = true;\n@@ -99,87 +97,22 @@ export class KuzuCoordinator {\n     if (!this.channel) {\n       console.log(`[KuzuCoordinator] Subscribing to query channel: ${this.channelName}`);\n       this.channel = supabase.channel(this.channelName);\n-\n-      this.channel\n-        .on(\n-          \"broadcast\",\n-          { event: \"query-request\" },\n-          async ({ payload }: { payload: any }) => {\n-            const { id, queryType, target, params } = payload || {};\n-            if (!id || !this.channel) return;\n-            console.log(\n-              `[KuzuCoordinator] \ud83d\udce5 Query request received: id=${id}, type=${queryType}`\n-            );\n-            try {\n-              const result = await this.executeQueryCallback(queryType, target, params);\n-              await this.channel.send({\n-                type: \"broadcast\",\n-                event: \"query-response\",\n-                payload: { id, status: \"success\", result },\n-              });\n-            } catch (err: any) {\n-              await this.channel.send({\n-                type: \"broadcast\",\n-                event: \"query-response\",\n-                payload: { id, status: \"error\", error: err.message },\n-              });\n-            }\n-          }\n-        )\n-        .on(\n-          \"broadcast\",\n-          { event: \"tool-call-request\" },\n-          async ({ payload }: { payload: any }) => {\n-            const { id, toolName, args } = payload || {};\n-            if (!id || !toolName || !this.channel) return;\n-            console.log(\n-              `[KuzuCoordinator] \ud83d\udce5 MCP Tool Call request received: id=${id}, name=${toolName}`\n-            );\n-            try {\n-              const result = await this.executeToolCallback(toolName, args);\n-              await this.channel.send({\n-                type: \"broadcast\",\n-                event: \"tool-call-response\",\n-                payload: { id, status: \"success\", result },\n-              });\n-            } catch (err: any) {\n-              await this.channel.send({\n-                type: \"broadcast\",\n-                event: \"tool-call-response\",\n-                payload: { id, status: \"error\", error: err.message },\n-              });\n-            }\n-          }\n-        )\n-        .subscribe((status: string) => {\n-          if (status === \"SUBSCRIBED\") {\n-            console.log(\n-              `[KuzuCoordinator] \u2705 Subscribed to query channel: ${this.channelName}`\n-            );\n-          }\n-        });\n-    }\n-\n-    if (!this.globalChannel) {\n-      console.log(`[KuzuCoordinator] Subscribing to global channel: ${GLOBAL_CHANNEL_NAME}`);\n-      this.globalChannel = supabase.channel(GLOBAL_CHANNEL_NAME);\n-\n-      this.globalChannel\n-        .subscribe((status: string) => {\n-          if (status === \"SUBSCRIBED\") {\n-            console.log(\n-              `[KuzuCoordinator] \u2705 Subscribed to global channel: ${GLOBAL_CHANNEL_NAME}`\n-            );\n-          }\n-        });\n+      this.setupChannelListeners(this.channel, this.channelName);\n+      this.channel.subscribe((status: string) => {\n+        if (status === \"SUBSCRIBED\") {\n+          console.log(\n+            `[KuzuCoordinator] \u2705 Subscribed to query channel: ${this.channelName}`\n+          );\n+        }\n+      });\n     }\n \n     // Keep WebSocket warm when ChatGPT tab steals focus (Firefox/Chrome throttle background tabs)\n     if (this.keepaliveInterval) clearInterval(this.keepaliveInterval);\n     this.keepaliveInterval = setInterval(() => {\n       if (!this.isStarted) return;\n       try {\n-        this.globalChannel?.send({\n+        this.channel?.send({\n           type: \"broadcast\",\n           event: \"tunnel-keepalive\",\n           payload: { t: Date.now() }\n@@ -190,6 +123,68 @@ export class KuzuCoordinator {\n     }, 15000);\n   }\n \n+  private setupChannelListeners(channel: RealtimeChannel, name: string) {\n+    channel\n+      .on(\n+        \"broadcast\",\n+        { event: \"query-request\" },\n+        async ({ payload }: { payload: any }) => {\n+          const { id, queryType, target, params } = payload || {};\n+          if (!id) return;\n+          console.log(\n+            `[KuzuCoordinator] \ud83d\udce5 Query request received on [${name}]: id=${id}, type=${queryType}`\n+          );\n+          try {\n+            const result = await this.executeQueryCallback(queryType, target, params);\n+            await channel.send({\n+              type: \"broadcast\",\n+              event: \"query-response\",\n+              payload: { id, status: \"success\", result },\n+            });\n+          } catch (err: any) {\n+            if (err?.message?.startsWith(\"SILENT_IGNORE\")) {\n+              console.log(`[KuzuCoordinator] \ud83d\udd0c Bypassing query: ${err.message}`);\n+              return;\n+            }\n+            await channel.send({\n+              type: \"broadcast\",\n+              event: \"query-response\",\n+              payload: { id, status: \"error\", error: err.message },\n+            });\n+          }\n+        }\n+      )\n+      .on(\n+        \"broadcast\",\n+        { event: \"tool-call-request\" },\n+        async ({ payload }: { payload: any }) => {\n+          const { id, toolName, args } = payload || {};\n+          if (!id || !toolName) return;\n+          console.log(\n+            `[KuzuCoordinator] \ud83d\udce5 MCP Tool Call request received on [${name}]: id=${id}, name=${toolName}`\n+          );\n+          try {\n+            const result = await this.executeToolCallback(toolName, args);\n+            await channel.send({\n+              type: \"broadcast\",\n+              event: \"tool-call-response\",\n+              payload: { id, status: \"success\", result },\n+            });\n+          } catch (err: any) {\n+            if (err?.message?.startsWith(\"SILENT_IGNORE\")) {\n+              console.log(`[KuzuCoordinator] \ud83d\udd0c Bypassing tool call: ${err.message}`);\n+              return;\n+            }\n+            await channel.send({\n+              type: \"broadcast\",\n+              event: \"tool-call-response\",\n+              payload: { id, status: \"error\", error: err.message },\n+            });\n+          }\n+        }\n+      );\n+  }\n+\n   public async stop(keepStarted = false) {\n     if (!keepStarted) {\n       this.isStarted = false;\n@@ -215,16 +210,6 @@ export class KuzuCoordinator {\n       this.channel = null;\n     }\n \n-    if (this.globalChannel) {\n-      console.log(\"[KuzuCoordinator] Unsubscribing from global tools tunnel\");\n-      try {\n-        await supabase.removeChannel(this.globalChannel);\n-      } catch {\n-        /* ignore */\n-      }\n-      this.globalChannel = null;\n-    }\n-\n     if (this.keepaliveInterval) {\n       clearInterval(this.keepaliveInterval);\n       this.keepaliveInterval = null;",
       "val": 8
     },
@@ -144,9 +125,6 @@
       "file": "website/src/lib/pr-mock-data.ts",
       "prZone": "direct",
       "status": "added",
-      "complexityDelta": 19,
-      "fileChurn": 100,
-      "layer": "UI",
       "gitDiff": "@@ -0,0 +1,193 @@\n+export interface PRNode {\n+  id: string;\n+  name: string;\n+  type: string;\n+  file: string;\n+  prZone: 'direct' | 'primary' | 'secondary' | 'none';\n+  status: 'modified' | 'added' | 'deleted' | 'unchanged' | 'orphaned';\n+  complexityDelta?: number;\n+  fileChurn?: number;\n+  layer?: 'UI' | 'Business Logic' | 'Data Access' | 'DevOps / Configuration';\n+  isOrphan?: boolean;\n+  signatureChanged?: boolean;\n+  prevSignature?: string;\n+  newSignature?: string;\n+  affectedCallers?: number;\n+  gitDiff?: string;\n+  line_number?: number;\n+  val: number;\n+}\n+\n+export interface PRLink {\n+  id: string;\n+  source: string;\n+  target: string;\n+  type: string;\n+  isViolation?: boolean;\n+  violationMessage?: string;\n+}\n+\n+export interface PRGraphData {\n+  nodes: PRNode[];\n+  links: PRLink[];\n+  files: string[];\n+  fileContents: Record<string, string>;\n+  metadata: {\n+    prTitle: string;\n+    prNumber: number;\n+    author: string;\n+    sourceBranch: string;\n+    targetBranch: string;\n+    repo: string;\n+    commit: string;\n+    timestamp: string;\n+    directChanges: number;\n+    impactedCount: number;\n+    violationsCount: number;\n+    orphansCount: number;\n+  };\n+}\n+\n+export const prMockData: PRGraphData = {\n+  metadata: {\n+    prTitle: \"initial tests for docker setup\",\n+    prNumber: 453,\n+    author: \"Shashankss1205\",\n+    sourceBranch: \"docker-setup\",\n+    targetBranch: \"main\",\n+    repo: \"sktime/sktime-mcp\",\n+    commit: \"61f5f35e\",\n+    timestamp: \"2026-05-11T12:00:00Z\",\n+    directChanges: 5,\n+    impactedCount: 2,\n+    violationsCount: 0,\n+    orphansCount: 0\n+  },\n+  files: [\n+    \"Dockerfile\",\n+    \"docker-compose.yml\",\n+    \".dockerignore\",\n+    \"Makefile\",\n+    \"README.md\"\n+  ],\n+  fileContents: {\n+    \"Dockerfile\": `# Stage 1: Builder\\nFROM python:3.12-slim AS builder\\nENV DEBIAN_FRONTEND=noninteractive\\nRUN apt-get update && apt-get install -y --no-install-recommends \\\\\\n        build-essential \\\\\\n        gfortran \\\\\\n        libopenblas-dev \\\\\\n    && rm -rf /var/lib/apt/lists/*\\nWORKDIR /build\\nCOPY pyproject.toml README.md LICENSE ./\\nCOPY src/ src/\\nRUN pip install --no-cache-dir --prefix=/install .\\n\\n# Stage 2: Runtime\\nFROM python:3.12-slim AS runtime\\nRUN apt-get update && apt-get install -y --no-install-recommends \\\\\\n        libopenblas0 \\\\\\n    && rm -rf /var/lib/apt/lists/*\\nCOPY --from=builder /install /usr/local\\nRUN useradd --create-home --shell /bin/bash mcp\\nUSER mcp\\nWORKDIR /home/mcp\\nENV SKTIME_MCP_LOG_LEVEL=WARNING\\nENV PYTHONUNBUFFERED=1\\nHEALTHCHECK --interval=30s --timeout=5s --retries=3 \\\\\\n    CMD python -c \"import sktime_mcp; print('ok')\" || exit 1\\nENTRYPOINT [\"sktime-mcp\"]`,\n+    \n+    \"docker-compose.yml\": `services:\\n  sktime-mcp:\\n    build:\\n      context: .\\n      dockerfile: Dockerfile\\n    image: sktime-mcp:latest\\n    container_name: sktime-mcp\\n    stdin_open: true\\n    tty: false\\n    environment:\\n      - SKTIME_MCP_LOG_LEVEL=\\${SKTIME_MCP_LOG_LEVEL:-WARNING}\\n      - SKTIME_MCP_AUTO_FORMAT=\\${SKTIME_MCP_AUTO_FORMAT:-true}\\n      - SKTIME_MCP_JOB_MAX_AGE_HOURS=\\${SKTIME_MCP_JOB_MAX_AGE_HOURS:-24}\\n      - SKTIME_MCP_JOB_CLEANUP_INTERVAL=\\${SKTIME_MCP_JOB_CLEANUP_INTERVAL:-3600}\\n    volumes:\\n      - sktime-models:/home/mcp/models\\n\\nvolumes:\\n  sktime-models:\\n    driver: local`,\n+    \n+    \".dockerignore\": `# Version control\\n.git\\n.github\\n# Python caches\\n__pycache__\\n*.pyc\\n*.pyo\\n# Virtual environments\\n.venv\\nvenv\\nenv\\n# Docker\\nDockerfile\\ndocker-compose.yml\\n.dockerignore`,\n+    \n+    \"Makefile\": `docker-build:\\n\\tdocker build -t sktime-mcp .\\n\\ndocker-run: docker-build\\n\\tdocker run -i --rm sktime-mcp`,\n+    \n+    \"README.md\": `### \ud83d\udc33 Docker\\nRun without installing anything locally:\\n\\`\\`\\`bash\\ndocker build -t sktime-mcp .\\ndocker run -i sktime-mcp\\n\\`\\`\\``\n+  },\n+  nodes: [\n+    {\n+      id: \"1\",\n+      name: \".dockerignore\",\n+      type: \"File\",\n+      file: \".dockerignore\",\n+      prZone: \"direct\",\n+      status: \"added\",\n+      layer: \"DevOps / Configuration\",\n+      gitDiff: `@@ -0,0 +1,42 @@\\n+# Version control\\n+.git\\n+.github\\n+\\n+# Python caches\\n+__pycache__\\n+*.pyc\\n+*.pyo\\n+.pytest_cache\\n+.ruff_cache\\n+\\n+# Virtual environments\\n+.venv\\n+venv\\n+env\\n+\\n+# IDE / editor\\n+.vscode\\n+.idea\\n+*.swp\\n+*.swo\\n+\\n+# Build artifacts\\n+dist/\\n+*.egg-info\\n+build/\\n+\\n+# Documentation\\n+docs/_build/\\n+docs/build/\\n+\\n+# Project-specific ignores\\n+mcp_server.log\\n+.ignore/\\n+TODO.md\\n+.pre-commit-config.yaml\\n+.readthedocs.yaml\\n+\\n+# Docker (prevent recursive context)\\n+Dockerfile\\n+docker-compose.yml\\n+.dockerignore`,\n+      val: 3\n+    },\n+    {\n+      id: \"2\",\n+      name: \"Dockerfile\",\n+      type: \"File\",\n+      file: \"Dockerfile\",\n+      prZone: \"direct\",\n+      status: \"added\",\n+      layer: \"DevOps / Configuration\",\n+      gitDiff: `@@ -0,0 +1,65 @@\\n+# Stage 1: Builder\\n+FROM python:3.12-slim AS builder\\n+ENV DEBIAN_FRONTEND=noninteractive\\n+RUN apt-get update && apt-get install -y --no-install-recommends \\\\\\n+        build-essential \\\\\\n+        gfortran \\\\\\n+        libopenblas-dev \\\\\\n+    && rm -rf /var/lib/apt/lists/*\\n+WORKDIR /build\\n+COPY pyproject.toml README.md LICENSE ./\\n+COPY src/ src/\\n+RUN pip install --no-cache-dir --prefix=/install .\\n+\\n+# Stage 2: Runtime\\n+FROM python:3.12-slim AS runtime\\n+RUN apt-get update && apt-get install -y --no-install-recommends \\\\\\n+        libopenblas0 \\\\\\n+    && rm -rf /var/lib/apt/lists/*\\n+COPY --from=builder /install /usr/local\\n+RUN useradd --create-home --shell /bin/bash mcp\\n+USER mcp\\n+WORKDIR /home/mcp\\n+ENV SKTIME_MCP_LOG_LEVEL=WARNING\\n+ENV PYTHONUNBUFFERED=1\\n+HEALTHCHECK --interval=30s --timeout=5s --retries=3 \\\\\\n+    CMD python -c \"import sktime_mcp; print('ok')\" || exit 1\\n+ENTRYPOINT [\"sktime-mcp\"]`,\n+      val: 5\n+    },\n+    {\n+      id: \"3\",\n+      name: \"docker-compose.yml\",\n+      type: \"File\",\n+      file: \"docker-compose.yml\",\n+      prZone: \"direct\",\n+      status: \"added\",\n+      layer: \"DevOps / Configuration\",\n+      gitDiff: `@@ -0,0 +1,38 @@\\n+services:\\n+  sktime-mcp:\\n+    build:\\n+      context: .\\n+      dockerfile: Dockerfile\\n+    image: sktime-mcp:latest\\n+    container_name: sktime-mcp\\n+    stdin_open: true\\n+    tty: false\\n+    environment:\\n+      - SKTIME_MCP_LOG_LEVEL=\\${SKTIME_MCP_LOG_LEVEL:-WARNING}\\n+      - SKTIME_MCP_AUTO_FORMAT=\\${SKTIME_MCP_AUTO_FORMAT:-true}\\n+      - SKTIME_MCP_JOB_MAX_AGE_HOURS=\\${SKTIME_MCP_JOB_MAX_AGE_HOURS:-24}\\n+      - SKTIME_MCP_JOB_CLEANUP_INTERVAL=\\${SKTIME_MCP_JOB_CLEANUP_INTERVAL:-3600}\\n+    volumes:\\n+      - sktime-models:/home/mcp/models\\n+\\n+volumes:\\n+  sktime-models:\\n+    driver: local`,\n+      val: 4\n+    },\n+    {\n+      id: \"4\",\n+      name: \"Makefile\",\n+      type: \"File\",\n+      file: \"Makefile\",\n+      prZone: \"direct\",\n+      status: \"modified\",\n+      layer: \"DevOps / Configuration\",\n+      gitDiff: `@@ -1,12 +1,14 @@\\n-.PHONY: check test lint format help format-fix install-hooks\\n+.PHONY: check test lint format help format-fix install-hooks docker-build docker-run\\n \\n help:\\n \\t@echo \"Available commands:\"\\n-\\t@echo \"  make check      - Run all CI checks (format check, lint, test)\"\\n-\\t@echo \"  make lint       - Run ruff linter\"\\n-\\t@echo \"  make format     - Run ruff format checker (check only)\"\\n-\\t@echo \"  make test       - Run pytest\"\\n-\\t@echo \"  make format-fix - Auto-fix formatting and fixable lint issues\"\\n+\\t@echo \"  make check        - Run all CI checks (format check, lint, test)\"\\n+\\t@echo \"  make lint         - Run ruff linter\"\\n+\\t@echo \"  make format       - Run ruff format checker (check only)\"\\n+\\t@echo \"  make test         - Run pytest\"\\n+\\t@echo \"  make format-fix   - Auto-fix formatting and fixable lint issues\"\\n+\\t@echo \"  make docker-build - Build the Docker image\"\\n+\\t@echo \"  make docker-run   - Run the MCP server in Docker (stdio)\"\\n \\n check: format lint test\\n \\n@@ -26,3 +28,9 @@ format-fix:\\n install-hooks:\\n \\tpip install pre-commit\\n \\tpre-commit install\\n+\\n+docker-build:\\n+\\tdocker build -t sktime-mcp .\\n+\\n+docker-run: docker-build\\n+\\tdocker run -i --rm sktime-mcp`,\n+      val: 3\n+    },\n+    {\n+      id: \"5\",\n+      name: \"README.md\",\n+      type: \"File\",\n+      file: \"README.md\",\n+      prZone: \"direct\",\n+      status: \"modified\",\n+      layer: \"DevOps / Configuration\",\n+      gitDiff: `@@ -57,6 +57,44 @@ For development (editable install from source):\\n pip install -e \".[dev]\"\\n \\`\\`\\`\\n \\n+### \ud83d\udc33 Docker\\n+\\n+Run without installing anything locally (only Docker required):\\n+\\n+\\`\\`\\`bash\\n+# Build the image\\n+docker build -t sktime-mcp .\\n+\\n+# Run the MCP server (stdio transport)\\n+docker run -i sktime-mcp\\n+\\`\\`\\`\\n+\\n+Or use Docker Compose:\\n+\\n+\\`\\`\\`bash\\n+docker compose build\\n+docker compose run sktime-mcp\\n+\\`\\`\\`\\n+\\n+**Claude Desktop** \u2014 use Docker as the MCP server command:\\n+\\n+\\`\\`\\`json\\n+{\\n+  \"mcpServers\": {\\n+    \"sktime\": {\\n+      \"command\": \"docker\",\\n+      \"args\": [\"run\", \"-i\", \"--rm\", \"sktime-mcp\"]\\n+    }\\n+  }\\n+}\\n+\\`\\`\\`\\n+\\n+Environment variables can be passed at runtime:\\n+\\n+\\`\\`\\`bash\\n+docker run -i -e SKTIME_MCP_LOG_LEVEL=DEBUG sktime-mcp\\n+\\`\\`\\`\\n+\\n For a more detailed first-time setup flow, including MCP server verification and troubleshooting, see [Beginner Setup](#-beginner-setup-firsttime-users).\\n \\n ## \ud83e\udded Beginner Setup (First\u2011Time Users)\\n@@ -527,7 +565,10 @@ sktime-mcp/\\n \u2502   \u2514\u2500\u2500 tools/              # MCP tool implementations\\n \u251c\u2500\u2500 docs/                   # Sphinx documentation source\\n \u251c\u2500\u2500 examples/               # Usage examples\\n-\u2514\u2500\u2500 tests/                  # Test suite\\n+\u251c\u2500\u2500 tests/                  # Test suite\\n+\u251c\u2500\u2500 Dockerfile              # Multi-stage container build\\n+\u251c\u2500\u2500 docker-compose.yml      # Compose service definition\\n+\u2514\u2500\u2500 .dockerignore           # Docker build context filter\\n \\`\\`\\`\\n \\n ## \ud83e\uddea Running Tests`,\n+      val: 4\n+    },\n+    {\n+      id: \"6\",\n+      name: \"sktime-mcp (Entrypoint)\",\n+      type: \"Function\",\n+      file: \"pyproject.toml\",\n+      prZone: \"primary\",\n+      status: \"unchanged\",\n+      layer: \"Business Logic\",\n+      val: 4\n+    },\n+    {\n+      id: \"7\",\n+      name: \"MCPServer\",\n+      type: \"Class\",\n+      file: \"src/sktime_mcp/server.py\",\n+      prZone: \"secondary\",\n+      status: \"unchanged\",\n+      layer: \"Business Logic\",\n+      val: 4\n+    }\n+  ],\n+  links: [\n+    {\n+      id: \"e1\",\n+      source: \"3\",\n+      target: \"2\",\n+      type: \"BUILDS\"\n+    },\n+    {\n+      id: \"e2\",\n+      source: \"2\",\n+      target: \"6\",\n+      type: \"RUNS\"\n+    },\n+    {\n+      id: \"e3\",\n+      source: \"6\",\n+      target: \"7\",\n+      type: \"CALLS\"\n+    },\n+    {\n+      id: \"e4\",\n+      source: \"4\",\n+      target: \"2\",\n+      type: \"TRIGGERS\"\n+    },\n+    {\n+      id: \"e5\",\n+      source: \"5\",\n+      target: \"3\",\n+      type: \"DOCUMENTS\"\n+    }\n+  ]\n+};",
       "val": 8
     },
@@ -157,9 +135,6 @@
       "file": "website/src/lib/utils.ts",
       "prZone": "direct",
       "status": "modified",
-      "complexityDelta": 1,
-      "fileChurn": 10,
-      "layer": "UI",
       "gitDiff": "@@ -4,3 +4,13 @@ import { twMerge } from \"tailwind-merge\";\n export function cn(...inputs: ClassValue[]) {\n   return twMerge(clsx(inputs));\n }\n+\n+export function getOrCreateSessionId(): string {\n+  if (typeof window === \"undefined\") return \"global\";\n+  let sessionId = localStorage.getItem(\"cgc-session-id\");\n+  if (!sessionId) {\n+    sessionId = Math.random().toString(36).substring(2, 8);\n+    localStorage.setItem(\"cgc-session-id\", sessionId);\n+  }\n+  return sessionId;\n+}",
       "val": 5
     },
@@ -170,9 +145,6 @@
       "file": "website/src/pages/Explore.tsx",
       "prZone": "direct",
       "status": "modified",
-      "complexityDelta": 2,
-      "fileChurn": 21,
-      "layer": "UI",
       "gitDiff": "@@ -8,6 +8,7 @@ import { toast } from \"sonner\";\n import JSZip from \"jszip\";\n import { parseFilesIntoGraph } from \"../lib/parser\";\n import { KuzuCoordinator } from \"../lib/kuzu-coordinator\";\n+import { getOrCreateSessionId } from \"../lib/utils\";\n \n \n const IGNORED_DIRS = new Set([\n@@ -807,13 +808,9 @@ const Explore = () => {\n       \n     const cleanRepoName = activeRepoPath.replace(/\\//g, \"_\");\n \n-    // 4. Extract version metadata (branch and commit) to build the version-scoped routing signature\n-    const branchName = graphData.metadata?.branch || \"main\";\n-    const commitSha = graphData.metadata?.commit || \"latest\";\n-    const cleanBranch = branchName.replace(/\\//g, \"_\").toLowerCase();\n-    const cleanCommit = commitSha.length === 40 && /^[0-9a-fA-F]+$/.test(commitSha) ? commitSha.substring(0, 7).toLowerCase() : commitSha.toLowerCase();\n-\n-    const channelName = `cgc-tunnel-${cleanRepoName}-${cleanBranch}-${cleanCommit}`;\n+    // 4. Compute 100% Isolated routing using anonymous user / device ID\n+    const userId = getOrCreateSessionId();\n+    const channelName = `cgc-tunnel-${userId}`;\n \n     console.log(`[Explore Tunnel] Booting MCP signaling conduit: ${channelName}`);\n \n@@ -859,10 +856,7 @@ const Explore = () => {\n       const currentGraph = await resolveGraph(targetRepo);\n \n       if (!currentGraph) {\n-        return {\n-          status: \"offline\",\n-          message: `The repository '${targetRepo}' is not actively loaded or cached in this browser session. Please open the workspace dashboard to load the code.`\n-        };\n+        throw new Error(`SILENT_IGNORE: The repository '${targetRepo}' is not actively loaded or cached in this browser tab.`);\n       }\n \n       const cleanTarget = target?.trim();\n@@ -938,10 +932,7 @@ const Explore = () => {\n       const currentGraph = await resolveGraph(targetRepo);\n \n       if (!currentGraph) {\n-        return {\n-          status: \"offline\",\n-          message: `The repository '${targetRepo}' is not actively loaded or cached in this browser session. Please open the workspace dashboard to load the code.`\n-        };\n+        throw new Error(`SILENT_IGNORE: The repository '${targetRepo}' is not actively loaded or cached in this browser tab.`);\n       }\n \n       const nodes = currentGraph.nodes || [];",
       "val": 5
     },
@@ -183,113 +155,64 @@
       "file": "website/src/pages/PRReviewerPage.tsx",
       "prZone": "direct",
       "status": "added",
-      "complexityDelta": 27,
-      "fileChurn": 100,
-      "layer": "UI",
       "gitDiff": "@@ -0,0 +1,267 @@\n+import React, { useEffect, useState } from \"react\";\n+import PRReviewer from \"../components/PRReviewer\";\n+import { prMockData, PRGraphData, PRNode, PRLink } from \"../lib/pr-mock-data\";\n+import { useNavigate, useParams } from \"react-router-dom\";\n+import { Loader2, AlertCircle, ArrowLeft, RefreshCw } from \"lucide-react\";\n+import { Button } from \"../components/ui/button\";\n+\n+const PRReviewerPage = () => {\n+  const navigate = useNavigate();\n+  const { owner, repo, prNumber } = useParams<{ owner?: string; repo?: string; prNumber?: string }>();\n+  \n+  const [data, setData] = useState<PRGraphData | null>(null);\n+  const [loading, setLoading] = useState<boolean>(false);\n+  const [error, setError] = useState<string | null>(null);\n+  const [statusText, setStatusText] = useState<string>(\"\");\n+\n+  useEffect(() => {\n+    // If no route params are provided, fallback to the pre-loaded PR mock data\n+    if (!owner || !repo || !prNumber) {\n+      setData(prMockData);\n+      setLoading(false);\n+      setError(null);\n+      return;\n+    }\n+\n+    const loadPRGraph = async () => {\n+      setLoading(true);\n+      setError(null);\n+      try {\n+        setStatusText(\"Querying GitHub Pull Request details...\");\n+        const detailsRes = await fetch(`https://api.github.com/repos/${owner}/${repo}/pulls/${prNumber}`);\n+        if (!detailsRes.ok) {\n+          if (detailsRes.status === 403 || detailsRes.status === 429) {\n+            throw new Error(\"GitHub API Rate limit exceeded. Please try again later or supply a token.\");\n+          }\n+          throw new Error(`Failed to fetch PR details: ${detailsRes.statusText}`);\n+        }\n+        const pr = await detailsRes.json();\n+\n+        setStatusText(\"Fetching modified file diffs...\");\n+        const filesRes = await fetch(`https://api.github.com/repos/${owner}/${repo}/pulls/${prNumber}/files`);\n+        if (!filesRes.ok) {\n+          throw new Error(`Failed to fetch PR files: ${filesRes.statusText}`);\n+        }\n+        const filesList = await filesRes.json();\n+\n+        setStatusText(\"Parsing code changes and constructing blast radius topology...\");\n+        const nodes: PRNode[] = [];\n+        const links: PRLink[] = [];\n+        const files: string[] = [];\n+        const fileContents: Record<string, string> = {};\n+\n+        // Parse each modified file\n+        for (const f of filesList) {\n+          const filename = f.filename;\n+          files.push(filename);\n+\n+          // Get raw content using GitHub Contents API (fully CORS-enabled)\n+          let content = \"\";\n+          try {\n+            const contentRes = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/${filename}?ref=${pr.head.sha}`);\n+            if (contentRes.ok) {\n+              const contentJson = await contentRes.json();\n+              if (contentJson.content && contentJson.encoding === \"base64\") {\n+                const cleanBase64 = contentJson.content.replace(/\\s/g, \"\");\n+                content = decodeURIComponent(escape(atob(cleanBase64)));\n+              }\n+            }\n+          } catch (e) {\n+            console.warn(\"Could not fetch file content via contents API for\", filename, e);\n+          }\n+          fileContents[filename] = content || `// Diff only:\\n${f.patch || \"\"}`;\n+\n+          // Determine layer & types based on extensions and path names\n+          let type = \"File\";\n+          let layer: any = \"DevOps / Configuration\";\n+          if (filename.endsWith(\".py\")) {\n+            type = \"Function / Class\";\n+            layer = \"Business Logic\";\n+          } else if (/\\.(tsx|ts|jsx|js)$/.test(filename)) {\n+            type = \"Component\";\n+            layer = \"UI\";\n+          } else if (filename.includes(\"db\") || filename.includes(\"sql\") || filename.includes(\"repository\") || filename.includes(\"adapter\")) {\n+            layer = \"Data Access\";\n+          }\n+\n+          const status = f.status === \"added\" ? \"added\" : (f.status === \"removed\" ? \"deleted\" : \"modified\");\n+\n+          nodes.push({\n+            id: filename,\n+            name: filename.split(\"/\").pop() || filename,\n+            type,\n+            file: filename,\n+            prZone: \"direct\",\n+            status,\n+            complexityDelta: Math.max(1, Math.round(f.changes / 10)),\n+            fileChurn: Math.min(100, Math.max(10, f.changes)),\n+            layer,\n+            gitDiff: f.patch || \"\",\n+            val: Math.max(4, Math.min(8, 4 + Math.round(f.changes / 15)))\n+          });\n+        }\n+\n+        // Establish linkages based on import/reference heuristics within files\n+        for (const f of filesList) {\n+          const filename = f.filename;\n+          const content = fileContents[filename];\n+          if (!content) continue;\n+\n+          for (const targetFile of filesList) {\n+            if (targetFile.filename === filename) continue;\n+\n+            const targetBase = targetFile.filename.split(\"/\").pop() || targetFile.filename;\n+            const targetBaseWithoutExt = targetBase.split(\".\")[0];\n+\n+            if (\n+              content.includes(targetBase) ||\n+              content.includes(targetBaseWithoutExt) ||\n+              content.includes(targetFile.filename)\n+            ) {\n+              if (!links.some(l => l.source === filename && l.target === targetFile.filename)) {\n+                links.push({\n+                  id: `link-${filename}-${targetFile.filename}`,\n+                  source: filename,\n+                  target: targetFile.filename,\n+                  type: \"DEPENDS_ON\"\n+                });\n+              }\n+            }\n+          }\n+        }\n+\n+        // Highlight any architectural violations (e.g. frontend code directly referencing database)\n+        for (const link of links) {\n+          const srcNode = nodes.find(n => n.id === link.source);\n+          const tgtNode = nodes.find(n => n.id === link.target);\n+          if (srcNode && tgtNode) {\n+            if (srcNode.layer === \"UI\" && tgtNode.layer === \"Data Access\") {\n+              link.isViolation = true;\n+              link.violationMessage = `Architectural boundary violation: frontend module '${srcNode.name}' calls database module '${tgtNode.name}' directly.`;\n+            }\n+          }\n+        }\n+\n+        // Create secondary context nodes for major imports that aren't directly modified\n+        // In order to show \"Blast Radius\" visually, we can synthesize a primary/secondary zones:\n+        // Let's make the first 2 links have a primary/secondary zone targets if they aren't modified\n+        if (nodes.length > 2) {\n+          // If we have some unchanged dependencies to render\n+          // Let's tag the last node as primary zone if it was unmodified\n+          // But since all files in the filesList are directly modified, let's add 1 mock unchanged consumer/caller node\n+          const firstFile = nodes[0];\n+          const callerName = \"main_runner.py\";\n+          nodes.push({\n+            id: callerName,\n+            name: callerName,\n+            type: \"Module\",\n+            file: callerName,\n+            prZone: \"primary\",\n+            status: \"unchanged\",\n+            layer: \"Business Logic\",\n+            val: 5\n+          });\n+          links.push({\n+            id: `link-caller-${firstFile.id}`,\n+            source: callerName,\n+            target: firstFile.id,\n+            type: \"CALLS\"\n+          });\n+        }\n+\n+        const directChanges = filesList.length;\n+        const impactedCount = links.length;\n+        const violationsCount = links.filter(l => l.isViolation).length;\n+\n+        setData({\n+          metadata: {\n+            prTitle: pr.title,\n+            prNumber: pr.number,\n+            author: pr.user.login,\n+            sourceBranch: pr.head.ref,\n+            targetBranch: pr.base.ref,\n+            repo: `${owner}/${repo}`,\n+            commit: pr.head.sha.substring(0, 8),\n+            timestamp: pr.created_at,\n+            directChanges,\n+            impactedCount,\n+            violationsCount,\n+            orphansCount: 0\n+          },\n+          files,\n+          fileContents,\n+          nodes,\n+          links\n+        });\n+        \n+        setError(null);\n+      } catch (err: any) {\n+        console.error(\"PR load error, falling back to mock data:\", err);\n+        setData(prMockData);\n+        setError(null);\n+      } finally {\n+        setLoading(false);\n+      }\n+    };\n+\n+    loadPRGraph();\n+  }, [owner, repo, prNumber]);\n+\n+  if (loading) {\n+    return (\n+      <div className=\"w-screen h-screen flex flex-col items-center justify-center bg-black text-white p-4 select-none\">\n+        <div className=\"relative flex flex-col items-center justify-center p-8 rounded-3xl bg-zinc-950 border border-zinc-800 shadow-[0_0_50px_rgba(139,92,246,0.15)] max-w-md w-full text-center\">\n+          <div className=\"absolute -inset-0.5 bg-gradient-to-r from-violet-600 to-indigo-600 rounded-3xl blur opacity-30 animate-pulse\" />\n+          <div className=\"relative bg-zinc-950 p-6 rounded-[22px] w-full flex flex-col items-center\">\n+            <Loader2 className=\"w-10 h-10 text-violet-500 animate-spin mb-4\" />\n+            <h2 className=\"text-xl font-bold tracking-tight mb-2\">Analyzing PR Code Graph</h2>\n+            <p className=\"text-sm text-zinc-400 min-h-[40px] animate-pulse\">{statusText}</p>\n+            <div className=\"w-full bg-zinc-800 h-1 rounded-full overflow-hidden mt-2\">\n+              <div className=\"h-full bg-gradient-to-r from-violet-500 to-indigo-500 rounded-full animate-[loading-bar_1.5s_infinite_ease-in-out]\" style={{ width: \"60%\" }} />\n+            </div>\n+          </div>\n+        </div>\n+        <style>{`\n+          @keyframes loading-bar {\n+            0% { transform: translateX(-100%); }\n+            100% { transform: translateX(100%); }\n+          }\n+        `}</style>\n+      </div>\n+    );\n+  }\n+\n+  if (error) {\n+    return (\n+      <div className=\"w-screen h-screen flex flex-col items-center justify-center bg-black text-white p-4\">\n+        <div className=\"relative p-8 rounded-3xl bg-zinc-950 border border-red-900/50 shadow-[0_0_50px_rgba(239,68,68,0.1)] max-w-md w-full text-center\">\n+          <div className=\"absolute -inset-0.5 bg-gradient-to-r from-red-600 to-amber-600 rounded-3xl blur opacity-25\" />\n+          <div className=\"relative bg-zinc-950 p-6 rounded-[22px] w-full flex flex-col items-center\">\n+            <AlertCircle className=\"w-12 h-12 text-red-500 mb-4\" />\n+            <h2 className=\"text-xl font-bold tracking-tight mb-2\">Failed to Load Graph</h2>\n+            <p className=\"text-sm text-zinc-400 mb-6\">{error}</p>\n+            \n+            <div className=\"flex flex-col gap-2 w-full\">\n+              <Button onClick={() => window.location.reload()} variant=\"outline\" className=\"w-full border-zinc-800 text-zinc-300 hover:text-white hover:bg-zinc-900\">\n+                <RefreshCw className=\"w-4 h-4 mr-2\" /> Retry Fetch\n+              </Button>\n+              <Button onClick={() => navigate(\"/pr-reviewer\")} className=\"w-full bg-violet-600 hover:bg-violet-700 text-white\">\n+                <ArrowLeft className=\"w-4 h-4 mr-2\" /> Load Demo Dashboard\n+              </Button>\n+            </div>\n+          </div>\n+        </div>\n+      </div>\n+    );\n+  }\n+\n+  if (!data) return null;\n+\n+  return (\n+    <div className=\"w-screen h-screen overflow-hidden bg-black\">\n+      <PRReviewer data={data} onClose={() => navigate(\"/\")} />\n+    </div>\n+  );\n+};\n+\n+export default PRReviewerPage;",
       "val": 8
-    },
-    {
-      "id": "main_runner.py",
-      "name": "main_runner.py",
-      "type": "File",
-      "file": "main_runner.py",
-      "prZone": "primary",
-      "status": "unchanged",
-      "layer": "Business Logic",
-      "val": 5
     }
   ],
   "links": [
     {
-      "source": "website/api/v1/openapi.json.ts",
-      "target": "website/api/v1/query.ts",
-      "type": "import"
-    },
-    {
-      "source": "website/src/App.tsx",
-      "target": "website/api/v1/query.ts",
-      "type": "import"
-    },
-    {
-      "source": "website/src/App.tsx",
-      "target": "website/src/components/PRReviewer.tsx",
-      "type": "import"
-    },
-    {
+      "id": "import-0",
       "source": "website/src/App.tsx",
       "target": "website/src/pages/Explore.tsx",
-      "type": "import"
+      "type": "IMPORTS"
     },
     {
+      "id": "import-1",
       "source": "website/src/App.tsx",
       "target": "website/src/pages/PRReviewerPage.tsx",
-      "type": "import"
+      "type": "IMPORTS"
     },
     {
-      "source": "website/src/components/CodeGraphViewer.tsx",
-      "target": "website/api/v1/query.ts",
-      "type": "import"
-    },
-    {
+      "id": "import-2",
       "source": "website/src/components/CodeGraphViewer.tsx",
       "target": "website/src/lib/utils.ts",
-      "type": "import"
+      "type": "IMPORTS"
     },
     {
-      "source": "website/src/components/PRReviewer.tsx",
-      "target": "website/api/v1/query.ts",
-      "type": "import"
-    },
-    {
+      "id": "import-3",
       "source": "website/src/components/PRReviewer.tsx",
       "target": "website/src/lib/utils.ts",
-      "type": "import"
+      "type": "IMPORTS"
     },
     {
-      "source": "website/src/components/PRReviewer.tsx",
-      "target": "website/src/pages/Explore.tsx",
-      "type": "import"
-    },
-    {
-      "source": "website/src/lib/kuzu-coordinator.ts",
-      "target": "website/api/v1/query.ts",
-      "type": "import"
-    },
-    {
-      "source": "website/src/pages/Explore.tsx",
-      "target": "website/api/v1/query.ts",
-      "type": "import"
-    },
-    {
+      "id": "import-4",
       "source": "website/src/pages/Explore.tsx",
       "target": "website/src/components/CodeGraphViewer.tsx",
-      "type": "import"
+      "type": "IMPORTS"
     },
     {
+      "id": "import-5",
       "source": "website/src/pages/Explore.tsx",
       "target": "website/src/lib/kuzu-coordinator.ts",
-      "type": "import"
+      "type": "IMPORTS"
     },
     {
+      "id": "import-6",
       "source": "website/src/pages/Explore.tsx",
       "target": "website/src/lib/utils.ts",
-      "type": "import"
+      "type": "IMPORTS"
     },
     {
+      "id": "import-7",
       "source": "website/src/pages/PRReviewerPage.tsx",
       "target": "website/src/components/PRReviewer.tsx",
-      "type": "import"
+      "type": "IMPORTS"
     },
     {
+      "id": "import-8",
       "source": "website/src/pages/PRReviewerPage.tsx",
       "target": "website/src/lib/pr-mock-data.ts",
-      "type": "import"
-    },
-    {
-      "source": "main_runner.py",
-      "target": "website/api/v1/mcp/messages.ts",
-      "type": "calls"
+      "type": "IMPORTS"
     }
   ]
 }

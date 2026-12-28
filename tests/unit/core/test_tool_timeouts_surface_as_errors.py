@@ -55,6 +55,7 @@ ARGS = {
     "find_most_complex_functions": [{}],
     "list_indexed_repositories": [{}],
     "get_repository_stats": [{}, {"repo_path": "/r"}],
+    "get_repository_map": [{}, {"repo_path": "/r", "budget": 1000}],
     "generate_report": [{}],
     "find_java_spring_endpoints": [{}],
     "find_java_spring_beans": [{}],
