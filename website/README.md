@@ -20,11 +20,14 @@ Vite emits `dist/`. `scripts/sync_viz_dist.sh` at the repository root copies a b
 
 ## PR Reviewer
 
-Open [PR Reviewer](https://cgc.codes/pr-reviewer) and paste a public GitHub PR URL. Select a file to inspect its patch and connections. **List** searches every loaded path. **Explore full graph** opens the interactive graph and the existing `.cgc` export. **Share report** copies a link or Markdown, or downloads a 2400 × 1350 PNG to drop into a PR description or comment. Sharing from the viewer never posts a comment.
+Open [PR Reviewer](https://cgc.codes/pr-reviewer) and paste a public GitHub PR URL. Try [Requests #1385](https://cgc.codes/pr-reviewer/psf/requests/pull/1385?live=1). In **Linked tests**, select the mixed-case URL test and follow its path through the unchanged `Session.send` to `Session.get_adapter`. Click a step to open the source. **Files** retains the changed file list, patches and import hints. **Load latest** runs live analysis for saved examples.
 
-- The map groups up to eight files by directory, ranked by additions plus deletions. Folder branches show where files live. The review path highlights a separate cross-file relationship when available.
-- Live views use the GitHub API from the browser. Imports are hints from visible JavaScript, TypeScript and Python patches between changed files. Missing patches and unchanged callers limit coverage. GitHub caps the file list at 3,000 and can rate-limit requests. The Code tab fetches source on demand at the displayed commit.
-- Links to live views follow the latest PR. The PNG records the displayed commit. Saved examples include [a symbol graph from sktime-mcp](https://cgc.codes/pr-reviewer/sktime/sktime-mcp/pull/334). Select **Load latest** to bypass the saved graph.
+**Blast radius** uses CGC's in-browser Tree-sitter worker. CGC downloads code at the PR head SHA, restores original versions from validated reverse patches or the GitHub merge base, and links functions in each revision independently. It maps edit lines to the innermost functions and follows incoming calls up to eight hops. **Call changes** compares caller–callee pairs. **Explore call graph** opens the head impact graph in the interactive viewer.
+
+- Dashed edges represent inferred calls. A linked test has a static path to edited code. CGC does not execute a PR or measure runtime coverage. Reflection, dynamic dispatch, generated code, unsupported languages and external callers can leave paths unresolved.
+- Browser analysis supports Python, JavaScript, TypeScript, Java, C, C++, C#, Go, Rust, Ruby, PHP, Kotlin and Swift. It normally excludes build and dependency directories. A diff without supported functions still has a file view.
+- GitHub can rate-limit requests and exposes at most 3,000 changed files. The browser uses up to 1,200 source files, 384 KiB per file and an 8 MiB source budget for the head. Large or unavailable archives use a smaller selection of up to 72 source files, prioritizing edits and related code. Review the partial analysis notice for exclusions. Results are cached in memory by repository, PR and revision.
+- **Share report** copies Markdown or a link and exports a 2400 × 1350 PNG. Live links follow the latest PR. The PNG records the analyzed commit. Sharing never posts to GitHub.
 
 ### Add a report to a repository
 

@@ -3,8 +3,8 @@ import type { PRGraphData, PRLink, PRNode } from "./pr-mock-data";
 interface GitHubPR {
   title: string;
   user: { login: string } | null;
-  head: { sha: string; ref: string };
-  base: { ref: string };
+  head: { sha: string; ref: string; repo?: { full_name: string; size?: number } | null };
+  base: { ref: string; sha?: string };
   created_at: string;
   changed_files: number;
   additions: number;
@@ -175,6 +175,9 @@ export async function fetchGitHubPR(
       sourceBranch: pr.head.ref,
       targetBranch: pr.base.ref,
       commit: pr.head.sha,
+      baseCommit: pr.base.sha,
+      headRepo: pr.head.repo?.full_name,
+      headSizeKB: pr.head.repo?.size,
       timestamp: pr.created_at,
       changedFilesCount: pr.changed_files,
       additions: pr.additions,

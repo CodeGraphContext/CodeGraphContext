@@ -525,7 +525,7 @@ export default function PRReviewer({ data: rawData, onClose }: { data: any, onCl
   // Legend collapsible state
   const [legendCollapsed, setLegendCollapsed] = useState(() => window.innerWidth < 1024);
 
-  const prInsights = useMemo(() => data.nodes.every(n => n.type === "File")
+  const prInsights = useMemo(() => data.metadata.callGraph || data.nodes.every(n => n.type === "File")
     ? null : computePRInsights(data), [data]);
 
   // LEGEND & CONFIG STATE
@@ -1275,7 +1275,7 @@ export default function PRReviewer({ data: rawData, onClose }: { data: any, onCl
       setSelectedFile(path);
       const first = data.nodes.find(n => n.file === path && n.gitDiff);
       setSelectedNode(first ?? data.nodes.find(n => n.file === path) ?? null);
-      setCodePanelTab(first || data.metadata.source === "github" ? "review" : "code");
+      setCodePanelTab(first || (data.metadata.source === "github" && !data.metadata.callGraph) ? "review" : "code");
     } else if (targetLine) {
       setCodePanelTab('code');
       setTimeout(() => {
@@ -1596,10 +1596,15 @@ export default function PRReviewer({ data: rawData, onClose }: { data: any, onCl
 
                     {!prInsights ? (
                       <div className="space-y-3 text-xs">
-                        <h3 className="font-semibold">File connections</h3>
+                        <h3 className="font-semibold">{data.metadata.callGraph ? "PR call graph" : "File connections"}</h3>
                         <p className="leading-relaxed text-slate-400">
+                          {data.metadata.callGraph ? <>
+                            {data.nodes.length} functions · {data.links.length} calls in the PR head impact graph.
+                            {" "}{data.links.filter(l => l.inferred).length} links are inferred. Select a function to inspect it.
+                          </> : <>
                           {data.files.length} files · {data.links.length} import links in the {data.metadata.source === "github" ? "available diff" : "saved snapshot"}.
                           Select a file to inspect its patch. Imports alone cannot establish caller impact.
+                          </>}
                         </p>
                         {data.nodes.slice(0, 12).map(node => (
                           <button key={node.id} onClick={() => handleHighlightNode(node.id)}

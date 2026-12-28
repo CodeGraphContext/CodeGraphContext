@@ -23,6 +23,7 @@ export interface PRNode {
 
 export interface PRLink {
   id: string;
+  inferred?: boolean;
   source: string;
   target: string;
   type: string;
@@ -37,6 +38,10 @@ export interface PRGraphData {
   fileContents: Record<string, string>;
   metadata: {
     source?: 'github' | 'snapshot' | 'demo';
+    baseCommit?: string;
+    headRepo?: string;
+    headSizeKB?: number;
+    callGraph?: boolean;
     changedFilesCount?: number;
     additions?: number;
     deletions?: number;

@@ -1,3 +1,4 @@
+import type { PRAnalysis } from "./pr-impact-types";
 import type { PRGraphData, PRNode } from "./pr-mock-data";
 
 export interface ReportFile {
@@ -107,8 +108,27 @@ function literal(path: string) {
   return `${fence} ${clean} ${fence}`;
 }
 
-export function reviewMarkdown(report: PRReport, url: string) {
+export function reviewMarkdown(report: PRReport, url: string, impact?: PRAnalysis) {
   const { files, coverage, additions, deletions, meta, source, commit, fromPatches } = report;
+  if (impact) {
+    const { changed, callers, tests, paths, addedEdges, removedEdges } = impact;
+    const lines = [
+      `### [Blast radius · ${meta.repo} #${meta.prNumber}](${url})`, "",
+      `**${changed.length} changed functions** · ${callers.length} unchanged callers · ${tests.length} linked tests`,
+      `CGC indexed ${impact.filesIndexed} files at ${literal(commit)}. ${impact.partial ? "Partial analysis. " : ""}Static paths only. Tests were not run.`,
+    ];
+    if (paths.length) {
+      lines.push("", "**Call paths**", "");
+      const examples = [paths[0], paths.find(p => !p.edges[0].from.isTest)].filter(Boolean);
+      for (const path of new Set(examples)) {
+        const names = [path.edges[0].from.name, ...path.edges.map(e => e.to.name)];
+        lines.push(`- ${literal(names.join(" → "))} (${path.revision === "base" ? "before PR" : "PR head"}${path.edges.some(e => e.inferred) ? ", inferred" : ""})`);
+      }
+    }
+    lines.push("", `Call relationships · ${addedEdges.length} added · ${removedEdges.length} removed`,
+      "", `[Explore in CodeGraphContext](${url}) · [View diff on GitHub](${report.github}/files)`);
+    return lines.join("\n");
+  }
   const lines = [
     `### [Change map · ${meta.repo} #${meta.prNumber}](${url})`,
     "",

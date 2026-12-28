@@ -11,11 +11,24 @@ export function parseFilesIntoGraph(
     indexVariables?: boolean;
     maxNodes?: number;
     maxEdges?: number;
+    prAnalysis?: boolean;
+    signal?: AbortSignal;
   } = { indexVariables: true }
-): Promise<{ nodes: any[], links: any[], files: string[] }> {
+): Promise<{ nodes: any[], links: any[], files: string[], truncated?: boolean }> {
   return new Promise((resolve, reject) => {
+    const { signal, ...workerOptions } = options;
+    signal?.throwIfAborted();
     // Vite built-in worker support
     const worker = new Worker(new URL('./parser.worker.ts', import.meta.url), { type: 'module' });
+    const stop = () => {
+      worker.terminate();
+      signal?.removeEventListener("abort", abort);
+    };
+    const abort = () => {
+      stop();
+      reject(signal.reason);
+    };
+    signal?.addEventListener("abort", abort, { once: true });
     
     worker.onmessage = (e) => {
       const { type, payload } = e.data;
@@ -25,16 +38,16 @@ export function parseFilesIntoGraph(
         if (onProgressTracker) onProgressTracker("", -1, payload);
       } else if (type === 'DONE') {
         resolve(payload);
-        worker.terminate();
+        stop();
       } else if (type === 'ERROR') {
         reject(new Error(payload));
-        worker.terminate();
+        stop();
       }
     };
     
     worker.onerror = (e) => {
       reject(e);
-      worker.terminate();
+      stop();
     };
 
     // The main thread sends groups of messages to the worker
@@ -44,7 +57,7 @@ export function parseFilesIntoGraph(
       worker.postMessage({ type: 'ADD_FILES', files: chunk });
     }
     
-    worker.postMessage({ type: 'START', options });
+    worker.postMessage({ type: 'START', options: workerOptions });
   });
 }
 
