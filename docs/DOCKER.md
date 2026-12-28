@@ -2,28 +2,48 @@
 
 The image packages the Python CLI and built website assets. Use consistent source and configuration mounts so separate invocations can reopen the same graph.
 
+## Select an image
+
+The default is `codegraphcontext/codegraphcontext:latest`. Check the available
+manifests without starting a container.
+
+```bash
+docker manifest inspect codegraphcontext/codegraphcontext:latest
+docker manifest inspect ghcr.io/codegraphcontext/codegraphcontext:latest
+```
+
+A missing tag or an authorization error can prevent a pull. To use a checkout
+you trust, run these commands at its repository root in a Unix shell.
+
+```bash
+docker build -t cgc-local:dev .
+export CGC_IMAGE=cgc-local:dev
+docker run --rm --pull=never "$CGC_IMAGE" cgc --version
+```
+
+The build still downloads its base images and dependencies. Both the CLI and
+visualization services in Compose use `CGC_IMAGE`. Set it in the shell or
+Compose's `.env` file. Standalone `docker run` examples read the shell value.
+For an MCP client with a JSON argument list, replace the image argument with
+the literal tag `cgc-local:dev`.
+
 ## Index and query
 
 ```bash
 docker run --rm \
   -v "$(pwd):/workspace" \
   -v cgc-data:/home/cgc/.codegraphcontext \
-  codegraphcontext/codegraphcontext:latest cgc index .
+  "${CGC_IMAGE:-codegraphcontext/codegraphcontext:latest}" cgc index .
 
 docker run --rm \
   -v "$(pwd):/workspace" \
   -v cgc-data:/home/cgc/.codegraphcontext \
-  codegraphcontext/codegraphcontext:latest cgc list
+  "${CGC_IMAGE:-codegraphcontext/codegraphcontext:latest}" cgc list
 ```
 
 The named `cgc-data` volume persists graph data and configuration after the container exits. The source path inside the container is `/workspace`; MCP tool paths must use container-visible paths too. These mount examples use Unix shell syntax; adapt host paths for your shell.
 
-The publish workflow also targets `ghcr.io/codegraphcontext/codegraphcontext`. Docker Hub publishing depends on configured repository credentials. `latest` and `edge` follow successful builds of the default branch; neither name guarantees a stable release. Version/major/minor tags are produced for matching release tags. Check the registry for available tags, or build this checkout:
-
-```bash
-docker build -t cgc-local .
-docker run --rm cgc-local cgc version
-```
+The publish workflow also targets `ghcr.io/codegraphcontext/codegraphcontext`. Docker Hub publishing depends on configured repository credentials. `latest` and `edge` follow successful builds of the default branch; neither name guarantees a stable release. Version/major/minor tags are produced for matching release tags. Check the registry for available tags or follow the local build steps above.
 
 ## Compose
 
@@ -34,6 +54,8 @@ cp .env.example .env
 # Edit .env before starting services.
 docker compose run --rm codegraphcontext cgc index .
 ```
+
+For a local build, confirm the image names with `docker compose --profile viz config --images`, then use `docker compose run --rm --pull never codegraphcontext cgc index .`.
 
 For remote FalkorDB, start only its service and explicitly route the application to it:
 
@@ -63,7 +85,7 @@ Pass the full command explicitly, keeping stdin open without a pseudo-terminal:
 docker run -i --rm \
   -v "/path/to/project:/workspace" \
   -v cgc-data:/home/cgc/.codegraphcontext \
-  codegraphcontext/codegraphcontext:latest cgc mcp start
+  "${CGC_IMAGE:-codegraphcontext/codegraphcontext:latest}" cgc mcp start
 ```
 
 A client using an `mcpServers` configuration can launch that command as:
@@ -94,7 +116,7 @@ docker run --rm \
   -p 127.0.0.1:8080:8080 \
   -v "$(pwd):/workspace" \
   -v cgc-data:/home/cgc/.codegraphcontext \
-  codegraphcontext/codegraphcontext:latest cgc visualize --host 0.0.0.0 --port 8080
+  "${CGC_IMAGE:-codegraphcontext/codegraphcontext:latest}" cgc visualize --host 0.0.0.0 --port 8080
 ```
 
 Open `http://127.0.0.1:8080`. The viewer is separate from the HTTP gateway; replace the command with `cgc api start --host 0.0.0.0 --port 8080` if you need the gateway instead.

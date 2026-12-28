@@ -312,18 +312,25 @@ This enables GCF serialization for stdio tool responses. JSON remains the defaul
 
 ## Docker
 
-Persist both the source mount and graph configuration across invocations:
+If the registry returns `unauthorized` or `manifest unknown`, build from the repository root and select the local image. Skip this step when using the published default.
+
+```bash
+docker build -t cgc-local:dev .
+export CGC_IMAGE=cgc-local:dev
+```
+
+Persist both the source mount and graph configuration across invocations.
 
 ```bash
 docker run --rm \
   -v "$(pwd):/workspace" \
   -v cgc-data:/home/cgc/.codegraphcontext \
-  codegraphcontext/codegraphcontext:latest cgc index .
+  "${CGC_IMAGE:-codegraphcontext/codegraphcontext:latest}" cgc index .
 
 docker run --rm \
   -v "$(pwd):/workspace" \
   -v cgc-data:/home/cgc/.codegraphcontext \
-  codegraphcontext/codegraphcontext:latest cgc list
+  "${CGC_IMAGE:-codegraphcontext/codegraphcontext:latest}" cgc list
 ```
 
 The Compose service is named `codegraphcontext`. See the [Docker guide](docs/DOCKER.md) for Compose profiles, server connection settings, MCP transport, and image tags.
