@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useLocation } from "react-router-dom";
 import HeroSection from "../components/HeroSection";
+import "./hero-motion.css";
 import FeaturesSection from "../components/FeaturesSection";
 import InstallationSection from "../components/InstallationSection";
 import DemoSection from "../components/DemoSection";
@@ -29,7 +30,7 @@ const Index = () => {
 
   return (
     <main className="pt-16">
-      <div>
+      <div className="landing-hero">
         <HeroSection />
       </div>
       <div id="demo">
