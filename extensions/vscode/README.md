@@ -12,6 +12,8 @@ CodeGraphContext brings graph-native code intelligence into VS Code through CGC 
 - Engine configuration cockpit for executable/database/token controls.
 
 ## Build
+
+See the [VSIX verification and publishing checklist](RELEASING.md) before a release.
 - `npm install`
 - `npm run compile`
 - `npm run test`
