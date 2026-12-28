@@ -124,7 +124,7 @@ export default async function handler(req: any, res: any) {
 
         // Check if bundle already exists in manifest
         try {
-            const hfRepo = process.env.HF_REGISTRY_REPO || 'codegraphcontext/bundles';
+            const hfRepo = process.env.HF_REGISTRY_REPO || 'codegraphcontext/registry';
             const manifestResponse = await fetch(
                 `https://huggingface.co/datasets/${hfRepo}/raw/main/manifest.json`
             );
