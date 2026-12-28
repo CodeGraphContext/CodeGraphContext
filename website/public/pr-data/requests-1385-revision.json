@@ -1,0 +1,44 @@
+{
+  "source": "https://github.com/psf/requests/pull/1385",
+  "pr": {
+    "title": "Cope with mixed-case URL schemes (like 'HTTP') by lower-ifying 'url' string before calling startswith() on it",
+    "created_at": "2013-05-24T15:27:59Z",
+    "changed_files": 3,
+    "additions": 33,
+    "deletions": 5,
+    "head": {
+      "ref": "master",
+      "sha": "01993d21dc7d6fa8f0acf657425d2fead9b2ddea"
+    },
+    "base": {
+      "ref": "master",
+      "sha": "00ab8fbfea52795e5f40b18d4707a9799fcd0688"
+    },
+    "user": {
+      "login": "ghost"
+    }
+  },
+  "files": [
+    {
+      "filename": "requests/adapters.py",
+      "status": "modified",
+      "additions": 4,
+      "deletions": 4,
+      "patch": "@@ -118,7 +118,7 @@ def cert_verify(self, conn, url, verify, cert):\n         :param verify: Whether we should actually verify the certificate.\n         :param cert: The SSL certificate to verify.\n         \"\"\"\n-        if url.startswith('https') and verify:\n+        if url.lower().startswith('https') and verify:\n \n             cert_loc = None\n \n@@ -190,13 +190,13 @@ def get_connection(self, url, proxies=None):\n         :param proxies: (optional) A Requests-style dictionary of proxies used on this request.\n         \"\"\"\n         proxies = proxies or {}\n-        proxy = proxies.get(urlparse(url).scheme)\n+        proxy = proxies.get(urlparse(url.lower()).scheme)\n \n         if proxy:\n-            proxy = prepend_scheme_if_needed(proxy, urlparse(url).scheme)\n+            proxy = prepend_scheme_if_needed(proxy, urlparse(url.lower()).scheme)\n             conn = ProxyManager(self.poolmanager.connection_from_url(proxy))\n         else:\n-            conn = self.poolmanager.connection_from_url(url)\n+            conn = self.poolmanager.connection_from_url(url.lower())\n \n         return conn\n "
+    },
+    {
+      "filename": "requests/sessions.py",
+      "status": "modified",
+      "additions": 1,
+      "deletions": 1,
+      "patch": "@@ -467,7 +467,7 @@ def get_adapter(self, url):\n         \"\"\"Returns the appropriate connnection adapter for the given URL.\"\"\"\n         for (prefix, adapter) in self.adapters.items():\n \n-            if url.startswith(prefix):\n+            if url.lower().startswith(prefix):\n                 return adapter\n \n         # Nothing matches :-/"
+    },
+    {
+      "filename": "test_requests.py",
+      "status": "modified",
+      "additions": 28,
+      "deletions": 0,
+      "patch": "@@ -87,6 +87,34 @@ def test_params_are_added_before_fragment(self):\n         self.assertEqual(request.url,\n             \"http://example.com/path?key=value&a=b#fragment\")\n \n+    def test_mixed_case_scheme_acceptable(self):\n+        s = requests.Session()\n+        r = requests.Request('GET', 'http://httpbin.org/get')\n+        r = s.send(r.prepare())\n+        self.assertEqual(r.status_code,200)\n+        s = requests.Session()\n+        r = requests.Request('GET', 'HTTP://httpbin.org/get')\n+        r = s.send(r.prepare())\n+        self.assertEqual(r.status_code,200)\n+        r = requests.Request('GET', 'hTTp://httpbin.org/get')\n+        r = s.send(r.prepare())\n+        self.assertEqual(r.status_code,200)\n+        r = requests.Request('GET', 'HttP://httpbin.org/get')\n+        r = s.send(r.prepare())\n+        self.assertEqual(r.status_code,200)\n+        r = requests.Request('GET', 'https://httpbin.org/get')\n+        r = s.send(r.prepare())\n+        self.assertEqual(r.status_code,200)\n+        r = requests.Request('GET', 'HTTPS://httpbin.org/get')\n+        r = s.send(r.prepare())\n+        self.assertEqual(r.status_code,200)\n+        r = requests.Request('GET', 'hTTps://httpbin.org/get')\n+        r = s.send(r.prepare())\n+        self.assertEqual(r.status_code,200)\n+        r = requests.Request('GET', 'HttPs://httpbin.org/get')\n+        r = s.send(r.prepare())\n+        self.assertEqual(r.status_code,200)\n+\n     def test_HTTP_200_OK_GET_ALTERNATIVE(self):\n         r = requests.Request('GET', httpbin('get'))\n         s = requests.Session()"
+    }
+  ]
+}

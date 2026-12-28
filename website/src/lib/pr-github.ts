@@ -36,11 +36,17 @@ export function parsePRUrl(value: string): { owner: string; repo: string; number
   return validPR(owner, repo, number) ? { owner, repo, number } : null;
 }
 
+class PublicRateLimit extends Error {}
+
 async function github<T>(path: string, signal: AbortSignal): Promise<T> {
   const response = await fetch(`https://api.github.com/repos/${path}`, { signal, credentials: "omit" });
-  if (response.status === 403 || response.status === 429) {
-    throw new Error("GitHub denied the request or reached its rate limit. Try again later.");
+  if (response.status === 429 || (response.status === 403 && response.headers.get("x-ratelimit-remaining") === "0")) {
+    const reset = Number(response.headers.get("x-ratelimit-reset")) * 1000;
+    const when = Number.isFinite(reset) && reset > Date.now() && reset < Date.now() + 86400000
+      ? "Try again after " + new Date(reset).toLocaleTimeString() + "." : "Try again later.";
+    throw new PublicRateLimit("GitHub’s public API rate limit was reached. " + when);
   }
+  if (response.status === 403) throw new Error("GitHub denied access. Check that this pull request is public.");
   if (response.status === 404) {
     throw new Error("GitHub could not find this resource. Check the link and that the repository is public.");
   }
@@ -141,26 +147,59 @@ export async function fetchGitHubPR(
   // GitHub's PR files endpoint returns at most 3,000 files. Keep the full count
   // separately so the report can label a partial view rather than undercounting.
   const count = Math.min(3000, pr.changed_files);
-  const nodes: PRNode[] = [];
+  const changes: GitHubFile[] = [];
   for (let page = 1; page <= Math.ceil(count / 100); page++) {
-    const files = await github<GitHubFile[]>(`${path}/files?per_page=100&page=${page}`, signal);
-    for (const file of files) {
-      nodes.push({
-        id: file.filename,
-        file: file.filename,
-        name: file.filename.split("/").pop() || file.filename,
-        type: "File",
-        prZone: "direct",
-        status: file.status === "added" ? "added" : file.status === "removed" ? "deleted" : "modified",
-        additions: file.additions,
-        deletions: file.deletions,
-        previousFilename: file.previous_filename,
-        gitDiff: file.patch,
-        val: 4 + Math.min(4, Math.round((file.additions + file.deletions) / 15)),
-      });
+    changes.push(...await github<GitHubFile[]>(`${path}/files?per_page=100&page=${page}`, signal));
+  }
+  return reportData(owner, repo, number, pr, changes);
+}
+
+// A small saved diff keeps the landing example from consuming a visitor's
+// GitHub quota. Call paths and findings are always computed from source.
+const exampleSHA = "01993d21dc7d6fa8f0acf657425d2fead9b2ddea";
+export async function fetchReviewPR(
+  owner: string, repo: string, number: number, signal: AbortSignal, landing = false,
+): Promise<PRGraphData> {
+  if (owner.toLowerCase() !== "psf" || repo.toLowerCase() !== "requests" || number !== 1385) {
+    return fetchGitHubPR(owner, repo, number, signal);
+  }
+  if (!landing) {
+    try {
+      return await fetchGitHubPR(owner, repo, number, signal);
+    } catch (err) {
+      if (!(err instanceof PublicRateLimit)) throw err;
     }
   }
+  signal.throwIfAborted();
+  const response = await fetch("/pr-data/requests-1385-revision.json", { signal, credentials:"omit" });
+  if (!response.ok) throw new Error("The saved example is unavailable. Paste another public PR URL above.");
+  const saved: { source:string; pr:GitHubPR; files:GitHubFile[] } = await response.json();
+  if (saved.source !== "https://github.com/psf/requests/pull/1385" || saved.pr.head.sha !== exampleSHA) {
+    throw new Error("The saved PR revision did not match.");
+  }
+  const data = reportData("psf", "requests", 1385, saved.pr, saved.files);
+  data.metadata.pinned = landing ? "example" : "limit";
+  return data;
+}
 
+function reportData(owner: string, repo: string, number: number, pr: GitHubPR, changes: GitHubFile[]): PRGraphData {
+  const count = Math.min(3000, pr.changed_files);
+  const nodes: PRNode[] = [];
+  for (const file of changes) {
+    nodes.push({
+      id: file.filename,
+      file: file.filename,
+      name: file.filename.split("/").pop() || file.filename,
+      type: "File",
+      prZone: "direct",
+      status: file.status === "added" ? "added" : file.status === "removed" ? "deleted" : "modified",
+      additions: file.additions,
+      deletions: file.deletions,
+      previousFilename: file.previous_filename,
+      gitDiff: file.patch,
+      val: 4 + Math.min(4, Math.round((file.additions + file.deletions) / 15)),
+    });
+  }
   const files = nodes.map(n => n.file);
   if (files.length !== count || new Set(files).size !== count) {
     throw new Error("The list of changed files is incomplete or the PR changed while loading. Try again.");

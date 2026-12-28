@@ -42,6 +42,7 @@ export interface PRGraphData {
     baseCommit?: string;
     headRepo?: string;
     headSizeKB?: number;
+    pinned?: "example" | "limit";
     callGraph?: boolean;
     changedFilesCount?: number;
     additions?: number;

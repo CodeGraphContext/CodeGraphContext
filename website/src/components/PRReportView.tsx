@@ -226,6 +226,10 @@ export default function PRReportView({ data, onExplore }: { data: PRGraphData; o
           <GitPullRequest size={18} className="shrink-0" /><span className="truncate">{meta.repo}</span> #{meta.prNumber}
         </a>
         <span className="rounded-md bg-white/[.06] px-2 py-1 text-xs text-slate-300">{live && impact ? "CGC code graph" : report.source}</span>
+        {meta.pinned && <span className="text-xs text-amber-200">
+          {meta.pinned === "limit" ? "GitHub rate limit reached · Saved diff" : "Example · Saved diff"} at {report.commit}
+        </span>}
+        {meta.pinned === "example" && <Link to={report.route} className="text-xs text-violet-300 underline underline-offset-4">Load latest</Link>}
         {meta.source === "snapshot" && <Link to={report.route + "?live=1"} className="text-xs text-slate-400 underline underline-offset-4 hover:text-white">Load latest</Link>}
       </div>
       <div className="mb-3 mt-3 flex flex-wrap items-center justify-between gap-4">
