@@ -1769,6 +1769,7 @@ def index(
     context: Optional[str] = typer.Option(None, "--context", "-c", help="Specific context to use (overrides mode/default)"),
     summarize: bool = typer.Option(False, "--summarize", "-s", help="Show a summary of the indexed codebase after indexing"),
     no_progress: bool = typer.Option(False, "--no-progress", help="Disable live progress rendering during indexing."),
+    dry_run: bool = typer.Option(False, "--dry-run", help="List files without opening the graph."),
 ):
     """
     Indexes a directory or file by adding it to the code graph.
@@ -1777,6 +1778,17 @@ def index(
     Use --force to delete the existing index and rebuild from scratch.
     Use --summarize to display a summary after indexing.
     """
+    # Direct Python callers can leave the Typer OptionInfo default in place.
+    if dry_run is True:
+        from .index_preview import preview_index
+
+        try:
+            preview_index(Path(path or "."), context if isinstance(context, str) else None)
+        except (OSError, ValueError, RuntimeError) as exc:
+            typer.echo(f"Index preview failed: {exc}", err=True)
+            raise typer.Exit(1) from exc
+        return
+
     _load_credentials()
     if path is None:
         path = str(Path.cwd())
@@ -3571,12 +3583,13 @@ def index_abbrev(
     force: bool = typer.Option(False, "--force", "-f", help="Force re-index (delete existing and rebuild)"),
     summarize: bool = typer.Option(False, "--summarize", "-s", help="Display a codebase summary after indexing"),
     context: Optional[str] = typer.Option(None, "--context", "-c", help="Specific context to use"),
-    no_progress: bool = typer.Option(False, "--no-progress", help="Disable live progress rendering during indexing.")
+    no_progress: bool = typer.Option(False, "--no-progress", help="Disable live progress rendering during indexing."),
+    dry_run: bool = typer.Option(False, "--dry-run", help="List files without opening the graph."),
 ):
     """Shortcut for 'cgc index'"""
     # `summarize` must be passed explicitly: omitted, it keeps its OptionInfo
     # sentinel, which is truthy — so `cgc i` always printed the summary.
-    index(path, force=force, summarize=summarize, context=context, no_progress=no_progress)
+    index(path, force=force, summarize=summarize, context=context, no_progress=no_progress, dry_run=dry_run)
 
 @app.command("ls", rich_help_panel="Shortcuts")
 def list_abbrev(

@@ -1123,6 +1123,7 @@ def resolve_context(
     cwd: Optional[Path] = None,
     *,
     require_valid_config: bool = False,
+    create_local: bool = True,
 ) -> ResolvedContext:
     """
     Determine which context / DB to use.
@@ -1162,6 +1163,12 @@ def resolve_context(
     # If we are in per-repo mode and no local folder was found, create it in CWD
     if local_cgc is None and cfg.mode == "per-repo":
         local_cgc = cwd / ".codegraphcontext"
+        if not create_local:
+            # No local context exists yet. Discovery only needs its ignore path.
+            return ResolvedContext(
+                mode="per-repo", context_name="", database="", db_path="",
+                cgcignore_path=str(local_cgc / ".cgcignore"), is_local=True,
+            )
         local_cgc.mkdir(parents=True, exist_ok=True)
         (local_cgc / "db").mkdir(exist_ok=True)
 

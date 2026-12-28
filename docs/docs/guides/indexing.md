@@ -24,6 +24,12 @@ cgc index ./src/core
 cgc index ./src/main.py
 ```
 
+### Preview file selection
+
+Run `cgc index . --dry-run` or `cgc i . --dry-run --context my-project` to list selected files and skipped paths before indexing. The preview applies the normal discovery filters, lists canonical targets for selected symlinks, and flags potentially sensitive names such as `.env`, private keys, logs and database files. A warning does not exclude a file. Review the list and edit `.cgcignore` as needed. The preview can take longer than ordinary discovery because it also lists entries in ignored directories.
+
+The preview returns before opening a graph, registering a repository, creating local context or ignore files, or starting parsers. This also applies with `--force`. A remote database can receive paths, symbol names and, when enabled, source text during a real index. Choose an embedded database if those data must remain local.
+
 ### Overwriting the Index
 The CLI can skip an already-indexed repository when its indexed file count satisfies discovery. Re-running `index` is not a guarantee that changed file contents were refreshed. Use `cgc update .` (a rebuild), a running watcher, or explicitly delete and rebuild the repository index with `--force`:
 
