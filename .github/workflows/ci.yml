@@ -51,8 +51,13 @@ jobs:
             -ignore '^unexpected key "queue" for "concurrency" section\.'
       - name: Lint changed Python files
         run: |
-          if [[ -s "$RUNNER_TEMP/changed-python" ]]; then
-            python -m pip install ruff==0.15.17
+          if [[ -s "$RUNNER_TEMP/changed-python" || "${{ steps.select.outputs.full }}" == true ]]; then
+            python -m pip install ruff==0.17.8
+            # Keep the existing format baseline while introducing checks for more files.
+            formatted=(src/codegraphcontext/core/{graph_query,database_kuzu,database_ladybug}.py
+                       src/codegraphcontext/tools/indexing/{embeddings,vector_resolver}.py)
+            ruff format --check scripts/ci "${formatted[@]}"
+            ruff check --select F,E9 "${formatted[@]}" src/codegraphcontext/core/database_embedded_kuzu.py
             xargs -0 -r ruff check --select F,E9 -- < "$RUNNER_TEMP/changed-python"
           fi
 
@@ -186,7 +191,16 @@ jobs:
       - run: npm ci
       - run: npm run compile
       - run: node --test out/testing/*.test.js
+      - name: Check VSIX packaging with a local fixture
+        env:
+          CGC_BINARY_SKIP: '1'
+        run: |
+          mkdir -p bin
+          printf '%s\n' 'Packaging test fixture' > bin/cgc-windows.exe
+          npx --no-install vsce package --allow-star-activation -o "$RUNNER_TEMP/smoke.vsix"
+          unzip -p "$RUNNER_TEMP/smoke.vsix" extension/bin/cgc-windows.exe | cmp - bin/cgc-windows.exe
       - name: Run package validation tests when available
+        if: hashFiles('extensions/vscode/scripts/test_*.py') != ''
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
 
   docker:
@@ -226,6 +240,9 @@ jobs:
 
   ci-gate:
     name: ci-gate
+    permissions:
+      contents: read
+      actions: read
     if: always()
     needs: [plan, security, python, e2e, relate, macos, parity, timings, binary, docs, wheel, website, vscode, docker]
     runs-on: ubuntu-latest
@@ -239,6 +256,14 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: python3 scripts/ci/gate.py
+      - name: Report queue time separately from execution
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" > "$RUNNER_TEMP/jobs.json"
+          python3 scripts/ci/timings.py "$RUNNER_TEMP/jobs.json"
 
   publish-docs:
     needs: [plan, ci-gate]

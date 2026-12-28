@@ -77,3 +77,20 @@ class Selection(unittest.TestCase):
             for action in re.findall(r"uses:\s+([^\s]+)", workflow.read_text()):
                 if not action.startswith("./"):
                     self.assertRegex(action, r"@[0-9a-f]{40}$", str(workflow))
+
+    def test_timings_keep_queue_delay_out_of_runtime(self):
+        from timings import summarize
+
+        job = {
+            "id": 10,
+            "name": "pytest",
+            "html_url": "https://example.test/10",
+            "created_at": "2026-01-01T00:00:00Z",
+            "started_at": "2026-01-01T00:01:30Z",
+            "completed_at": "2026-01-01T00:02:00Z",
+            "conclusion": "success",
+            "runner_id": 42,
+        }
+        rows = list(summarize([job, dict(job, runner_id=None, conclusion="cancelled")]))
+        self.assertIn("success | 90 | 30", rows[-2])
+        self.assertIn("cancelled | unassigned | unassigned", rows[-1])

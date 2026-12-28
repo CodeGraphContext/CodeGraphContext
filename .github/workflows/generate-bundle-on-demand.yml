@@ -178,7 +178,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Check optional mail configuration
+        id: mail
+        env:
+          USERNAME: ${{ secrets.MAIL_USERNAME }}
+          PASSWORD: ${{ secrets.MAIL_PASSWORD }}
+        run: |
+          if [[ -n "$USERNAME" && -n "$PASSWORD" ]]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Bundle published. Email delivery is not configured."
+          fi
       - uses: dawidd6/action-send-mail@23dcd4cda5c371c0d0ce1dc09d65d627bf91018d # v25
+        if: steps.mail.outputs.configured == 'true'
         with:
           server_address: smtp.gmail.com
           server_port: 465

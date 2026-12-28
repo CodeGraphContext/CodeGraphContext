@@ -26,10 +26,12 @@ Apply the `code-graph` label to request a downloadable PR graph. Its workflow su
 
 Project 3 uses label names as Status options. Configure the scoped `ROUTE_ISSUES_PAT` for the metadata-only mapper. Use project auto-add rules for routine membership. The mapper handles just the nine labels that require a Status update.
 
+Vercel preview builds skip a known unchanged website tree. Missing history falls back to building. Set `CGC_FORCE_PREVIEW=1` to request a preview explicitly. Vercel can still require authorization before evaluating its build command. Docker Hub login and bundle notification email are optional. Without their respective credentials, images go to GHCR and bundles remain available in the registry.
+
 ## Rollout and release
 
 After this workflow reaches main and its PR result is visible, add `ci-gate` from GitHub Actions to the main ruleset alongside the independent approval. Keep the code-scanning findings policy separate from the two analysis jobs. A successful analysis means the scanner ran. It can still report alerts. Leave optional previews, graph requests, label routing and deployment jobs out of required PR checks.
 
-Use a manual CI run to exercise the full matrix without publishing. Check the plan summary before retrying failures. Retry only the failed jobs for an unassigned runner once capacity returns. Investigate failed assertions and deployment errors before any retry. Never replay a release to recover a test job.
+Use a manual CI run to exercise the full matrix without publishing. Check the plan and gate summaries before retrying failures. The latter reports wait and execution times separately and warns about waits over 20 minutes. Retry only the failed jobs for an unassigned runner once capacity returns. Investigate failed assertions and deployment errors before any retry. Never replay a release to recover a test job.
 
 Only trusted main pushes with relevant inputs deploy a verified site or publish images. Version tags build and smoke-test every release binary before the GitHub release and multi-architecture image publication. Tag the same main commit as the package version bump. The PyPI workflow has its own stable-version policy and protected environment. Manual PyPI dispatch defaults to a dry run. Disable dry run only for a requested publication.
