@@ -202,7 +202,7 @@ export async function resolveRepoMetadata(
       }
     }
   } catch (err) {
-    console.warn(`[Explore] Failed to resolve branch metadata for ${ref.fullPath}:`, err);
+    console.warn("[Explore] Failed to resolve branch metadata for %s:", ref.fullPath, err);
   }
 
   return { detectedBranch, latestCommitSha };
