@@ -13,9 +13,22 @@ npm run dev
 # Default development URL: http://localhost:8080
 npm run build
 npm run test:summary
+npm run test:pr
 ```
 
 Vite emits `dist/`. `scripts/sync_viz_dist.sh` at the repository root copies a built website into the Python package's visualization assets when preparing that bundle. See [updating docs and website](../docs/UPDATING_DOCS.md) for checks and deployment behavior.
+
+## PR Reviewer
+
+Open [PR Reviewer](https://cgc.codes/pr-reviewer) and paste a public GitHub PR URL. Select a file to inspect its patch and connections. **List** searches every loaded path. **Explore full graph** opens the interactive graph and the existing `.cgc` export. **Share report** copies a link or Markdown, or downloads a 2400 × 1350 PNG to drop into a PR description or comment. Sharing from the viewer never posts a comment.
+
+- The map groups up to eight files by directory, ranked by additions plus deletions. Folder branches show where files live. The review path highlights a separate cross-file relationship when available.
+- Live views use the GitHub API from the browser. Imports are hints from visible JavaScript, TypeScript and Python patches between changed files. Missing patches and unchanged callers limit coverage. GitHub caps the file list at 3,000 and can rate-limit requests. The Code tab fetches source on demand at the displayed commit.
+- Links to live views follow the latest PR. The PNG records the displayed commit. Saved examples include [a symbol graph from sktime-mcp](https://cgc.codes/pr-reviewer/sktime/sktime-mcp/pull/334). Select **Load latest** to bypass the saved graph.
+
+### Add a report to a repository
+
+Open a public pull request in the viewer and choose **Share report**. Paste the copied Markdown into the PR description or attach the PNG. To link directly to a live report, use `https://cgc.codes/pr-reviewer/OWNER/REPO/pull/NUMBER?live=1` with your repository and pull request number. No app installation or write access is needed to view the report.
 
 ## Content and indexing modes
 
