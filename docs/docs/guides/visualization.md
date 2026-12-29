@@ -150,6 +150,28 @@ All other provider keys keep their priority over Requesty, and an explicit
 `LITELLM_MODEL` takes precedence over all of them. Use only the Requesty key and
 unset `LITELLM_MODEL` to select it.
 
+### Natural-language graph queries with MartLLM
+
+The AI query feature can also use [MartLLM](https://martllm.com/?ref=agent:codegraphcontext),
+an OpenAI-compatible API for chat models such as DeepSeek, Qwen, Kimi and GLM with one
+prepaid key. Create a key at
+[martllm.com/dashboard/keys](https://martllm.com/signup?ref=agent:codegraphcontext&next=/dashboard/keys)
+and set it before starting the server:
+
+```bash
+export MARTLLM_API_KEY="your-martllm-key"
+cgc visualize
+```
+
+The default endpoint is `https://api.martllm.com/v1` and the default model is
+`deepseek/deepseek-v4-flash`. Set `MARTLLM_MODEL` to another `vendor/model` ID from the
+public model list (`GET https://api.martllm.com/v1/models`, no key needed), for example
+`MARTLLM_MODEL=qwen/qwen3-coder`. Set `MARTLLM_API_BASE` to override the endpoint.
+
+All other provider keys keep their priority over MartLLM, and an explicit
+`LITELLM_MODEL` takes precedence over all of them. Use only the MartLLM key and
+unset `LITELLM_MODEL` to select it.
+
 ---
 
 ## 3. Neo4j Browser Visualizations (Neo4j Backend Only)
