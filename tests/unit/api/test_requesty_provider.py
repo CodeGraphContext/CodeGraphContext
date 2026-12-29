@@ -19,6 +19,7 @@ def isolated_provider_keys(monkeypatch):
         "RUNCRATE_API_KEY",
         "WORLDROUTER_API_KEY",
         "REQUESTY_API_KEY",
+        "VOIGHT_API_KEY",
         "REQUESTY_API_BASE",
         "REQUESTY_MODEL",
     ):
