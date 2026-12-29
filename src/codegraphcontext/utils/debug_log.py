@@ -66,7 +66,9 @@ def debug_log(message):
     Path(debug_file).parent.mkdir(parents=True, exist_ok=True)
     
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    with open(debug_file, "a") as f:
+    # File names and queries can hold any character. The Windows code page cannot write them all,
+    # and callers that catch ValueError or Exception would then change what gets indexed.
+    with open(debug_file, "a", encoding="utf-8", errors="backslashreplace") as f:
         f.write(f"[{timestamp}] {message}\n")
         f.flush()
 
