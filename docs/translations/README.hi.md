@@ -534,7 +534,7 @@ codegraphcontext find pattern "Auth" --viz
 
    - यह आपकी मौजूदा डायरेक्टरी में संदर्भ के लिए एक `mcp.json` फ़ाइल बनाता है।
    - यह आपके डेटाबेस क्रेडेंशियल्स को `~/.codegraphcontext/.env` में सुरक्षित रूप से रखता है।
-   - यह आपके चुने हुए IDE/CLI की सेटिंग्स फ़ाइल (जैसे `.claude.json` या VS Code की `settings.json`) अपडेट करता है।
+   - यह आपके चुने हुए IDE/CLI की सेटिंग्स फ़ाइल (जैसे `~/.claude.json` या Cursor की `~/.cursor/mcp.json`) अपडेट करता है।
 
 2. **शुरू करें:** MCP सर्वर लॉन्च करें:
 
@@ -571,7 +571,7 @@ codegraphcontext find pattern "Auth" --viz
 
 `codegraphcontext mcp setup` कमांड आपके IDE/CLI को अपने-आप कॉन्फ़िगर करने की कोशिश करती है। अगर आप ऑटोमैटिक सेटअप इस्तेमाल नहीं करना चाहते, या आपका टूल समर्थित नहीं है, तो आप इसे मैन्युअली कॉन्फ़िगर कर सकते हैं।
 
-अपने क्लाइंट की सेटिंग्स फ़ाइल (जैसे VS Code की `settings.json` या `.claude.json`) में यह सर्वर कॉन्फ़िगरेशन जोड़ें:
+अपने क्लाइंट की सेटिंग्स फ़ाइल (जैसे Cursor की `~/.cursor/mcp.json` या `~/.claude.json`) में यह सर्वर कॉन्फ़िगरेशन जोड़ें:
 
 ```json
 {
@@ -581,9 +581,7 @@ codegraphcontext find pattern "Auth" --viz
       "args": [
         "mcp",
         "start"
-      ],
-      "disabled": false,
-      "alwaysAllow": []
+      ]
     }
   }
 }
@@ -612,9 +610,7 @@ OpenCode के साथ MCP सर्वर इंस्टॉल और क�
         "NEO4J_URI": "YOUR_NEO4J_URI",
         "NEO4J_USERNAME": "YOUR_NEO4J_USERNAME",
         "NEO4J_PASSWORD": "YOUR_NEO4J_PASSWORD"
-      },
-      "disabled": false,
-      "alwaysAllow": []
+      }
     }
   }
 }

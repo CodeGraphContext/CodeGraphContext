@@ -107,12 +107,13 @@ def test_configure_ide_escapes_paths_and_errors(monkeypatch, tmp_path):
     monkeypatch.setattr(setup_wizard, "console", console)
 
     home_dir = tmp_path / "home[/bold red][tag]"
-    vscode_dir = home_dir / ".config" / "Code" / "User"
-    vscode_dir.mkdir(parents=True)
-    settings_file = vscode_dir / "settings.json"
+    copilot_dir = home_dir / ".copilot"
+    copilot_dir.mkdir(parents=True)
+    settings_file = copilot_dir / "mcp-config.json"
     settings_file.write_text("{invalid json")
 
     monkeypatch.setattr(Path, "home", lambda: home_dir)
+    monkeypatch.delenv("COPILOT_HOME", raising=False)
     answers = iter([{"configure_ide": True}, {"ide_choice": "VS Code"}])
     monkeypatch.setattr(setup_wizard, "prompt", lambda _q: next(answers))
 

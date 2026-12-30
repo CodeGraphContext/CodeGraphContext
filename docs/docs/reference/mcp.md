@@ -14,6 +14,14 @@ arguments, defaults, enums and nested constraints. It replaces manually
 maintained tool counts and old version labels. The connected server remains
 authoritative for its installed version and `disabledTools` configuration.
 
+To hide tools from every client, list them under `disabledTools` in an `mcp.json`
+in the server's working directory. `cgc mcp setup` keeps this list when it
+rewrites the file:
+
+```json
+{"mcpServers": {"CodeGraphContext": {"tools": {"disabledTools": ["delete_repository"]}}}}
+```
+
 See [MCP setup](../getting-started/mcp-setup.md) for client configuration and
 [operating notes](mcp-operating-notes.md) for backend, memory, offline and
 lifecycle limitations.

@@ -361,7 +361,7 @@ cgc find pattern "Auth" --viz
     После успешной настройки команда `cgc mcp setup` сгенерирует и разместит необходимые конфигурационные файлы:
     *   Создаст файл `mcp.json` в текущей директории для справки.
     *   Надежно сохранит учетные данные БД в `~/.codegraphcontext/.env`.
-    *   Обновит файл настроек выбранной IDE/CLI (например, `.claude.json` или `settings.json` в VS Code).
+    *   Обновит файл настроек выбранной IDE/CLI (например, `~/.claude.json` или `~/.cursor/mcp.json` в Cursor).
 
 2.  **Запуск:** Запустите MCP-сервер:    
     ```bash
@@ -396,7 +396,7 @@ cgc find pattern "Auth" --viz
 
 Команда `cgc mcp setup` пытается автоматически настроить вашу IDE/CLI. Если вы предпочитаете отказаться от автонастройки или ваш инструмент пока не поддерживается, вы можете настроить всё вручную.
 
-Добавьте следующую конфигурацию сервера в файл настроек вашего клиента (например, `settings.json` в VS Code или `.claude.json`):
+Добавьте следующую конфигурацию сервера в файл настроек вашего клиента (например, `~/.cursor/mcp.json` в Cursor или `~/.claude.json`):
 
 ```json
 {
@@ -411,9 +411,7 @@ cgc find pattern "Auth" --viz
         "NEO4J_URI": "YOUR_NEO4J_URI",
         "NEO4J_USERNAME": "YOUR_NEO4J_USERNAME",
         "NEO4J_PASSWORD": "YOUR_NEO4J_PASSWORD"
-      },
-      "disabled": false,
-      "alwaysAllow": []
+      }
     }
   }
 }
