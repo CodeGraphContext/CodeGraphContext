@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import ts from 'typescript';
 
 const MODULES = {
+  '../server/registry.js': new URL('../server/registry.js', import.meta.url).href,
   '../server/security.js': new URL('../server/security.js', import.meta.url).href,
   jszip: import.meta.resolve('jszip'),
 };

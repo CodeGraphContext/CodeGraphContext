@@ -14,6 +14,7 @@ import {
     parseGitHubRepoUrl,
     setRepoCooldown,
 } from '../server/security.js';
+import { findNewestBundle } from '../server/registry.js';
 
 export default async function handler(req: any, res: any) {
     // Only allow POST requests
@@ -131,9 +132,7 @@ export default async function handler(req: any, res: any) {
 
             if (manifestResponse.ok) {
                 const manifest = await manifestResponse.json();
-                const existingBundle = manifest.bundles?.find(
-                    (b: any) => b.repo === `${owner}/${repo}`
-                );
+                const existingBundle: any = findNewestBundle(manifest, `${owner}/${repo}`);
 
                 if (existingBundle) {
                     // Bundle already exists, return it

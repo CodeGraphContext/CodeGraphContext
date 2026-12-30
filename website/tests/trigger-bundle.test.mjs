@@ -3,6 +3,7 @@ import { beforeEach, test } from 'node:test';
 import {
   __resetSecurityStateForTests, isValidEmail, parseGitHubRepoUrl,
 } from '../server/security.js';
+import { findNewestBundle } from '../server/registry.js';
 import { loadHandler, response } from './load-handler.mjs';
 
 const handler = await loadHandler('trigger-bundle');
@@ -147,6 +148,16 @@ test('bundle-status looks in the same registry', async (t) => {
   await (await loadHandler('bundle-status'))({ query: { repo: 'o/r' } }, res);
   assert.equal(res.payload.status, 'ready');
   assert.deepEqual(urls, [MANIFEST_URL]);
+});
+
+test('the newest bundle wins when a repository has several', async (t) => {
+  const old = { repo: 'o/r', generated_at: '2026-05-27T10:00:00.000Z', download_url: 'old' };
+  const newest = { repo: 'o/r', generated_at: '2026-12-28T03:17:00Z', download_url: 'newest' };
+  const bundles = [{ repo: 'o/r', download_url: 'undated' }, old, newest, { ...old }, { ...newest, repo: 'o/other', download_url: 'other' }];
+  const { res } = await post(t, { repoUrl: 'https://github.com/o/r' }, bundles);
+  assert.equal(res.payload.download_url, 'newest');
+  assert.equal(findNewestBundle({ bundles }, 'o/none'), undefined);
+  assert.equal(findNewestBundle({}, 'o/r'), undefined);
 });
 
 test('bundle-status accepts digits only as a run ID', async (t) => {
