@@ -11,7 +11,7 @@
 - 🇯🇵 [日本語](README.ja.md)
 - 🇮🇳 [தமிழ்](README.ta.md)
 - 🇮🇳 [हिन्दी](README.hi.md)
-- 🇪🇸 [Español (parcial)](README.es.md)
+- 🇪🇸 [Español](README.es.md)
 - 🇧🇷 [Português (Brasil)](README.pt-BR.md)
 
 🌍 **Ajude a traduzir o CodeGraphContext para o seu idioma: abra uma [issue no GitHub](https://github.com/CodeGraphContext/CodeGraphContext/issues) e envie um pull request!**
