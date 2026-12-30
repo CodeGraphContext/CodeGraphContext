@@ -25,7 +25,7 @@ Server generation depends on network access, repository eligibility, service con
 
 The viewer offers graph layouts, node details, search, filtering, and exports. Node and relationship coverage reflects the selected input path. Graph size and layout affect browser resource use.
 
-Heuristic summaries run locally. Optional **BYOK Settings** select Gemini, Mistral, or Anthropic for AI summaries and save the chosen configuration/key in this browser's local storage. AI requests send selected graph context to that provider. This is separate from environment-based provider settings in the [local Python visualizer](visualization.md).
+Heuristic summaries run locally. Optional **BYOK Settings** select Gemini, Mistral, Anthropic, Requesty, a local Ollama server, or another OpenAI-compatible endpoint for AI queries and save the chosen configuration/key in this browser's local storage. AI requests send graph context to that provider or endpoint. Ollama must allow the site first: `OLLAMA_ORIGINS=https://cgc.codes ollama serve`. This is separate from environment-based provider settings in the [local Python visualizer](visualization.md).
 
 ## Data flow and caching
 

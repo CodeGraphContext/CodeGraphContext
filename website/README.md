@@ -13,6 +13,7 @@ npm run dev
 # Default development URL: http://localhost:8080
 npm run build
 npm run test:summary
+npm run test:site
 npm run test:pr
 npm run test:api
 ```
@@ -58,6 +59,7 @@ Open a public pull request in the viewer and choose **Share report**. Paste the 
 
 - `src/pages/Index.tsx`: landing page composition.
 - `src/components/InstallationSection.tsx`, `FeaturesSection.tsx`, `Footer.tsx`: setup, capabilities, and resource links.
+- `src/data/language-support.ts`: the language support matrix. `npm run test:site` compares it with the Python registry, SCIP configuration and browser file filters.
 - `src/data/mcp-examples.json`: cookbook examples shared with the generated documentation. Validate against the Python registry with `python scripts/check_documentation.py` after building MkDocs from the repository root.
 - `src/lib/parser.worker.ts`: browser/WASM extraction. File-intake filters and grammars differ from the Python engine.
 - `api/`: hosted serverless services, including public repository bundle requests; these are separate from `cgc api start`.
@@ -68,9 +70,19 @@ See the [playground guide](../docs/docs/guides/playground.md) for capability and
 
 ## Optional AI providers
 
-In **AI Knowledge Explorer → BYOK Settings**, choose Gemini, Mistral, or Anthropic and provide the corresponding key. Model IDs must be available to that account; defaults are defined in `src/lib/summary-engine.ts`.
+In **AI Knowledge Explorer → BYOK Settings**, choose a provider. `LLM_PROVIDERS` in `src/lib/summary-engine.ts` defines the options, defaults and required fields.
 
-The chosen configuration/key is stored in browser local storage. AI requests send selected graph context directly to the provider. Changing providers clears the key/custom model fields. Heuristic summaries do not require a provider. `npm run test:summary` uses mocked requests and needs no API key.
+| Provider | Key | Model | Base URL |
+| --- | --- | --- | --- |
+| Gemini, Mistral | Required | Built-in default | Fixed |
+| Anthropic | Required | Optional | Fixed |
+| Requesty | Required | Optional `vendor/model` ID | Optional, for example `https://router.eu.requesty.ai/v1` |
+| Ollama | None | Required, already pulled | Optional, default `http://localhost:11434` |
+| OpenAI-compatible | Optional | Required | Required, including any `/v1` path |
+
+Browsers call these endpoints directly, so the server must allow cross-origin requests from the site. Ollama rejects them from cgc.codes unless you start it with `OLLAMA_ORIGINS=https://cgc.codes ollama serve`. Its requests ask for a context large enough for the graph and report an error if the model cannot fit it. A large graph can therefore need a lot of memory. The Python visualizer reaches Ollama through LiteLLM instead and has [its own settings](../docs/docs/guides/visualization.md).
+
+The chosen configuration/key is stored in browser local storage. AI requests send graph context directly to the provider or endpoint. Changing providers clears the key, model and URL fields. Heuristic summaries do not require a provider. `npm run test:summary` uses mocked requests and needs no API key.
 
 ## Hosted service configuration
 

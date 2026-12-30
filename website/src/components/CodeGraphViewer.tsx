@@ -21,7 +21,7 @@ import { exportSvg } from "../lib/svg-exporter";
 import { packageInteractiveExport } from "../lib/html-exporter";
 import { toast } from "sonner";
 import { getOrCreateSessionId } from "../lib/utils";
-import { generateNodeSummary, type NodeSummary, loadLLMConfig, saveLLMConfig, type LLMConfig, executeClientAIQuery, DEFAULT_ANTHROPIC_MODEL } from "../lib/summary-engine";
+import { generateNodeSummary, type NodeSummary, loadLLMConfig, saveLLMConfig, type LLMConfig, executeClientAIQuery, LLM_PROVIDERS, isLLMConfigured, resolveBaseUrl, ollamaOriginsCommand } from "../lib/summary-engine";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -618,6 +618,12 @@ export default function CodeGraphViewer({ data: rawData, onClose }: { data: any,
   const [nodeSummary, setNodeSummary] = useState<NodeSummary | null>(null);
   const [llmConfig, setLlmConfig] = useState<LLMConfig>(loadLLMConfig());
   const [showLlmSettings, setShowLlmSettings] = useState<boolean>(false);
+  const llmProvider = llmConfig.provider === 'none' ? undefined : LLM_PROVIDERS[llmConfig.provider];
+  // Keep the settings open while editing; a completed field would otherwise hide them unsaved.
+  const editLlmConfig = (config: LLMConfig) => {
+    setShowLlmSettings(true);
+    setLlmConfig(config);
+  };
   const isCodeResizing = useRef(false);
   const codeResizeStartX = useRef(0);
   const codeResizeStartW = useRef(420);
@@ -1690,49 +1696,72 @@ export default function CodeGraphViewer({ data: rawData, onClose }: { data: any,
                       )}
                     </div>
                     
-                    {!new URLSearchParams(window.location.search).get("backend") && (llmConfig.provider === 'none' || showLlmSettings) ? (
+                    {!new URLSearchParams(window.location.search).get("backend") && (!isLLMConfigured(llmConfig) || showLlmSettings) ? (
                       <div className="p-3 bg-purple-500/10 border border-purple-500/20 rounded-lg space-y-3">
                         <div className="text-[11px] text-purple-200 leading-relaxed">
-                          <strong>Bring your own key:</strong> Graph context is sent directly to your selected AI provider. Your key is saved in this browser.
+                          <strong>Bring your own key:</strong> Graph context is sent directly to the provider or endpoint you choose. Your settings and key are saved in this browser.
                         </div>
                         <select
                           aria-label="AI provider"
                           value={llmConfig.provider}
-                          onChange={e => {
-                            setShowLlmSettings(true);
-                            setLlmConfig({ provider: e.target.value as LLMConfig['provider'], apiKey: '' });
-                          }}
+                          onChange={e => editLlmConfig({ provider: e.target.value as LLMConfig['provider'], apiKey: '' })}
                           className={`w-full p-2 text-xs rounded border ${isDark ? 'bg-black/50 border-white/10 text-white' : 'bg-white border-black/10 text-black'}`}
                         >
                           <option value="none">Select Provider</option>
-                          <option value="gemini">Google Gemini</option>
-                          <option value="mistral">Mistral AI</option>
-                          <option value="anthropic">Anthropic (Claude)</option>
+                          {Object.entries(LLM_PROVIDERS).map(([id, { label }]) => (
+                            <option key={id} value={id}>{label}</option>
+                          ))}
                         </select>
-                        <input
-                          type="password"
-                          aria-label="API key"
-                          placeholder="API Key"
-                          value={llmConfig.apiKey}
-                          onChange={e => setLlmConfig({...llmConfig, apiKey: e.target.value})}
-                          className={`w-full p-2 text-xs rounded border ${isDark ? 'bg-black/50 border-white/10 text-white' : 'bg-white border-black/10 text-black'}`}
-                        />
-                        {llmConfig.provider === 'anthropic' && (
+                        {llmProvider?.customBaseUrl && (
                           <label className="block text-[11px] text-gray-400 space-y-1">
-                            <span>Claude model (optional)</span>
+                            <span>Base URL{llmProvider.defaultBaseUrl ? ' (optional)' : ''}</span>
+                            <input
+                              type="url"
+                              placeholder={llmProvider.defaultBaseUrl ?? llmProvider.baseUrlExample}
+                              value={llmConfig.baseUrl || ''}
+                              onChange={e => editLlmConfig({ ...llmConfig, baseUrl: e.target.value })}
+                              className={`w-full p-2 text-xs rounded border ${isDark ? 'bg-black/50 border-white/10 text-white' : 'bg-white border-black/10 text-black'}`}
+                            />
+                            {llmConfig.baseUrl?.trim() && !resolveBaseUrl(llmConfig) && (
+                              <span role="alert" className="block text-red-500">
+                                Enter an HTTP or HTTPS URL without credentials, a query string or a fragment.
+                              </span>
+                            )}
+                          </label>
+                        )}
+                        {llmProvider?.apiKey !== 'none' && (
+                          <input
+                            type="password"
+                            aria-label="API key"
+                            placeholder={llmProvider?.apiKey === 'optional' ? 'API Key (if the server needs one)' : 'API Key'}
+                            value={llmConfig.apiKey}
+                            onChange={e => editLlmConfig({ ...llmConfig, apiKey: e.target.value })}
+                            className={`w-full p-2 text-xs rounded border ${isDark ? 'bg-black/50 border-white/10 text-white' : 'bg-white border-black/10 text-black'}`}
+                          />
+                        )}
+                        {llmProvider?.modelLabel && (
+                          <label className="block text-[11px] text-gray-400 space-y-1">
+                            <span>{llmProvider.modelLabel}{llmProvider.defaultModel ? ' (optional)' : ''}</span>
                             <input
                               type="text"
-                              placeholder={DEFAULT_ANTHROPIC_MODEL}
+                              placeholder={llmProvider.defaultModel ?? `e.g. ${llmProvider.modelExample}`}
                               value={llmConfig.model || ''}
-                              onChange={e => setLlmConfig({ ...llmConfig, model: e.target.value })}
+                              onChange={e => editLlmConfig({ ...llmConfig, model: e.target.value })}
                               className={`w-full p-2 text-xs rounded border ${isDark ? 'bg-black/50 border-white/10 text-white' : 'bg-white border-black/10 text-black'}`}
                             />
                           </label>
                         )}
+                        {llmConfig.provider === 'ollama' && (
+                          <p className="text-[11px] text-gray-400 leading-relaxed">
+                            Ollama must allow this site. Start it with{' '}
+                            <code className="text-purple-200 break-all">{ollamaOriginsCommand()}</code>{' '}
+                            or <a href="https://docs.ollama.com/faq" target="_blank" rel="noopener noreferrer" className="underline text-purple-300">set it for the desktop app</a>.
+                          </p>
+                        )}
                         <Button 
                           size="sm" 
                           className="w-full text-xs" 
-                          disabled={llmConfig.provider === 'none' || !llmConfig.apiKey.trim()}
+                          disabled={!isLLMConfigured(llmConfig)}
                           onClick={() => {
                             saveLLMConfig(llmConfig);
                             setShowLlmSettings(false);
@@ -1802,7 +1831,7 @@ export default function CodeGraphViewer({ data: rawData, onClose }: { data: any,
                     </div>
 
                     {aiError && (
-                      <div className="p-3 bg-red-500/10 border border-red-500/20 text-red-400 text-xs rounded-lg mt-2 font-mono uppercase tracking-wide leading-normal">
+                      <div className="[overflow-wrap:anywhere] p-3 bg-red-500/10 border border-red-500/20 text-red-400 text-xs rounded-lg mt-2 font-mono leading-normal">
                         {aiError}
                       </div>
                     )}

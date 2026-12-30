@@ -1,7 +1,7 @@
 import { track } from "@vercel/analytics/react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { motion } from "framer-motion";
-import { GitBranch, Eye, Zap, Terminal } from "lucide-react";
+import { GitBranch, Eye, Zap, Terminal, Crosshair, Database, FlaskConical, Workflow, FileText, Layers, GitCommitHorizontal, Globe, Container } from "lucide-react";
 import GlassCard from "./GlassCard";
 import SectionDivider from "./SectionDivider";
 
@@ -9,7 +9,7 @@ const features = [
   {
     icon: GitBranch,
     title: "Code Indexing",
-    description: "Extracts supported symbols, imports, and calls into a graph you can inspect through the CLI, MCP, or HTTP API.",
+    description: "Extracts symbols, imports, and calls from 27 languages and formats, including Solidity, Terraform, Vue, and Svelte. Also reads Jupyter notebooks and Maven or Gradle modules.",
     color: "graph-node-1"
   },
   {
@@ -30,6 +30,63 @@ const features = [
     description: "Relate is default on Windows and Python 3.10/3.11; FalkorDB Lite on Linux/macOS with Python 3.12+. Choose alternatives including KuzuDB, LadybugDB, FalkorDB Remote, Neo4j, or Nornic.",
     color: "graph-node-1"
   }
+];
+
+const toolkit = [
+  {
+    icon: Crosshair,
+    title: "Precise indexing",
+    command: "cgc config set SCIP_INDEXER true",
+    description: "Resolve calls and inheritance with SCIP indexers such as scip-python and scip-clang.",
+  },
+  {
+    icon: Database,
+    title: "Database schemas",
+    command: "cgc datasource redis --host localhost",
+    description: "Add MySQL and Cassandra tables or Redis key patterns to the same graph as your code.",
+  },
+  {
+    icon: FlaskConical,
+    title: "Architecture simulator",
+    command: "cgc simulate compare changes.json",
+    description: "Try a refactor on a copy of the graph and compare coupling, cycles, and maintainability.",
+  },
+  {
+    icon: Workflow,
+    title: "Diagrams",
+    command: "cgc diagram . --level call",
+    description: "Export imports or calls as Mermaid for GitHub Markdown, or as Graphviz DOT.",
+  },
+  {
+    icon: FileText,
+    title: "Reports",
+    command: "cgc report",
+    description: "Write a Markdown summary of the most connected code, complex functions, and links between modules.",
+  },
+  {
+    icon: Layers,
+    title: "Contexts",
+    command: "cgc context create work",
+    description: "Keep separate graphs for different projects, each with its own database.",
+  },
+  {
+    icon: GitCommitHorizontal,
+    title: "Git hooks",
+    command: "cgc hook install",
+    description: "Refresh the graph after each commit and checkout, without overwriting hooks you already have.",
+  },
+  {
+    icon: Globe,
+    title: "HTTP gateway",
+    command: "cgc api start --host 127.0.0.1",
+    description: "Serve the graph over REST and MCP Streamable HTTP, with optional API key authentication.",
+  },
+  {
+    icon: Container,
+    title: "Docker and Kubernetes",
+    command: "kubectl apply -f k8s/",
+    description: "Run the published image, or start from the manifests in the repository.",
+  },
 ];
 
 const FeaturesSection = () => {
@@ -96,6 +153,22 @@ const FeaturesSection = () => {
                 </div>
               </GlassCard>
             </motion.div>
+          ))}
+        </div>
+
+        <h3 className="text-2xl font-black uppercase tracking-tight text-white text-center mt-20 mb-8">
+          More in the CLI
+        </h3>
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {toolkit.map(tool => (
+            <GlassCard key={tool.title} hoverable={false} className="p-5 rounded-2xl">
+              <div className="flex items-center gap-3 mb-3">
+                <tool.icon aria-hidden className="h-5 w-5 text-cyan-400 shrink-0" />
+                <h4 className="font-semibold text-white">{tool.title}</h4>
+              </div>
+              <p className="text-sm text-gray-400 leading-relaxed mb-4">{tool.description}</p>
+              <code className="block text-xs font-mono text-purple-300 break-words">{tool.command}</code>
+            </GlassCard>
           ))}
         </div>
       </div>

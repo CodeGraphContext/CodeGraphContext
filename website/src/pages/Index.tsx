@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useLocation } from "react-router-dom";
 import HeroSection from "../components/HeroSection";
 import FeaturesSection from "../components/FeaturesSection";
+import ParityMatrix from "../components/ParityMatrix";
 import InstallationSection from "../components/InstallationSection";
 import DemoSection from "../components/DemoSection";
 import ExamplesSection from "../components/ExamplesSection";
@@ -41,6 +42,7 @@ const Index = () => {
       <div id="features">
         <FeaturesSection />
       </div>
+      <ParityMatrix />
       <div id="installation">
         <InstallationSection />
       </div>
