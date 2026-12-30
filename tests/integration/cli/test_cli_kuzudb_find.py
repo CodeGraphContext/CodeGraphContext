@@ -199,15 +199,28 @@ def test_find_name_filters_by_type_and_rejects_invalid_type(kuzu_find_workspace)
 def test_find_pattern_supports_case_sensitivity_and_empty(kuzu_find_workspace):
     db_path = kuzu_find_workspace["db_path"]
 
+    # A matching File must stay outside the searchable symbol tables.
+    manager = KuzuDBManager(db_path=str(db_path))
+    try:
+        with manager.get_driver().session() as session:
+            session.run(
+                "CREATE (:File {path: $p, name: 'Auth.py', is_dependency: false})",
+                p=str(kuzu_find_workspace["repo"] / "Auth.py"),
+            )
+    finally:
+        _reset_kuzu_singleton()
+
     res_ci = _invoke_kuzu(db_path, "find", "pattern", "Auth")
     assert res_ci.exit_code == 0, res_ci.output
     assert "AuthService" in res_ci.output
     assert "process_auth" in res_ci.output
+    assert "Auth.py" not in res_ci.output
 
     res_cs = _invoke_kuzu(db_path, "find", "pattern", "Auth", "--case-sensitive")
     assert res_cs.exit_code == 0, res_cs.output
     assert "AuthService" in res_cs.output
     assert "process_auth" not in res_cs.output
+    assert "Auth.py" not in res_cs.output
 
     res_empty = _invoke_kuzu(db_path, "find", "pattern", "zzz_no_match")
     assert res_empty.exit_code == 0, res_empty.output

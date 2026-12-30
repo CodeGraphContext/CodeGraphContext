@@ -2432,36 +2432,27 @@ def find_by_pattern(
     
     try:
         with read_driver(db_manager).session() as session:
-            # Search Functions, Classes, and Modules
-            # Note: FalkorDB Lite might not support regex, using CONTAINS
-            
-            if not case_sensitive:
-                query = """
-                    MATCH (n)
-                    WHERE (n:Function OR n:Class OR n:Module OR n:Variable OR n:Interface OR n:Trait OR n:Struct OR n:Enum) AND toLower(n.name) CONTAINS toLower($pattern)
-                    RETURN 
-                        labels(n)[0] as type,
-                        n.name as name,
-                        n.path as path,
-                        n.line_number as line_number,
-                        n.is_dependency as is_dependency
-                    ORDER BY n.is_dependency ASC, n.name
-                    LIMIT 50
-                """
+            labels = ("Function", "Class", "Module", "Variable", "Interface", "Trait", "Struct", "Enum")
+            # Kuzu can intermittently drop rows when filtering label(n) on an
+            # untyped scan. Its multi-table MATCH selects the union directly.
+            # Other Cypher engines interpret multiple labels as an intersection.
+            backend = getattr(db_manager, "BACKEND_SPEC", None)
+            if backend and backend.backend_id == "kuzudb":
+                match = f"MATCH (n:{':'.join(labels)}) WHERE"
             else:
-                 query = """
-                    MATCH (n)
-                    WHERE (n:Function OR n:Class OR n:Module OR n:Variable OR n:Interface OR n:Trait OR n:Struct OR n:Enum) AND n.name CONTAINS $pattern
-                    RETURN 
-                        labels(n)[0] as type,
-                        n.name as name,
-                        n.path as path,
-                        n.line_number as line_number,
-                        n.is_dependency as is_dependency
-                    ORDER BY n.is_dependency ASC, n.name
-                    LIMIT 50
-                """
-            
+                allowed = " OR ".join(f"n:{label}" for label in labels)
+                match = f"MATCH (n) WHERE ({allowed}) AND"
+            predicate = (
+                "n.name CONTAINS $pattern"
+                if case_sensitive else "toLower(n.name) CONTAINS toLower($pattern)"
+            )
+            query = f"""
+                {match} {predicate}
+                RETURN labels(n)[0] as type, n.name as name, n.path as path,
+                       n.line_number as line_number, n.is_dependency as is_dependency
+                ORDER BY n.is_dependency ASC, n.name
+                LIMIT 50
+            """
             result = session.run(query, pattern=pattern)
             
             results = [dict(record) for record in result]
@@ -2998,6 +2989,46 @@ def analyze_chain(
                     analyze_result_console.print(f"{indent}  ⬇ [dim]calls at line {line}[/dim]{args_info}")
     finally:
         db_manager.close_driver()
+
+@analyze_app.command("hotspots")
+def analyze_hotspots(
+    repo_path: Path = typer.Option(Path("."), "--repo-path", "-r", help="Indexed directory to analyze"),
+    group: str = typer.Option("function", "--group", help="Rank by function, class or file"),
+    limit: int = typer.Option(20, "--limit", "-n", min=1, max=100, help="Top results"),
+    context: Optional[str] = typer.Option(None, "--context", "-c", help="Specific context to use"),
+):
+    """Rank symbols by unique neighbors on indexed CALLS edges."""
+    from rich.text import Text
+    from ..tools.hotspots import rank_hotspots
+
+    if group not in ("function", "class", "file"):
+        raise typer.BadParameter("Choose function, class or file", param_hint="--group")
+    _load_credentials()
+    services = _initialize_services(context)
+    if not all(services[:3]):
+        raise typer.Exit(code=1)
+    db_manager, _, finder = services[:3]
+    try:
+        rows = rank_hotspots(finder.driver, repo_path, group, limit)
+        if not rows:
+            typer.echo("No calls between distinct groups in this directory. Check the index and --repo-path.")
+            return
+        table = Table(title=f"Call graph hotspots by {group}")
+        for column in ("Degree", "Centrality", "Symbol", "Location"):
+            table.add_column(column, overflow="fold")
+        for row in rows:
+            location = row["path"]
+            if row["line"]:
+                location += f":{row['line']}"
+            table.add_row(str(row["degree"]), f"{row['centrality']:.3f}",
+                          Text(row["name"]), Text(location))
+        analyze_result_console.print(table)
+    except ValueError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=1) from error
+    finally:
+        db_manager.close_driver()
+
 
 @analyze_app.command("kotlin-call-audit")
 def analyze_kotlin_call_audit(

@@ -93,6 +93,19 @@ cgc analyze <subcommand> [args] [options]
 | `analyze overrides <function>` | Implementations of a function across classes. |
 | `analyze variable <name>` | Stored variable bindings and containing scopes; not general dataflow or write-site analysis. |
 | `analyze kotlin-call-audit` | Kotlin-specific call resolution audit. |
+| `analyze hotspots` | Rank functions, classes or files by distinct neighbors in the resolved call graph. |
+
+Run `cgc analyze hotspots --repo-path . --group function --limit 10` in an indexed
+project. Use `--group class` for calls between class methods, or `--group file`
+for calls between files. Both functions must be under the selected directory.
+The command counts only function-to-function `CALLS` edges. Recursion, repeated
+calls and reverse calls do not add neighbors. Class grouping drops calls with
+a missing class on either end.
+
+Degree counts distinct neighbors. Centrality divides degree by the number of
+other groups participating in at least one cross-group call. The result describes
+connectivity. It cannot predict runtime frequency or defect risk. Above 50,000
+call rows, narrow the path to a subdirectory to get a complete ranking.
 
 ---
 

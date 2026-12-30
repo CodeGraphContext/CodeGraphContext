@@ -124,6 +124,11 @@ class _FakeGraphBuilder:
 
 
 class _FakeCodeFinder:
+    def __init__(self):
+        self.driver = MagicMock()
+        session = self.driver.session.return_value.__enter__.return_value
+        session.run.return_value.data.return_value = []
+
     def export_diagram_edges(self, *_args, **_kwargs):
         return {"edges": [("repo/main.py", "json")], "total_count": 1, "truncated": False}
 
@@ -440,6 +445,7 @@ def test_cli_inventory_grouped_from_source():
         "dead-code",
         "overrides",
         "variable",
+        "hotspots",
         "kotlin-call-audit",
     }
     if "api" in inventory:
@@ -505,6 +511,7 @@ def test_all_canonical_cli_commands_run_with_kuzudb(kuzudb_env, cli_test_stubs, 
         ["analyze", "dead-code"],
         ["analyze", "overrides", "run"],
         ["analyze", "variable", "value"],
+        ["analyze", "hotspots"],
         ["analyze", "kotlin-call-audit"],
         ["query", "MATCH (n) RETURN n LIMIT 1"],
         ["cypher", "MATCH (n) RETURN n LIMIT 1"],
