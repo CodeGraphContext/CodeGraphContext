@@ -8,6 +8,7 @@ uses. The old two-endpoint HTTP+SSE transport (/api/v1/mcp/sse,
 configs (see docs/INTEGRATION_GUIDE.md); tests below cover both.
 """
 import asyncio
+import json
 from contextlib import asynccontextmanager
 from unittest.mock import patch
 
@@ -245,6 +246,48 @@ async def test_legacy_sse_transport_end_to_end():
                         assert [t.name for t in tools.tools] == ["ping"]
                         result = await session.call_tool("ping", {})
                         assert result.is_error is False
+
+
+@pytest.mark.asyncio
+async def test_legacy_clients_can_ping_over_http():
+    """The `ping` request (removed in spec 2026-07-28, required before it) is
+    answered with an empty result on both HTTP transports. The SDK's Server
+    supplies the handler; this pins that we keep it."""
+    from mcp import ClientSession
+    from mcp.client.sse import sse_client
+
+    headers = {"Accept": "application/json, text/event-stream"}
+    with patch("codegraphcontext.api.mcp_sse.get_server", return_value=_FakeMCPServer()):
+        async with _running_server(port=18794) as base_url:
+            with anyio.fail_after(15):
+                async with sse_client(f"{base_url}/api/v1/mcp/sse") as (read, write):
+                    async with ClientSession(read, write) as session:
+                        await session.initialize()
+                        await session.send_ping()
+
+                async with httpx.AsyncClient(base_url=base_url, headers=headers) as client:
+                    init = await client.post("/api/v1/mcp", json={
+                        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                        "params": {
+                            "protocolVersion": "2025-06-18",
+                            "capabilities": {},
+                            "clientInfo": {"name": "test", "version": "1.0"},
+                        },
+                    })
+                    session_headers = {
+                        "Mcp-Session-Id": init.headers["mcp-session-id"],
+                        "MCP-Protocol-Version": "2025-06-18",
+                    }
+                    ping = await client.post(
+                        "/api/v1/mcp",
+                        json={"jsonrpc": "2.0", "id": 2, "method": "ping"},
+                        headers=session_headers,
+                    )
+
+    assert ping.status_code == 200
+    data = [line[5:].strip() for line in ping.text.splitlines() if line.startswith("data:")]
+    payload = data[-1] if data else ping.text
+    assert json.loads(payload) == {"jsonrpc": "2.0", "id": 2, "result": {}}
 
 
 @pytest.mark.asyncio
