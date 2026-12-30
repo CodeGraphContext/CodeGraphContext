@@ -9,7 +9,6 @@ DEFAULT_IGNORE_PATTERNS = [
     "node_modules/",
     "venv/",
     ".venv/",
-    "env/",
     ".env/",
     "dist/",
     "build/",

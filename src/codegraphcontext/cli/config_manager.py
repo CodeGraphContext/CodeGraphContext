@@ -113,7 +113,7 @@ DEFAULT_CONFIG = {
     "MAX_DEPTH": "unlimited",
     "PARALLEL_WORKERS": "4",
     "CACHE_ENABLED": "true",
-    "IGNORE_DIRS": "node_modules,venv,.venv,env,.env,dist,build,target,out,.git,.idea,.vscode,__pycache__",
+    "IGNORE_DIRS": "node_modules,venv,.venv,.env,dist,build,target,out,.git,.idea,.vscode,__pycache__",
     "INDEX_SOURCE": "true",
     # SCIP indexer feature flag (default off — existing Tree-sitter behaviour unchanged)
     "SCIP_INDEXER": "false",
@@ -314,6 +314,10 @@ DATABASE_CLI_HELP = (
     + "). Defaults to DEFAULT_DATABASE from config."
 )
 
+# The default before `env` was dropped from it. Installs saved it to their config file, where
+# it would go on hiding source folders named `env`.
+_OLD_DEFAULT_IGNORE_DIRS = "node_modules,venv,.venv,env,.env,dist,build,target,out,.git,.idea,.vscode,__pycache__"
+
 DEFAULT_CGCIGNORE_PATTERNS = """\
 # Default .cgcignore patterns
 # Lines starting with # are comments; blank lines are ignored.
@@ -322,7 +326,6 @@ DEFAULT_CGCIGNORE_PATTERNS = """\
 node_modules/
 venv/
 .venv/
-env/
 .env/
 dist/
 build/
@@ -466,6 +469,9 @@ def load_config() -> Dict[str, str]:
         except Exception as e:
             console.print(f"[yellow]Warning: Error loading local .env: {escape(str(e))}[/yellow]")
     
+    if config["IGNORE_DIRS"] == _OLD_DEFAULT_IGNORE_DIRS:
+        config["IGNORE_DIRS"] = DEFAULT_CONFIG["IGNORE_DIRS"]
+
     # Environment variables have highest priority - always override everything
     for key in DEFAULT_CONFIG.keys():
         env_value = os.getenv(key)

@@ -7,7 +7,7 @@ from typing import Any, FrozenSet, List, Optional, Set, Tuple
 
 from ...core.cgcignore import build_ignore_spec
 from ...utils.debug_log import debug_log, warning_logger
-from ...utils.path_ignore import IndexPathFilter
+from ...utils.path_ignore import IndexPathFilter, is_python_env
 from ...utils.path_sandbox import is_index_path_allowed
 from .constants import DEFAULT_IGNORE_PATTERNS
 
@@ -33,7 +33,8 @@ def safe_walk(
     ignore_hidden: bool = False,
 ) -> List[Path]:
     """Recursively find files under path while:
-    1. Pruning directories early if they match ignore_dirs or spec (avoiding walking into ignored directories).
+    1. Pruning directories early if they match ignore_dirs or spec, or are a Python environment
+       (avoiding walking into ignored directories).
     2. Pruning hidden folders when requested and stopping at ``max_depth`` levels.
     3. Logging and recovering from PermissionError / OSError.
     """
@@ -69,8 +70,8 @@ def safe_walk(
             d_path = root_path / d
             try:
                 rel_d = d_path.relative_to(ignore_root)
-                is_ignored = False
-                if ignore_dirs:
+                is_ignored = is_python_env(d_path)
+                if not is_ignored and ignore_dirs:
                     parts = {p.lower() for p in rel_d.parts}
                     if parts.intersection(ignore_dirs):
                         is_ignored = True
