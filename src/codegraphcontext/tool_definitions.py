@@ -262,6 +262,16 @@ TOOLS = {
         }
     },
 
+    "get_graph_schema": {
+        "name": "get_graph_schema",
+        "description": (
+            "Return the static CGC graph schema for writing Cypher queries. Includes node labels, "
+            "primary keys, list properties, relationship types and declared property types. "
+            "Does not inspect a live database."
+        ),
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}
+    },
+
     "list_indexed_repositories": {
         "name": "list_indexed_repositories",
         "description": "List all indexed repositories.",
