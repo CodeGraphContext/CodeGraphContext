@@ -5,7 +5,7 @@ Generates a CGC_REPORT.md summarising:
 - God nodes (highest in-degree functions/classes)
 - Most complex functions
 - Cross-module surprising connections
-- Spring endpoint and bean summary (--java flag)
+- Spring endpoint, bean, transaction and dependency summaries (--java flag)
 - Suggested Cypher queries
 
 Usage::
@@ -16,7 +16,6 @@ Usage::
 
 from __future__ import annotations
 
-import os
 import textwrap
 from datetime import datetime, timezone
 from pathlib import Path
@@ -24,6 +23,7 @@ from typing import Any, Dict, List, Optional
 
 from ..core.read_timeout import ReadQueryTimeout, read_driver
 from ..utils.debug_log import info_logger
+from ..utils.repo_path import repository_directory_prefix
 
 #: The read-query ceiling this report runs under (TOOL_QUERY_TIMEOUTS), from the
 #: MCP tool and the CLI alike: the report's cost grows with the repository.
@@ -81,9 +81,7 @@ def resolve_report_repo_scope(db_manager: Any, cwd: Optional[Path] = None) -> Op
 
 
 def _repo_params(repo_path: Optional[str]) -> Dict[str, Any]:
-    if not repo_path:
-        return {}
-    return {"repo_path": repo_path + "/"}
+    return {"repo_path": repository_directory_prefix(repo_path)}
 
 
 def _run_cypher(driver: Any, query: str, params: Optional[Dict] = None) -> List[Dict]:
@@ -110,7 +108,6 @@ def _table(headers: List[str], rows: List[List[Any]]) -> str:
     """Render a simple markdown table."""
     sep = " | ".join("---" for _ in headers)
     head = " | ".join(headers)
-    body = "\n".join(" | ".join(str(c) for c in row) for row in rows)
     return f"| {head} |\n| {sep} |\n" + "\n".join(f"| {' | '.join(str(c) for c in r)} |" for r in rows)
 
 
@@ -134,7 +131,7 @@ def _section_god_nodes(driver: Any, limit: int = 15, repo_path: Optional[str] = 
         ORDER BY in_degree DESC
         LIMIT $limit
         """,
-        {"limit": limit, "repo_path": (repo_path + "/") if repo_path else None},
+        {"limit": limit, **_repo_params(repo_path)},
     )
     if not rows or "_error" in rows[0]:
         return ""
@@ -167,7 +164,7 @@ def _section_complexity(driver: Any, limit: int = 15, repo_path: Optional[str] =
         ORDER BY complexity DESC
         LIMIT $limit
         """,
-        {"limit": limit, "repo_path": (repo_path + "/") if repo_path else None},
+        {"limit": limit, **_repo_params(repo_path)},
     )
     if not rows or "_error" in rows[0]:
         return ""
@@ -204,7 +201,7 @@ def _section_cross_module_calls(driver: Any, limit: int = 20, repo_path: Optiona
                c.confidence_label AS label
         LIMIT $limit
         """,
-        {"limit": limit, "repo_path": (repo_path + "/") if repo_path else None},
+        {"limit": limit, **_repo_params(repo_path)},
     )
     if not rows or "_error" in rows[0]:
         return ""
@@ -256,7 +253,7 @@ def _section_dead_code(driver: Any, limit: int = 20, repo_path: Optional[str] = 
         ORDER BY fn.path, fn.name
         LIMIT $limit
         """,
-        {"limit": limit, "repo_path": (repo_path + "/") if repo_path else None},
+        {"limit": limit, **_repo_params(repo_path)},
     )
     if not rows or "_error" in rows[0]:
         return ""
@@ -273,82 +270,129 @@ def _section_dead_code(driver: Any, limit: int = 20, repo_path: Optional[str] = 
     return out
 
 
-def _section_spring_endpoints(driver: Any) -> str:
-    """Spring HTTP endpoints — table of method, path, handler function."""
+def _java_table(
+    title: str, columns: Dict[str, str], rows: List[Dict], limit: Optional[int] = None,
+) -> str:
+    """Distinguish an empty index from an unavailable query, without exposing driver errors."""
+    out = _h2(title)
+    if not rows:
+        return out + "_No matching data in the index._\n"
+    if "_error" in rows[0]:
+        return out + "_This query is unavailable for the current graph._\n"
+
+    values = []
+    for row in rows[:limit]:
+        cells = []
+        for key in columns:
+            value = row.get(key)
+            if key == "file" and value:
+                value = "/".join(str(value).split("/")[-2:])
+            cells.append("—" if value is None else str(value).replace("|", "\\|").replace("\n", " "))
+        values.append(cells)
+    out += _table(list(columns.values()), values) + "\n"
+    if limit is not None and len(rows) > limit:
+        out += f"\n_Showing the first {limit} rows._\n"
+    return out
+
+
+def _section_spring_endpoints(driver: Any, repo_path: Optional[str] = None) -> str:
     rows = _run_cypher(
         driver,
         """
         MATCH (fn:Function)
         WHERE fn.http_method IS NOT NULL
+          AND ($repo_path IS NULL OR fn.path STARTS WITH $repo_path)
         RETURN fn.http_method AS method, fn.http_path AS path,
                fn.name AS handler, fn.path AS file
-        ORDER BY fn.http_path, fn.http_method
+        ORDER BY fn.http_path, fn.http_method, fn.path, fn.name
         """,
+        _repo_params(repo_path),
     )
-    if not rows or "_error" in rows[0] or not rows:
-        return ""
-
-    out = _h2("Spring HTTP Endpoints")
-    table_rows = []
-    for r in rows:
-        file_path = str(r.get("file") or "")
-        short_fp = "/".join(file_path.split("/")[-2:]) if "/" in file_path else file_path
-        table_rows.append([
-            r.get("method", "?"),
-            r.get("path") or "—",
-            r.get("handler", "?"),
-            short_fp,
-        ])
-    out += _table(["HTTP Method", "Path", "Handler", "File"], table_rows)
-    out += "\n"
-    return out
+    return _java_table(
+        "Spring HTTP Endpoints",
+        {"method": "HTTP Method", "path": "Path", "handler": "Handler", "file": "File"},
+        rows,
+    )
 
 
-def _section_spring_beans(driver: Any) -> str:
-    """Spring bean stereotype summary."""
+def _section_spring_beans(driver: Any, repo_path: Optional[str] = None) -> str:
     rows = _run_cypher(
         driver,
         """
         MATCH (c:Class)
         WHERE c.spring_stereotype IS NOT NULL
+          AND ($repo_path IS NULL OR c.path STARTS WITH $repo_path)
         RETURN c.spring_stereotype AS stereotype, count(*) AS count
-        ORDER BY count DESC
+        ORDER BY count DESC, stereotype
         """,
+        _repo_params(repo_path),
     )
-    if not rows or "_error" in rows[0] or not rows:
-        return ""
-
-    out = _h2("Spring Bean Stereotypes")
-    table_rows = [[r.get("stereotype", "?"), r.get("count", 0)] for r in rows]
-    out += _table(["Stereotype", "Count"], table_rows)
-    out += "\n"
-    return out
+    return _java_table(
+        "Spring Bean Stereotypes", {"stereotype": "Stereotype", "count": "Count"}, rows,
+    )
 
 
-def _section_maven_modules(driver: Any) -> str:
-    """Maven module dependency summary."""
+def _section_spring_transactions(driver: Any, repo_path: Optional[str] = None) -> str:
+    rows = _run_cypher(
+        driver,
+        """
+        MATCH (fn:Function)
+        WHERE fn.transactional = true
+          AND ($repo_path IS NULL OR fn.path STARTS WITH $repo_path)
+        RETURN fn.name AS method, fn.path AS file, fn.line_number AS line_number
+        ORDER BY fn.path, fn.line_number, fn.name
+        """,
+        _repo_params(repo_path),
+    )
+    return _java_table(
+        "Spring Transaction Boundaries",
+        {"method": "Method", "file": "File", "line_number": "Line"},
+        rows,
+    )
+
+
+def _section_spring_injections(driver: Any, repo_path: Optional[str] = None) -> str:
+    """Rank consumers by distinct injected classes, counting only in-scope edges."""
+    rows = _run_cypher(
+        driver,
+        """
+        MATCH (c:Class)-[:INJECTS]->(dependency:Class)
+        WHERE $repo_path IS NULL OR
+              (c.path STARTS WITH $repo_path AND dependency.path STARTS WITH $repo_path)
+        WITH c, count(DISTINCT dependency) AS dependency_count
+        RETURN c.name AS consumer, c.path AS file, dependency_count
+        ORDER BY dependency_count DESC, c.name, c.path
+        LIMIT 6
+        """,
+        _repo_params(repo_path),
+    )
+    return _java_table(
+        "Spring Injected Dependencies",
+        {"consumer": "Class", "file": "File", "dependency_count": "Distinct dependencies"},
+        rows, 5,
+    )
+
+
+def _section_maven_modules(driver: Any, repo_path: Optional[str] = None) -> str:
     rows = _run_cypher(
         driver,
         """
         MATCH (m:MavenModule)
+        WHERE $repo_path IS NULL OR m.repo_path = $repo_path
         OPTIONAL MATCH (m)-[:MODULE_DEPENDS_ON]->(dep:MavenModule)
+        WHERE $repo_path IS NULL OR dep.repo_path = $repo_path
         RETURN m.artifact_id AS module, m.version AS version,
-               collect(dep.artifact_id) AS internal_deps
-        ORDER BY m.artifact_id
-        LIMIT 30
+               count(DISTINCT dep) AS internal_deps
+        ORDER BY module, version
+        LIMIT 31
         """,
+        {"repo_path": Path(repo_path).as_posix() if repo_path else None},
     )
-    if not rows or "_error" in rows[0] or not rows:
-        return ""
-
-    out = _h2("Maven Module Graph")
-    table_rows = []
-    for r in rows:
-        deps = r.get("internal_deps") or []
-        table_rows.append([r.get("module", "?"), r.get("version", "?"), len(deps)])
-    out += _table(["Module", "Version", "Internal Deps"], table_rows)
-    out += "\n"
-    return out
+    return _java_table(
+        "Maven Module Graph",
+        {"module": "Module", "version": "Version", "internal_deps": "Internal Deps"},
+        rows, 30,
+    )
 
 
 def _section_suggested_queries() -> str:
@@ -443,9 +487,11 @@ def generate_report(
     sections.append(_section_dead_code(driver, repo_path=repo_path))
 
     if include_java:
-        sections.append(_section_spring_endpoints(driver))
-        sections.append(_section_spring_beans(driver))
-        sections.append(_section_maven_modules(driver))
+        sections.append(_section_spring_endpoints(driver, repo_path))
+        sections.append(_section_spring_beans(driver, repo_path))
+        sections.append(_section_spring_transactions(driver, repo_path))
+        sections.append(_section_spring_injections(driver, repo_path))
+        sections.append(_section_maven_modules(driver, repo_path))
 
     sections.append(_section_suggested_queries())
 

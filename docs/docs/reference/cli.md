@@ -113,8 +113,14 @@ Generate `CGC_REPORT.md` with god-node, complexity, and coupling metrics.
 
 ```bash
 cgc report --repo /path/to/project --output CGC_REPORT.md
-cgc report --java
+cgc report --java --repo /path/to/project
 ```
+
+`--java` (also `--spring` or `-j`) adds HTTP endpoints, bean counts by stereotype,
+methods marked transactional, the five classes with the most distinct injected
+dependencies, and up to 30 Maven modules. Dependency counts include only targets
+in the selected repository. A section states when it found no indexed data or
+when the graph could not answer the query.
 
 #### `visualize`
 Launch the React force-directed graph UI (shortcut: `cgc v`).
