@@ -115,7 +115,6 @@ __pycache__/
 node_modules/
 .venv/
 venv/
-env/
 
 # Exclude IDE configurations
 .git/

@@ -37,6 +37,15 @@ MIN_LISTED = 0.95
 MIN_PARSED = 0.25
 MIN_FILES_PER_LANGUAGE = 20
 
+# Many files with these suffixes rightly have no symbols: configuration, generated icons, and
+# data (sktime's time series end in .ts). Only those that declare something say how parsing went.
+SCRIPT_SUFFIXES = {".cjs", ".cts", ".js", ".jsx", ".mjs", ".mts", ".ts", ".tsx"}
+DECLARATION = re.compile(
+    r"^[ \t]*(?:(?:export|default|declare|abstract|async)[ \t]+)*"
+    r"(?:(?:function|class|interface|enum)\b[ \t*]*[\w$]|(?:const|let|var)[ \t]+[\w$]+[ \t]*=[ \t]*(?:async\b|function\b|\([^()]*\)[ \t]*=>))",
+    re.MULTILINE,
+)
+
 
 class BundleError(RuntimeError):
     """A repository or its bundle cannot be used."""
@@ -161,16 +170,23 @@ def read_bundle(path):
     return stats, listed, parsed
 
 
-def find_problems(source, listed, parsed, definitions):
-    """Compare the code files of a repository (*source*) with what its bundle contains."""
+def should_have_symbols(file):
+    return file.suffix not in SCRIPT_SUFFIXES or bool(DECLARATION.search(file.read_text(encoding="utf-8", errors="replace")))
+
+
+def find_problems(source, expected, listed, parsed, definitions):
+    """Compare the code files of a repository (*source*) with what its bundle contains.
+
+    *expected* are the ones that should have symbols.
+    """
     problems = []
     if definitions < MIN_DEFINITIONS:
         problems.append(f"it has only {definitions} functions and classes")
     if source and len(source & listed) < MIN_LISTED * len(source):
         problems.append(f"it lists only {len(source & listed)} of {len(source)} code files")
 
-    total = Counter(Path(file).suffix for file in source)
-    with_symbols = Counter(Path(file).suffix for file in source & parsed)
+    total = Counter(Path(file).suffix for file in expected)
+    with_symbols = Counter(Path(file).suffix for file in expected & parsed)
     for suffix, count in sorted(total.items()):
         if count >= MIN_FILES_PER_LANGUAGE and with_symbols[suffix] < MIN_PARSED * count:
             problems.append(f"only {with_symbols[suffix]} of {count} {suffix} files have any symbols")
@@ -182,13 +198,14 @@ def check(bundle, checkout):
 
     files, root = discover_files_to_index(Path(checkout), supported_extensions=CODE_SUFFIXES)
     source = {str(file.relative_to(root)) for file in files if file.suffix in CODE_SUFFIXES and file.stat().st_size}
+    expected = {file for file in source if should_have_symbols(root / file)}
     stats, listed, parsed = read_bundle(bundle)
     kinds = stats["nodes_by_type"]
     functions = kinds.get("Function", 0)
     definitions = functions + kinds.get("Class", 0)
 
     print(f"{len(source)} code files, {len(source & listed)} listed, {len(source & parsed)} with symbols, {definitions} definitions")
-    if problems := find_problems(source, listed, parsed, definitions):
+    if problems := find_problems(source, expected, listed, parsed, definitions):
         raise BundleError(f"{Path(bundle).name} looks incomplete: " + "; ".join(problems))
     details = {"files": stats["files"], "functions": functions, "cgc_version": installed_version("codegraphcontext")}
     Path(f"{bundle}.json").write_text(json.dumps(details), encoding="utf-8")

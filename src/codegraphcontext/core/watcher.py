@@ -22,7 +22,7 @@ from .cgcignore import build_ignore_spec
 from ..tools.indexing.constants import DEFAULT_IGNORE_PATTERNS
 from ..cli.config_manager import get_config_value
 from ..utils.debug_log import debug_log, info_logger, error_logger, warning_logger
-from ..utils.path_ignore import IndexPathFilter
+from ..utils.path_ignore import IndexPathFilter, is_in_python_env
 
 
 POLLING_ENV_VAR = "CGC_WATCH_POLLING"
@@ -154,6 +154,9 @@ class RepositoryEventHandler(FileSystemEventHandler):
             parts = {p.lower() for p in relative_path.parent.parts}
             if parts.intersection(ignore_dirs):
                 return True
+
+        if is_in_python_env(path_obj, ignore_root):
+            return True
 
         ignore_spec = getattr(self, "ignore_spec", None)
         return bool(ignore_spec and ignore_spec.match_file(relative_path.as_posix()))

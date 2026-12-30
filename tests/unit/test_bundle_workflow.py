@@ -409,7 +409,7 @@ def files(count, suffix):
 
 def test_check_accepts_a_complete_bundle(popular):
     source = files(100, ".py") | {"setup.js", "config.js"}
-    assert popular.find_problems(source, source, files(90, ".py"), 500) == []
+    assert popular.find_problems(source, source, source, files(90, ".py"), 500) == []
 
 
 @pytest.mark.parametrize("listed, parsed, definitions, problem", [
@@ -419,8 +419,42 @@ def test_check_accepts_a_complete_bundle(popular):
     (files(100, ".py") | files(30, ".svelte"), files(100, ".py"), 500, "only 0 of 30 .svelte files have any symbols"),
 ])
 def test_check_reports_what_is_missing(popular, listed, parsed, definitions, problem):
-    (found,) = popular.find_problems(files(100, ".py") | files(30, ".svelte"), listed, parsed, definitions)
+    source = files(100, ".py") | files(30, ".svelte")
+    (found,) = popular.find_problems(source, source, listed, parsed, definitions)
     assert problem in found
+
+
+@pytest.mark.parametrize("name, text, expected", [
+    ("a.rs", "// nothing\n", True),  # Other languages are always expected to define something
+    ("a.ts", "export default async function* walk() {}\n", True),
+    ("a.ts", "export const add = (a: number, b: number) => a + b;\n", True),
+    ("a.mjs", "class A {}\n", True),
+    ("a.js", "var f = function () {};\n", True),
+    ("vitest.config.mts", "export default mergeConfig(\n  shared,\n  defineProject({ test: { name: 'x' } }),\n);\n", False),
+    ("Icon.mjs", 'export default createSvgIcon(/*#__PURE__*/_jsx("path", {\n  d: "M22 11h"\n}), "Icon");\n', False),
+    ("Data_TRAIN.ts", "#For each class one actor\n#class of motion\n@classLabel true 1 2\n@data\n-0.64,-0.63:1\n", False),
+])
+def test_check_expects_symbols_only_where_something_is_declared(popular, tmp_path, name, text, expected):
+    (tmp_path / name).write_text(text)
+    assert popular.should_have_symbols(tmp_path / name) is expected
+
+
+def test_check_ignores_scripts_without_declarations_but_not_a_failed_language(popular, monkeypatch, tmp_path):
+    monkeypatch.setattr(popular, "installed_version", lambda name: "1.2.3")
+    bundle, checkout = make_repo(tmp_path, functions=12)
+    with zipfile.ZipFile(bundle) as archive:
+        nodes, stats = archive.read("nodes.jsonl").decode(), archive.read("stats.json")
+    for n in range(30):
+        (checkout / f"{n}.mts").write_text("export default defineConfig({});\n")
+        nodes += "\n" + json.dumps({"_labels": ["File"], "path": f"./{n}.mts"})
+    with zipfile.ZipFile(bundle, "w") as archive:
+        archive.writestr("nodes.jsonl", nodes)
+        archive.writestr("stats.json", stats)
+    popular.check(str(bundle), str(checkout))
+    for n in range(30):
+        (checkout / f"{n}.mts").write_text("export function f() {}\n")
+    with pytest.raises(popular.BundleError, match="only 0 of 30 .mts files have any symbols"):
+        popular.check(str(bundle), str(checkout))
 
 
 def make_repo(tmp_path, functions):
