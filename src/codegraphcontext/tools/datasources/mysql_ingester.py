@@ -23,6 +23,8 @@ def _connect(
     ssl_ca_certs: Optional[str] = None,
 ) -> Any:
     """Return a DB-API 2.0 connection. Tries PyMySQL then mysql-connector-python."""
+    # An explicit trust bundle is a request for verified TLS on either driver.
+    ssl_verify = ssl_verify or ssl_ca_certs is not None
     ssl_kwargs: Dict[str, Any] = {}
     if ssl_verify:
         ssl_kwargs["ssl"] = {
@@ -48,6 +50,7 @@ def _connect(
         if ssl_verify:
             conn_kwargs["ssl_ca"] = ssl_ca_certs if ssl_ca_certs else None
             conn_kwargs["ssl_verify_cert"] = True
+            conn_kwargs["ssl_verify_identity"] = True
         return mysql.connector.connect(**conn_kwargs)
     except ImportError:
         raise ImportError(
