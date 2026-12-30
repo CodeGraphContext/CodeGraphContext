@@ -982,6 +982,10 @@ class MCPServer:
                             "instructions": LLM_SYSTEM_PROMPT,
                         }
                     }
+                elif method == 'ping':
+                    # Liveness check: the spec requires an empty result. Clients
+                    # such as Gemini CLI report the server as disconnected otherwise.
+                    response = {"jsonrpc": "2.0", "id": request_id, "result": {}}
                 elif method == 'tools/list':
                     # Return the list of tools defined in _init_tools.
                     response = {
