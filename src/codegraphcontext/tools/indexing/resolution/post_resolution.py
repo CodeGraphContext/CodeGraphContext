@@ -68,6 +68,7 @@ def run_inheritance_reresolve(
                 called.name AS called_name,
                 c.line_number AS call_line,
                 c.full_call_name AS full_call_name,
+                c.call_kind AS call_kind,
                 c.args AS args
             """,
             repo_path_prefix=repo_path_prefix,
@@ -176,6 +177,7 @@ def run_inheritance_reresolve(
             "caller_line": row["caller_line"],
             "called_name": called_name,
             "call_line": row["call_line"],
+            "call_kind": dict(row).get("call_kind") or "call",
             "new_called_path": best_path,
             "new_called_line": best_line,
             "confidence": confidence,
@@ -214,6 +216,8 @@ def run_inheritance_reresolve(
                 SET c.line_number = coalesce(row.call_line, c.line_number),
                     c.confidence = row.confidence,
                     c.resolution_tier = row.resolution_tier,
+                    c.call_kind = row.call_kind,
+                    c.confidence_label = 'INFERRED',
                     c.resolution_method = 'inheritance'
                 """
 

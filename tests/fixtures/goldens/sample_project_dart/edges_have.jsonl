@@ -37,8 +37,8 @@
 {"from": {"offset": 4, "table": 1}, "to": {"offset": 2, "table": 18}, "type": "CONTAINS", "properties": {}}
 {"from": {"offset": 4, "table": 1}, "to": {"offset": 0, "table": 19}, "type": "CONTAINS", "properties": {}}
 {"from": {"offset": 6, "table": 1}, "to": {"offset": 1, "table": 19}, "type": "CONTAINS", "properties": {}}
-{"from": {"offset": 2, "table": 1}, "to": {"offset": 0, "table": 3}, "type": "IMPORTS", "properties": {"line_number": 1, "alias": "", "full_import_name": "models.dart", "imported_name": "models.dart", "lang": "dart"}}
-{"from": {"offset": 6, "table": 1}, "to": {"offset": 1, "table": 3}, "type": "IMPORTS", "properties": {"line_number": 2, "alias": "math", "full_import_name": "dart:math", "imported_name": "dart:math", "lang": "dart"}}
+{"from": {"offset": 2, "table": 1}, "to": {"offset": 0, "table": 3}, "type": "IMPORTS", "properties": {"line_number": 1, "alias": "", "full_import_name": "models.dart", "imported_name": "models.dart", "lang": "dart", "source": "models.dart", "kind": "import", "confidence_label": "EXTRACTED"}}
+{"from": {"offset": 6, "table": 1}, "to": {"offset": 1, "table": 3}, "type": "IMPORTS", "properties": {"line_number": 2, "alias": "math", "full_import_name": "dart:math", "imported_name": "dart:math", "lang": "dart", "source": "dart:math", "kind": "import", "confidence_label": "EXTRACTED"}}
 {"from": {"offset": 5, "table": 1}, "to": {"offset": 4, "table": 1}, "type": "PART_OF", "properties": {}}
 {"from": {"offset": 0, "table": 2}, "to": {"offset": 0, "table": 1}, "type": "CONTAINS", "properties": {}}
 {"from": {"offset": 0, "table": 2}, "to": {"offset": 1, "table": 1}, "type": "CONTAINS", "properties": {}}

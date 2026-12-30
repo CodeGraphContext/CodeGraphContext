@@ -79,7 +79,7 @@ REL_TABLES = [
         FROM Function TO File,
         FROM Variable TO Function, FROM Variable TO Class, FROM Variable TO Interface,
         line_number INT64, args STRING[], full_call_name STRING, args_key STRING, confidence DOUBLE, resolution_tier INT64,
-        confidence_label STRING, source STRING, resolution_method STRING, called_name STRING
+        confidence_label STRING, source STRING, resolution_method STRING, called_name STRING, call_kind STRING
     """, True),
     # Same bindings as CALLS. writer.py emits HEURISTIC_CALLS for
     # resolution tier >= 8, but the table was never declared here, so on
@@ -105,9 +105,9 @@ REL_TABLES = [
         FROM Function TO File,
         FROM Variable TO Function, FROM Variable TO Class, FROM Variable TO Interface,
         line_number INT64, args STRING[], full_call_name STRING, args_key STRING, confidence DOUBLE, resolution_tier INT64,
-        confidence_label STRING, source STRING, resolution_method STRING, called_name STRING
+        confidence_label STRING, source STRING, resolution_method STRING, called_name STRING, call_kind STRING
     """, True),
-    ("IMPORTS", "FROM File TO Module, alias STRING, full_import_name STRING, imported_name STRING, line_number INT64, lang STRING", False),
+    ("IMPORTS", "FROM File TO Module, alias STRING, full_import_name STRING, imported_name STRING, line_number INT64, lang STRING, source STRING, kind STRING, confidence_label STRING", False),
     ("PREVIEWS", "FROM Function TO Function, line_number INT64", False),
     ("INHERITS", """
         FROM Class TO Class, FROM Class TO Trait, FROM Class TO Interface, FROM Class TO Struct, FROM Class TO Enum, FROM Class TO `Union`, FROM Class TO Record, FROM Class TO Mixin, FROM Class TO Extension, FROM Class TO Module, FROM Class TO Object, FROM Class TO ExternalClass,

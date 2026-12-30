@@ -89,7 +89,8 @@ def test_the_writer_sets_only_registered_properties():
 
 # ── build_import_rows ─────────────────────────────────────────────────────────
 
-ROW_KEYS = {"name", "imported_name", "alias", "line_number", "lang", "module_lang", "full_import_name"}
+ROW_KEYS = {"name", "imported_name", "alias", "line_number", "lang", "module_lang", "full_import_name",
+            "source", "kind", "confidence_label"}
 
 
 def test_js_names_on_one_line_are_one_row_each():
@@ -101,6 +102,7 @@ def test_js_names_on_one_line_are_one_row_each():
     ], "typescript")
     assert [(r["name"], r["imported_name"], r["alias"]) for r in rows] == [("./x", "a", ""), ("./x", "b", "c")]
     assert all(set(r) == ROW_KEYS for r in rows)
+    assert all((r["source"], r["kind"], r["confidence_label"]) == ("./x", "import", "EXTRACTED") for r in rows)
     assert all(r["module_lang"] is None and r["full_import_name"] is None for r in rows)
 
 

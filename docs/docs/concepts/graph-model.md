@@ -35,7 +35,9 @@ File identity is its absolute `path`. Function and class identity includes `(nam
 | `DECORATED_BY` | Declaration → annotation/decorator target | Resolved decoration, where supported |
 | `PARTIAL_OF`, `PART_OF`, `METACLASS`, `COMPANION_OF` | Language-specific declaration pairs | Partial declarations and structural relationships |
 
-`IMPORTS` is primarily **File → Module**, not a general File → File dependency graph. Import edges are keyed by `line_number` and `imported_name` and can store `alias`, `full_import_name`, and `lang`. A recursive `(:File)-[:IMPORTS*]->(:File)` query therefore does not describe the normal import model.
+`CALLS` and `HEURISTIC_CALLS` retain the parser’s `call_kind`, such as `dynamic_import` or `callable_reference`. Plain calls and SCIP edges use `call`. Older graphs may have null metadata until reindexed. Use `coalesce(r.call_kind, 'call')` when reading older edges.
+
+`IMPORTS` is primarily **File → Module**, not a general File → File dependency graph. Import edges are keyed by `line_number` and `imported_name` and can store `alias`, `full_import_name`, `lang`, `source`, `kind`, and `confidence_label`. The `source` field records the module specifier. For JavaScript and TypeScript, `kind` distinguishes ordinary `import` records from `reexport`, `type`, and `dynamic` records. A recursive `(:File)-[:IMPORTS*]->(:File)` query therefore does not describe the normal import model.
 
 ## Framework, build, and datasource metadata
 

@@ -76,7 +76,10 @@ IMPORTS_EDGE_QUERY = """
     MERGE (f)-[r:IMPORTS {line_number: row.line_number, imported_name: row.imported_name}]->(m)
     SET r.alias = row.alias,
         r.full_import_name = row.full_import_name,
-        r.lang = row.lang
+        r.lang = row.lang,
+        r.source = row.source,
+        r.kind = row.kind,
+        r.confidence_label = row.confidence_label
 """
 IMPORTS_MERGE_QUERY = """
     UNWIND $batch AS row
@@ -87,7 +90,10 @@ IMPORTS_MERGE_QUERY = """
     MERGE (f)-[r:IMPORTS {line_number: row.line_number, imported_name: row.imported_name}]->(m)
     SET r.alias = row.alias,
         r.full_import_name = row.full_import_name,
-        r.lang = row.lang
+        r.lang = row.lang,
+        r.source = row.source,
+        r.kind = row.kind,
+        r.confidence_label = row.confidence_label
 """
 
 
@@ -134,12 +140,18 @@ def build_import_rows(imports: Iterable[Dict[str, Any]], file_lang: Optional[str
         lang = imp.get("lang") or file_lang
         line = imp.get("line_number") or 0
         alias = imp.get("alias") or ""
+        provenance = {
+            "source": imp.get("source") or imp.get("full_import_name") or imp.get("name"),
+            "kind": imp.get("kind") or "import",
+            "confidence_label": imp.get("confidence_label") or "EXTRACTED",
+        }
         if lang in JS_IMPORT_LANGS:
             module_name = _indexable_module_name(imp.get("source"))
             if not module_name:
                 continue
             target = reexports if imp.get("kind") in ("reexport", "dynamic", "type") else rows
             target.append({
+                **provenance,
                 "name": module_name,
                 "imported_name": imp.get("imported_name") or imp.get("name") or "*",
                 "alias": alias,
@@ -160,6 +172,7 @@ def build_import_rows(imports: Iterable[Dict[str, Any]], file_lang: Optional[str
             continue
         full_import_name = imp.get("full_import_name") or imp.get("source") or module_name
         rows.append({
+            **provenance,
             "name": module_name,
             "imported_name": imp.get("imported_name") or imp.get("name") or module_name,
             "alias": alias,
@@ -1106,6 +1119,7 @@ class GraphWriter:
                         continue
 
                     row = dict(row)
+                    row["call_kind"] = row.get("call_kind") or "call"
                     if "confidence" not in row or row["confidence"] is None:
                         row["confidence"] = 0.0
                     if "resolution_tier" not in row or row["resolution_tier"] is None:
@@ -1137,8 +1151,7 @@ class GraphWriter:
                 if not sanitized_batch:
                     continue
 
-                seen_calls: set = set()
-                unique_calls: List[Dict[str, Any]] = []
+                unique_calls = {}
                 for row in sanitized_batch:
                     dedup_key = (
                         row.get("caller_name", ""),
@@ -1152,10 +1165,11 @@ class GraphWriter:
                         row.get("full_call_name", ""),
                         row.get("args_key", ""),
                     )
-                    if dedup_key not in seen_calls:
-                        seen_calls.add(dedup_key)
-                        unique_calls.append(row)
-                sanitized_batch = unique_calls
+                    # Prefer a direct call over a reference at the same call site.
+                    previous = unique_calls.get(dedup_key)
+                    if previous is None or (previous["call_kind"] != "call" and row["call_kind"] == "call"):
+                        unique_calls[dedup_key] = row
+                sanitized_batch = list(unique_calls.values())
 
                 precise_batch = []
                 heuristic_batch = []
@@ -1211,6 +1225,7 @@ class GraphWriter:
                             SET call.confidence = row.confidence
                             SET call.resolution_tier = row.resolution_tier
                             SET call.confidence_label = row.confidence_label
+                            SET call.call_kind = row.call_kind
                         """
                     else:
                         q = f"""
@@ -1223,6 +1238,7 @@ class GraphWriter:
                             SET call.confidence = row.confidence
                             SET call.resolution_tier = row.resolution_tier
                             SET call.confidence_label = row.confidence_label
+                            SET call.call_kind = row.call_kind
                         """
 
                     t0 = time.time()
@@ -1886,7 +1902,8 @@ class GraphWriter:
                                     f"""
                                     MATCH (caller:`{clab}` {{name: $caller_name, path: $caller_file, line_number: $caller_line}})
                                     MATCH (callee:`{calab}` {{name: $callee_name, path: $callee_file}})
-                                    MERGE (caller)-[:CALLS {{line_number: $ref_line, source: 'scip'}}]->(callee)
+                                    MERGE (caller)-[c:CALLS {{line_number: $ref_line, source: 'scip'}}]->(callee)
+                                    SET c.call_kind = 'call', c.confidence_label = 'EXTRACTED'
                                 """,
                                     caller_name=name_from_symbol(edge["caller_symbol"]),
                                     caller_file=caller_file,
@@ -1907,7 +1924,8 @@ class GraphWriter:
                                 f"""
                                 MATCH (caller:File {{path: $caller_file}})
                                 MATCH (callee:`{calab}` {{name: $callee_name, path: $callee_file}})
-                                MERGE (caller)-[:CALLS {{line_number: $ref_line, source: 'scip'}}]->(callee)
+                                MERGE (caller)-[c:CALLS {{line_number: $ref_line, source: 'scip'}}]->(callee)
+                                SET c.call_kind = 'call', c.confidence_label = 'EXTRACTED'
                             """,
                                 caller_file=caller_file,
                                 callee_name=edge["callee_name"],

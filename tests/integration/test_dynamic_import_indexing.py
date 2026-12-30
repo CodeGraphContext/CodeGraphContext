@@ -62,7 +62,12 @@ try:
     asyncio.run(index())
     with manager.get_driver().session() as session:
         rows = session.run("""MATCH (caller:Function)-[r:CALLS|HEURISTIC_CALLS]->(target:File)
-            RETURN caller.name AS caller, target.path AS target, r.line_number AS line""").data()
+            RETURN caller.name AS caller, target.path AS target, r.line_number AS line, r.call_kind AS kind""").data()
+        assert {row["kind"] for row in rows} == {"dynamic_import"}, rows
+        imports = session.run("""MATCH (:File)-[r:IMPORTS]->(:Module)
+            WHERE r.source = './lazy_ts.ts'
+            RETURN r.kind AS kind, r.confidence_label AS label""").data()
+        assert imports == [{"kind": "dynamic", "label": "EXTRACTED"}], imports
     actual = {(row["caller"], Path(row["target"]).name, row["line"]) for row in rows}
     expected = {("loadJs", "lazy_js.js", 1), ("loadArrow", "lazy_js.js", 2),
                 ("loadMethod", "lazy_js.js", 3), ("loadComment", "lazy_js.js", 4),

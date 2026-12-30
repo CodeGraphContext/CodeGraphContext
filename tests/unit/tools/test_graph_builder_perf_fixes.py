@@ -369,6 +369,8 @@ class TestCreateAllFunctionCallsV3:
         rel_clause = call_write["query"].split(keyword, 1)[1].split("SET", 1)[0]
 
         assert "confidence" not in rel_clause
+        assert "call_kind" not in rel_clause
+        assert "SET call.call_kind = row.call_kind" in call_write["query"]
         assert "resolution_tier" not in rel_clause
         assert "SET call.confidence = row.confidence" in call_write["query"]
         assert "call.resolution_tier = row.resolution_tier" in call_write["query"]
@@ -635,6 +637,9 @@ class TestAddFileToGraph:
                 "line_number": 3,
                 "lang": "go",
                 "module_lang": "go",
+                "source": "fmt",
+                "kind": "import",
+                "confidence_label": "EXTRACTED",
             }
         ]
 
