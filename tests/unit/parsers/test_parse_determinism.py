@@ -50,21 +50,8 @@ def _digests(roots) -> Dict[str, str]:
 
 def _extension_map() -> Dict[str, str]:
     """GraphBuilder's extension -> language map, without constructing a GraphBuilder (needs a DB)."""
-    import ast
-    import inspect
-
-    from codegraphcontext.tools import graph_builder
-
-    tree = ast.parse(inspect.getsource(graph_builder.GraphBuilder.__init__).lstrip())
-    for node in ast.walk(tree):
-        if (
-            isinstance(node, ast.Assign)
-            and isinstance(node.targets[0], ast.Attribute)
-            and node.targets[0].attr == "parsers"
-            and isinstance(node.value, ast.Dict)
-        ):
-            return {k.value: v.value for k, v in zip(node.value.keys, node.value.values)}
-    raise AssertionError("GraphBuilder.parsers literal not found")
+    from codegraphcontext.tools.graph_builder import GraphBuilder
+    return GraphBuilder.parser_languages()
 
 
 _CHILD = r"""

@@ -98,6 +98,8 @@ def discover_files_to_index(
     path: Path,
     cgcignore_path: Optional[str] = None,
     supported_extensions: Optional[Set[str]] = None,
+    *,
+    preview: bool = False,
 ) -> Tuple[List[Path], Path]:
     """
     Returns (files, ignore_root). *ignore_root* is used for .cgcignore relative matching.
@@ -117,10 +119,13 @@ def discover_files_to_index(
             ignore_root=ignore_root,
             default_patterns=DEFAULT_IGNORE_PATTERNS,
             explicit_path=cgcignore_path,
+            create_default=not preview,
         )
         if resolved_cgcignore:
             debug_log(f"Using .cgcignore at {resolved_cgcignore} (filtering relative to {ignore_root})")
     except OSError as e:
+        if preview:
+            raise
         warning_logger(f"Could not load/create .cgcignore: {e}")
 
     from ...cli.config_manager import get_config_value

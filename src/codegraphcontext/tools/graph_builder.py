@@ -62,7 +62,29 @@ class GraphBuilder:
         self._writer = GraphWriter(self.db_manager.get_driver(graph_name), db_manager=self.db_manager)
         self.last_call_resolution_diagnostics: list[Dict[str, Any]] = []
         self.last_index_summary: Dict[str, Any] = {}
-        self.parsers = {
+        self.parsers = self.parser_languages()
+
+        # Files that should be added to the graph as minimal File nodes, even if not parsed
+        # Keep in sync with discovery._GENERIC_EXTENSIONS / _GENERIC_FILENAMES.
+        # Dotfiles have no suffix, so they must be matched by name, not extension.
+        self.generic_extensions = {
+            ".toml", ".sh", ".yaml", ".yml", ".json", ".ini", ".cfg", ".md", ".txt",
+            ".bat", ".ps1"
+        }
+        # Literal dotfiles/config filenames have no suffix (e.g. Path(".gitignore").suffix == ""),
+        # so they must be matched by name rather than extension.
+        self.generic_filenames = {
+            "Dockerfile", "Makefile", ".gitignore", ".dockerignore", ".env"
+        }
+
+        import threading
+        self._parsed_cache = threading.local()
+        self.create_schema()
+
+    @staticmethod
+    def parser_languages() -> Dict[str, str]:
+        """Return the parser registry without opening a database."""
+        parsers = {
             ".py": "python",
             ".ipynb": "python",
             ".js": "javascript",
@@ -106,23 +128,7 @@ class GraphBuilder:
             ".tfvars": "hcl",
             ".hcl": "hcl",
         }
-        
-        # Files that should be added to the graph as minimal File nodes, even if not parsed
-        # Keep in sync with discovery._GENERIC_EXTENSIONS / _GENERIC_FILENAMES.
-        # Dotfiles have no suffix, so they must be matched by name, not extension.
-        self.generic_extensions = {
-            ".toml", ".sh", ".yaml", ".yml", ".json", ".ini", ".cfg", ".md", ".txt",
-            ".bat", ".ps1"
-        }
-        # Literal dotfiles/config filenames have no suffix (e.g. Path(".gitignore").suffix == ""),
-        # so they must be matched by name rather than extension.
-        self.generic_filenames = {
-            "Dockerfile", "Makefile", ".gitignore", ".dockerignore", ".env"
-        }
-        
-        import threading
-        self._parsed_cache = threading.local()
-        self.create_schema()
+        return parsers
 
     @property
     def driver(self):

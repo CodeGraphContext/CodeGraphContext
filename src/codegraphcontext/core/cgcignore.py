@@ -270,6 +270,8 @@ def build_ignore_spec(
     ignore_root: Path,
     default_patterns: list[str],
     explicit_path: Optional[str] = None,
+    *,
+    create_default: bool = True,
 ) -> Tuple[CGCIgnoreMatcher, Optional[Path]]:
     """Build CGCIgnoreMatcher using merged default + user .cgcignore patterns.
 
@@ -278,14 +280,16 @@ def build_ignore_spec(
     local_cgcignore_path = find_cgcignore(ignore_root, explicit_path=None)
     explicit_cgcignore_path = _resolve_explicit_path(ignore_root, explicit_path)
 
-    if local_cgcignore_path is None:
+    if local_cgcignore_path is None and create_default:
         local_cgcignore_path = ignore_root / ".cgcignore"
         ensure_default_cgcignore(local_cgcignore_path, default_patterns)
 
     merged_user_patterns: list[str] = []
-    merged_user_patterns.extend(
-        parse_cgcignore_lines(_read_ignore_lines(local_cgcignore_path))
-    )
+    if local_cgcignore_path is not None:
+        merged_user_patterns.extend(parse_cgcignore_lines(_read_ignore_lines(local_cgcignore_path)))
+    else:
+        # Match the default file a real first index would have generated.
+        merged_user_patterns.extend(default_patterns)
 
     if (
         explicit_cgcignore_path

@@ -132,7 +132,7 @@ def check():
             if unknown:
                 errors.append(f"Cookbook {entry['id']}: unknown arguments {sorted(unknown)}")
 
-    registry = literal_assignment(ROOT / "src/codegraphcontext/tools/graph_builder.py", "parsers", attribute=True)
+    registry = literal_assignment(ROOT / "src/codegraphcontext/tools/graph_builder.py", "parsers")
     language_doc = (ROOT / "docs/docs/contributing_languages.md").read_text(encoding="utf-8")
     table = language_doc.split("<!-- language-registry:start -->")[1].split("<!-- language-registry:end -->")[0]
     documented = {}
