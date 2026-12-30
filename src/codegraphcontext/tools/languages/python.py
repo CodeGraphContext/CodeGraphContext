@@ -577,7 +577,60 @@ class PythonTreeSitterParser:
             pending.extend(node.named_children)
         return (outer | values) - other
 
-    def _record_call(self, call_node, calls, local_values=frozenset()):
+    def _parameter_binding_names(self, parameters):
+        """Read parameter names without treating annotations/defaults as bindings."""
+        names = set()
+        if parameters is None:
+            return names
+        for parameter in parameters.named_children:
+            target = parameter.child_by_field_name("name")
+            if target is None and parameter.type in ("typed_parameter", "list_splat_pattern", "dictionary_splat_pattern"):
+                target = parameter.named_child(0)
+            if target is None and parameter.type == "identifier":
+                target = parameter
+            if target is not None:
+                names |= self._identifiers(target)
+        return names
+
+    def _local_lambda_targets(self, function_node, outer):
+        """Track unambiguous named lambda bindings visible in this function."""
+        bound, candidates = set(), {}
+        parameters = function_node.child_by_field_name("parameters")
+        bound |= self._parameter_binding_names(parameters)
+        pending = [function_node.child_by_field_name("body")]
+        while pending:
+            node = pending.pop()
+            if node is None:
+                continue
+            if node.type in ("function_definition", "class_definition"):
+                bound.add(self._get_node_text(node.child_by_field_name("name")))
+                continue
+            if node.type == "lambda":
+                continue
+            if node.type in ("import_statement", "import_from_statement", "global_statement", "nonlocal_statement", "delete_statement"):
+                bound |= self._identifiers(node)
+                continue
+            target = value = None
+            if node.type in ("assignment", "augmented_assignment", "for_statement"):
+                target, value = node.child_by_field_name("left"), node.child_by_field_name("right")
+            elif node.type == "named_expression":
+                target, value = node.child_by_field_name("name"), node.child_by_field_name("value")
+            elif node.type == "as_pattern":
+                target, value = node.child_by_field_name("alias"), node.named_children[0]
+            names = {self._get_node_text(n) for n in self._bound_identifiers(target)}
+            for name in names:
+                if name in bound or name in candidates:
+                    bound.add(name)
+                    candidates.pop(name, None)
+                elif value is not None and value.type == "lambda" and target.type == "identifier":
+                    candidates[name] = target.start_point[0] + 1
+                else:
+                    bound.add(name)
+            pending.extend(node.named_children)
+        return {**{name: line for name, line in outer.items() if name not in bound and name not in candidates},
+                **{name: line for name, line in candidates.items() if name not in bound}}
+
+    def _record_call(self, call_node, calls, local_values=frozenset(), local_lambdas=None):
         function_node = call_node.child_by_field_name("function")
         if not function_node:
             return None
@@ -604,32 +657,46 @@ class PythonTreeSitterParser:
         )
         if function_node.type == "identifier" and called_name in local_values:
             calls[-1]["calls_local_value"] = True
+        if (function_node.type == "identifier" and context[1] in ("function_definition", "lambda")
+                and called_name in (local_lambdas or {})):
+            calls[-1]["local_lambda_line"] = local_lambdas[called_name]
         return called_name
 
-    def _walk_call_tree(self, node, calls, local_values=frozenset()):
+    def _walk_call_tree(self, node, calls, local_values=frozenset(), local_lambdas=None):
         if node is None:
+            return
+        if node.type == "lambda":
+            # Lambda parameters shadow enclosing names; defaults use the enclosing scope.
+            body = node.child_by_field_name("body")
+            parameters = node.child_by_field_name("parameters")
+            bound = self._parameter_binding_names(parameters)
+            inner_lambdas = {name: line for name, line in (local_lambdas or {}).items() if name not in bound}
+            for child in node.children:
+                self._walk_call_tree(child, calls, local_values, inner_lambdas if child == body else local_lambdas)
             return
         if node.type == "function_definition":
             # Decorators and parameter defaults run in the enclosing scope.
             body = node.child_by_field_name("body")
             inner = self._local_values(node, local_values)
+            inner_lambdas = self._local_lambda_targets(node, local_lambdas or {})
             for child in node.children:
-                self._walk_call_tree(child, calls, inner if child == body else local_values)
+                self._walk_call_tree(child, calls, inner if child == body else local_values,
+                                     inner_lambdas if child == body else local_lambdas)
             return
         if node.type == "call":
             function_node = node.child_by_field_name("function")
-            called_name = self._record_call(node, calls, local_values)
+            called_name = self._record_call(node, calls, local_values, local_lambdas)
             if called_name:
                 arguments_node = node.child_by_field_name("arguments")
                 if arguments_node:
                     for child in arguments_node.children:
-                        self._walk_call_tree(child, calls, local_values)
-                self._walk_callee(function_node, calls, local_values)
+                        self._walk_call_tree(child, calls, local_values, local_lambdas)
+                self._walk_callee(function_node, calls, local_values, local_lambdas)
             return
         for child in node.children:
-            self._walk_call_tree(child, calls, local_values)
+            self._walk_call_tree(child, calls, local_values, local_lambdas)
 
-    def _walk_callee(self, function_node, calls, local_values=frozenset()):
+    def _walk_callee(self, function_node, calls, local_values=frozenset(), local_lambdas=None):
         """The calls inside a call's callee expression: ``load(p)`` of
         ``load(p).get(k)``, ``run(job)`` of ``(await run(job)).get()``, ``f(a)`` of
         ``f(a)(b)``, ``k()`` of ``d[k()](v)``. They are evaluated where the call is,
@@ -639,7 +706,7 @@ class PythonTreeSitterParser:
         that way had no callers."""
         if function_node is None or function_node.type == "identifier":
             return
-        self._walk_call_tree(function_node, calls, local_values)
+        self._walk_call_tree(function_node, calls, local_values, local_lambdas)
 
     def _find_calls(self, root_node):
         calls = []
