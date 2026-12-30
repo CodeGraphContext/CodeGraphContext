@@ -10,6 +10,7 @@ runs (see application logging configuration in ``cli.main``).
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any, Dict, Iterable
 
@@ -19,6 +20,39 @@ def repository_directory_prefix(repo_path: str | None) -> str | None:
     if not repo_path:
         return None
     return Path(repo_path).as_posix().rstrip("/") + "/"
+
+
+def indexed_drive_scope(candidate: str, roots: Iterable[str]) -> str | None:
+    """Translate an absolute drive or WSL path only under a known indexed root.
+
+    Drive letters are case-insensitive. Preserve every other component because
+    WSL trees may contain files and directories differing only by case.
+    """
+    drive = re.fullmatch(r"([a-zA-Z]):/(.*)", candidate.replace("\\", "/"))
+    mount = re.fullmatch(r"/mnt/([a-z])/(.*)", candidate)
+    match = drive or mount
+    if not match:
+        return None
+    letter, tail = match.groups()
+    if any(part in {".", ".."} for part in tail.split("/")):
+        return None
+    tail = tail.rstrip("/")
+    native = [f"{letter.upper()}:/{tail}", f"{letter.lower()}:/{tail}"]
+    wsl = f"/mnt/{letter.lower()}/{tail}"
+    # Prefer the caller's spelling when both representations were indexed.
+    if drive:
+        options = ([candidate.replace("\\", "/").rstrip("/")], native, [wsl])
+    else:
+        options = ([wsl], native)
+    roots = tuple(root.rstrip("/") for root in roots)
+    for spellings in options:
+        matches = {
+            value for value in spellings
+            if any(value == root or value.startswith(root + "/") for root in roots)
+        }
+        if matches:
+            return matches.pop() if len(matches) == 1 else None
+    return None
 
 
 def repo_record_matches_path(repo: Dict[str, Any], path_obj: Path) -> bool:
