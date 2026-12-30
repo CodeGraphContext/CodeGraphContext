@@ -2684,6 +2684,7 @@ def find_by_decorator_search(
     db_manager, graph_builder, code_finder = services[:3]
     
     try:
+        decorator = decorator.strip().removeprefix("@")
         req_limit = get_tool_result_limit("find_functions_by_decorator")
         results = code_finder.find_functions_by_decorator(decorator, file, limit=req_limit + 1 if req_limit is not None else None)
         truncated = bool(req_limit and len(results) > req_limit)

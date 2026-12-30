@@ -211,3 +211,27 @@ def test_explicit_factory_never_falls_back_and_reports_missing_package(tmp_path,
 def test_named_graph_is_not_silently_ignored(manager):
     with pytest.raises(ValueError, match="context"):
         manager.get_driver("another-graph")
+
+
+def test_decorator_search_ignores_the_at_sign_and_arguments(manager):
+    from codegraphcontext.tools.code_finder import CodeFinder
+
+    with manager.get_driver().session() as session:
+        session.run(
+            "UNWIND $rows AS row CREATE (:Function {name: row.name, path: 'a.py', "
+            "line_number: row.line, decorators: row.decorators, is_dependency: false})",
+            rows=[
+                {"name": "users", "line": 1, "decorators": ['@app.route("/users")']},
+                {"name": "plain", "line": 2, "decorators": ["@staticmethod"]},
+                {"name": "similar", "line": 3, "decorators": ["@staticmethods"]},
+                {"name": "undecorated", "line": 4, "decorators": []},
+            ],
+        )
+    finder = CodeFinder(manager)
+
+    def names(term):
+        return [row["function_name"] for row in finder.find_functions_by_decorator(term)]
+
+    assert names("app.route") == ["users"]
+    assert names("@staticmethod") == ["plain"]
+    assert names("missing") == []

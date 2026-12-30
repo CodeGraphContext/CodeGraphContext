@@ -815,37 +815,42 @@ class CodeFinder:
             return result.data()
 
     def find_functions_by_decorator(self, decorator_name: str, path: Optional[str] = None, repo_path: Optional[str] = None, limit: Optional[int] = None) -> List[Dict]:
-        """Find functions that have a specific decorator applied to them."""
+        """Find functions that have a specific decorator applied to them.
+
+        Decorators are stored as written in the source, e.g. ``@app.route("/x")``.
+        ``app.route`` and ``@app.route`` match every use of that decorator, with or
+        without arguments; the full text matches only that exact use.
+        """
+        name = decorator_name.strip().removeprefix("@").strip()
+        if not name:
+            return []
         if path:
             path = Path(path).resolve().as_posix()
         repo_path = self._repo_path_prefix(repo_path)
         with self.driver.session() as session:
+            path_filter = "AND f.path = $path" if path else ""
             repo_filter = "AND f.path STARTS WITH $repo_path" if repo_path else ""
             limit_clause = "LIMIT $limit" if limit is not None else ""
-            params = {"decorator_name": decorator_name, "repo_path": repo_path}
-            if limit is not None:
-                params["limit"] = limit
+            params: Dict[str, Any] = {}
+            if repo_path:
+                params["repo_path"] = repo_path
             if path:
                 params["path"] = path
-                query = f"""
-                    MATCH (f:Function)
-                    WHERE f.path = $path AND $decorator_name IN f.decorators {repo_filter}
-                    RETURN f.name AS function_name, f.path AS path, f.line_number AS line_number,
-                           f.docstring AS docstring, f.is_dependency AS is_dependency, f.decorators AS decorators
-                    ORDER BY is_dependency ASC, path, line_number, function_name, docstring
-                    {limit_clause}
-                """
-                result = session.run(query, **params)
-            else:
-                query = f"""
-                    MATCH (f:Function)
-                    WHERE $decorator_name IN f.decorators {repo_filter}
-                    RETURN f.name AS function_name, f.path AS path, f.line_number AS line_number,
-                           f.docstring AS docstring, f.is_dependency AS is_dependency, f.decorators AS decorators
-                    ORDER BY is_dependency ASC, path, line_number, function_name, docstring
-                    {limit_clause}
-                """
-                result = session.run(query, **params)
+            if limit is not None:
+                params["limit"] = limit
+            # String literals, not $params: KùzuDB and LadybugDB crash when a
+            # parameter is bound inside a list predicate (see find_dead_code).
+            literal = _cypher_str(name)
+            query = f"""
+                MATCH (f:Function)
+                WHERE ANY(d IN f.decorators WHERE d = '@{literal}' OR d STARTS WITH '@{literal}('
+                          OR d = '{literal}' OR d STARTS WITH '{literal}(') {path_filter} {repo_filter}
+                RETURN f.name AS function_name, f.path AS path, f.line_number AS line_number,
+                       f.docstring AS docstring, f.is_dependency AS is_dependency, f.decorators AS decorators
+                ORDER BY is_dependency ASC, path, line_number, function_name, docstring
+                {limit_clause}
+            """
+            result = session.run(query, **params)
             return result.data()
     
     def who_calls_function(self, function_name: str, path: Optional[str] = None, repo_path: Optional[str] = None, limit: Optional[int] = None) -> List[Dict]:
