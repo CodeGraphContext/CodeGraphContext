@@ -203,6 +203,14 @@ const Footer = () => {
                   Issues
                 </a>
               </li>
+              <li>
+                <a
+                  href="/badges"
+                  className="hover:text-white transition-colors"
+                >
+                  Badges &amp; Embeds
+                </a>
+              </li>
             </ul>
           </div>
 
