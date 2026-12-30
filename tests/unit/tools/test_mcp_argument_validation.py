@@ -276,6 +276,7 @@ def _callers_response(monkeypatch, requested, config='{"find_callers": 20, "find
     finder = CodeFinder(MagicMock())
     rows = [{"caller_function": f"f{i}", "target_file_path": "a.py"} for i in range(total)]
     finder.who_calls_function = MagicMock(side_effect=lambda *a, limit, **k: [dict(r) for r in rows[:limit]])
+    finder._run_count_query = MagicMock(return_value=len(rows))
     value.code_finder = finder
     args = {"query_type": "find_callers", "target": "t", "result_limit": requested}
     return asyncio.run(value.handle_tool_call("analyze_code_relationships", args))
@@ -294,7 +295,10 @@ def test_a_per_call_result_limit_above_the_ceiling_is_still_bounded_by_the_ceili
     result = _callers_response(monkeypatch, requested=10_000, config='{"find_callers_max": 150}', total=400)
     assert len(result["results"]["results"]) == 150
     assert result["result_limit"] == 150 and result["result_limit_requested"] == 10_000
-    assert result["truncated"] is True and "results_total" not in result["results"]
+    assert result["truncated"] is True
+    # The ceiling limits the page, while the companion count covers every matching caller.
+    assert result["results_total"] == result["results"]["results_total"] == 400
+    assert "results_total_is_lower_bound" not in result["results"]
 
 
 def test_cypher_rows_keep_the_shape_the_query_returned(monkeypatch):

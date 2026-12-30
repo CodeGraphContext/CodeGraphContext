@@ -88,9 +88,29 @@ def test_all_public_repository_scoped_methods_normalize():
                and 'repo_path' in {a.arg for a in n.args.args + n.args.kwonlyargs}]
     allow = {'format_query': 'Formats query text only; callers bind the normalized parameter.'}
     assert {'find_by_content', 'find_by_class_name', 'find_by_variable_name', 'find_by_function_name'} <= {n.name for n in methods}
-    offenders = [n.name for n in methods if n.name not in allow and not any(
-        isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute)
-        and c.func.attr in {'_normalize_repo_path_filter', '_repo_path_prefix'} for c in ast.walk(n))]
+    class_methods = {n.name: n for n in ast.parse(textwrap.dedent(inspect.getsource(CodeFinder))).body[0].body
+                     if isinstance(n, ast.FunctionDef)}
+    normalizers = {'_normalize_repo_path_filter', '_repo_path_prefix'}
+
+    def normalizes(method, visited=frozenset()):
+        if method.name in visited:
+            return False
+        for call in ast.walk(method):
+            if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Attribute):
+                continue
+            if not isinstance(call.func.value, ast.Name) or call.func.value.id != 'self':
+                continue
+            # A method must actually forward its repo_path, not just call an unrelated normalizer.
+            values = list(call.args) + [kw.value for kw in call.keywords if kw.arg == 'repo_path']
+            if not any(isinstance(v, ast.Name) and v.id == 'repo_path' for v in values):
+                continue
+            name = call.func.attr
+            if name in normalizers or (name.startswith('_') and name in class_methods
+                                       and normalizes(class_methods[name], visited | {method.name})):
+                return True
+        return False
+
+    offenders = [n.name for n in methods if n.name not in allow and not normalizes(n)]
     assert not offenders, offenders
     assert not any(isinstance(n, ast.Attribute) and n.attr == '_active_graph'
                    for n in ast.walk(ast.parse(textwrap.dedent(inspect.getsource(CodeFinder)))))
