@@ -31,6 +31,18 @@ Use it only when Unix sockets are unavailable and label results accordingly. The
 default is the production Unix-socket launcher; a failed launch never switches
 to another engine.
 
+## Compare embedded engines on ARM64
+
+In GitHub Actions, select **Database timing smoke** and choose **Run workflow**.
+Select the ref to test and set **architecture** to `arm64`. Repeat on `x64`
+using the same commit and fixture. Pull requests keep the x64 default.
+
+Each run verifies the runner architecture and compares graph identities and
+query results across the four embedded engines. Inspect `provenance.json`
+for the recorded machine and versions, then compare `results.json` and the
+per-engine logs. A missing native dependency fails that run. Parity within
+each machine does not establish parity between architectures.
+
 ## Include server backends
 
 Supply dedicated, empty benchmark databases. The suite uses the ordinary CGC
