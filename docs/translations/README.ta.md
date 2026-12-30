@@ -408,7 +408,7 @@ codegraphcontext find pattern "Auth" --viz
     வெற்றிகரமான கட்டமைப்பைத் தொடர்ந்து, `codegraphcontext mcp setup` தேவைப்படுத்திய கட்டமைப்பு கோப்புக்களை உருவாக்கி வைக்கிறது:
     *   உங்கள் தற்போதைய கோப்புறைতে ஒரு `mcp.json` கோப்பு உருவாக்குகிறது.
     *   உங்கள் தரவுத்தள நிலைப்பாட்டுக்களை `~/.codegraphcontext/.env` இல் பாதுகாப்புமாக சேமிக்கிறது.
-    *   உங்கள் தேர்ந்தெடுக்கப்பட்ட IDE/CLI இன் அமைப்பு கோப்புக்களை புதுப்பிக்கிறது (எ.கா. `.claude.json` அல்லது VS Code இன் `settings.json`).
+    *   உங்கள் தேர்ந்தெடுக்கப்பட்ட IDE/CLI இன் அமைப்பு கோப்புக்களை புதுப்பிக்கிறது (எ.கா. `~/.claude.json` அல்லது Cursor இன் `~/.cursor/mcp.json`).
 
 2.  **தொடக்கம்:** MCP சேவயளி உயிர்ப்பிக்கவும்:    
     ```bash
@@ -443,7 +443,7 @@ codegraphcontext find pattern "Auth" --viz
 
 `codegraphcontext mcp setup` கட்டளை உங்கள் IDE/CLI ஐ தானாக கட்டமைக்க முயற்சி செய்கிறது. நீங்கள் தானாக அமைப்பு பயன்படுத்த விரும்பவில்லை அல்லது உங்கள் கருவி ஆதரிக்கப்படவில்லை என்றால், நீங்கள் இதை கையேடாக கட்டமைக்கலாம்.
 
-உங்கள் கிளையன்ட் உறுப்பு கட்டமைப்பு கோப்புக்குக் பின்வரும் சேவயளி கட்டமைப்பு சேர்க்கவும் (எ.கா. VS Code இன் `settings.json` அல்லது `.claude.json`):
+உங்கள் கிளையன்ட் உறுப்பு கட்டமைப்பு கோப்புக்குக் பின்வரும் சேவயளி கட்டமைப்பு சேர்க்கவும் (எ.கா. Cursor இன் `~/.cursor/mcp.json` அல்லது `~/.claude.json`):
 
 ```json
 {
@@ -458,9 +458,7 @@ codegraphcontext find pattern "Auth" --viz
         "NEO4J_URI": "YOUR_NEO4J_URI",
         "NEO4J_USERNAME": "YOUR_NEO4J_USERNAME",
         "NEO4J_PASSWORD": "YOUR_NEO4J_PASSWORD"
-      },
-      "disabled": false,
-      "alwaysAllow": []
+      }
     }
   }
 }
@@ -488,9 +486,7 @@ CodeGraphContext ஐ `pipx` ஐ பயன்படுத்தி நிறு�
         "NEO4J_URI": "YOUR_NEO4J_URI",
         "NEO4J_USERNAME": "YOUR_NEO4J_USERNAME",
         "NEO4J_PASSWORD": "YOUR_NEO4J_PASSWORD"
-      },
-      "disabled": false,
-      "alwaysAllow": []
+      }
     }
   }
 }

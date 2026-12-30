@@ -240,6 +240,25 @@ export default async function handler(req: any, res: any) {
               },
               required: ["session_id"]
             }
+          },
+          {
+            name: "search_registry_bundles",
+            description:
+              "Searches pre-indexed graph bundles available in the CodeGraphContext registry.",
+            inputSchema: {
+              type: "object",
+              properties: {
+                query: {
+                  type: "string",
+                  description: "Optional repository name or keyword filter."
+                },
+                limit: {
+                  type: "integer",
+                  description: "Maximum number of matching bundles to return.",
+                  default: 10
+                }
+              }
+            }
           }
         ];
 

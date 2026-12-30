@@ -30,6 +30,14 @@
       "destination": "/api/pypi"
     },
     {
+      "source": "/badge/:owner/:repo.svg",
+      "destination": "/api/badge?owner=:owner&repo=:repo"
+    },
+    {
+      "source": "/badge/:owner/:repo",
+      "destination": "/api/badge?owner=:owner&repo=:repo"
+    },
+    {
       "source": "/(.*)",
       "destination": "/index.html"
     }

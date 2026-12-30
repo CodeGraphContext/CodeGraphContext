@@ -14,6 +14,8 @@ const Explore = lazy(() => import("./pages/Explore"));
 const Privacy = lazy(() => import("./pages/Privacy"));
 const PRReviewerPage = lazy(() => import("./pages/PRReviewerPage"));
 const Contributing = lazy(() => import("./pages/Contributing"));
+const BadgesPage = lazy(() => import("./pages/BadgesPage"));
+const Embed = lazy(() => import("./pages/Embed"));
 const NotFound = lazy(() => import("./pages/NotFound"));
 
 import Navbar from "./components/Navbar";
@@ -52,6 +54,10 @@ const App: React.FC = () => {
                 <Route path="/explore" element={<Explore />} />
                 <Route path="/privacy" element={<Privacy />} />
                 <Route path="/contributing" element={<Contributing />} />
+                <Route path="/badges" element={<BadgesPage />} />
+                <Route path="/embed/gitlab/*" element={<Embed />} />
+                <Route path="/embed/github/:owner/:repo" element={<Embed />} />
+                <Route path="/embed/:owner/:repo" element={<Embed />} />
                 <Route path="/pr-reviewer" element={<PRReviewerPage />} />
                 <Route path="/pr-reviewer/:owner/:repo/pull/:prNumber" element={<PRReviewerPage />} />
                 <Route path="/github/:owner/:repo" element={<Explore />} />

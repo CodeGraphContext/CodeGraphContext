@@ -167,6 +167,30 @@ const Footer = () => {
             <ul className="space-y-3 text-sm text-gray-400">
               <li>
                 <a
+                  href="/explore"
+                  className="hover:text-white transition-colors"
+                >
+                  Graph Explorer
+                </a>
+              </li>
+              <li>
+                <a
+                  href="/pr-reviewer"
+                  className="hover:text-white transition-colors"
+                >
+                  PR Reviewer
+                </a>
+              </li>
+              <li>
+                <a
+                  href="/pre-indexed"
+                  className="hover:text-white transition-colors"
+                >
+                  Pre-indexed Bundles
+                </a>
+              </li>
+              <li>
+                <a
                   href="https://codegraphcontext.github.io/"
                   className="hover:text-white transition-colors"
                   target="_blank"
@@ -187,10 +211,38 @@ const Footer = () => {
               </li>
               <li>
                 <a
+                  href="https://github.com/CodeGraphContext/CodeGraphContext/tree/main/extensions/vscode"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="hover:text-white transition-colors"
+                >
+                  VS Code Extension
+                </a>
+              </li>
+              <li>
+                <a
+                  href="https://github.com/CodeGraphContext/CodeGraphContext/blob/main/docs/DOCKER.md"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="hover:text-white transition-colors"
+                >
+                  Docker Guide
+                </a>
+              </li>
+              <li>
+                <a
                   href="/contributing"
                   className="hover:text-white transition-colors"
                 >
                   Contributing
+                </a>
+              </li>
+              <li>
+                <a
+                  href="/privacy"
+                  className="hover:text-white transition-colors"
+                >
+                  Privacy Policy
                 </a>
               </li>
               <li>
@@ -201,6 +253,14 @@ const Footer = () => {
                   rel="noopener noreferrer"
                 >
                   Issues
+                </a>
+              </li>
+              <li>
+                <a
+                  href="/badges"
+                  className="hover:text-white transition-colors"
+                >
+                  Badges &amp; Embeds
                 </a>
               </li>
             </ul>

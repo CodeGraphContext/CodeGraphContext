@@ -81,7 +81,13 @@ const Navbar: React.FC = () => {
     return () => window.removeEventListener("scroll", updateProgress);
   }, []);
 
-  if (location.pathname === "/pr-reviewer" || location.pathname.startsWith("/pr-reviewer/")) return null;
+  if (
+    location.pathname === "/pr-reviewer" ||
+    location.pathname.startsWith("/pr-reviewer/") ||
+    location.pathname.startsWith("/embed/")
+  ) {
+    return null;
+  }
 
   return (
     <nav className="fixed top-0 left-0 z-50 w-full select-none bg-black border-b border-white/10">

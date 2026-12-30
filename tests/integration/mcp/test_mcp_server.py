@@ -61,6 +61,40 @@ class TestMCPServer:
         assert response["result"]["instructions"]
         assert response["result"]["serverInfo"]["systemPrompt"]
 
+    def test_ping_returns_empty_result(self, mock_server, monkeypatch, capsys):
+        """`ping` must be answered with an empty result that echoes the request id.
+
+        Regression guard: ping used to fall through to -32601 "Method not found",
+        so clients that ping after connecting (Gemini CLI) showed a working server
+        as disconnected. Ping is also valid before `initialize`, and ids may be
+        strings or integers (including 0).
+        """
+        requests = [
+            {"jsonrpc": "2.0", "id": 0, "method": "ping"},
+            {"jsonrpc": "2.0", "id": "abc", "method": "ping", "params": {}},
+            {"jsonrpc": "2.0", "method": "ping"},  # no id: a notification, never answered
+            {"jsonrpc": "2.0", "id": 3, "method": "no/such/method"},
+        ]
+        monkeypatch.setattr(
+            sys, "stdin", io.StringIO("".join(json.dumps(r) + "\n" for r in requests))
+        )
+
+        async def run_test():
+            await mock_server._run_loop(asyncio.get_running_loop())
+
+        asyncio.run(run_test())
+
+        responses = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+        assert responses == [
+            {"jsonrpc": "2.0", "id": 0, "result": {}},
+            {"jsonrpc": "2.0", "id": "abc", "result": {}},
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "error": {"code": -32601, "message": "Method not found: no/such/method"},
+            },
+        ]
+
     def test_tool_routing(self, mock_server):
         """Test that handle_tool_call routes to the correct internal method."""
         async def run_test():

@@ -235,3 +235,59 @@ test("captures the changed test setup and the failure condition instead of an in
   assert.match(item.assertion,/hasOutput/);
   assert.equal(item.testLine,3);
 });
+
+test("Java assertion setup comes from the array iterated by the selected loop", () => {
+  const target = fn("Parser.parse", { file: "Parser.java" });
+  const check = fn("ParserTest.acceptsAndRejects", { file: "ParserTest.java", isTest: true });
+  const rows = [
+    "@Test void acceptsAndRejects() {",
+    '    String[] permitted = {"ok", "item_2"};',
+    "    for (String input : permitted) {",
+    "        assertTrue(parser.parse(input));",
+    "    }",
+    '    String[] rejected = {"", "two words", "!bad"};',
+    "    for (String input : rejected) {",
+    "        assertThrows(IllegalArgumentException.class, () -> parser.parse(input));",
+    "    }",
+    "}",
+  ];
+  const trace = path(check, target, true);
+  trace.edges[0].line = 8;
+  const [row] = sample([[target, ["if (input.isEmpty()) throw new IllegalArgumentException();"]], [check, rows]], [trace]).edited;
+  assert.equal(row.assertion, rows[7].trim());
+  assert.equal(row.testLine, 8);
+  assert.equal(row.example, rows[5].trim());
+  assert.equal(row.exampleLine, 6);
+});
+
+test("a compiler expectation links to the type declaration line when its diff is unavailable", () => {
+  const target = fn("type Paint", { file: "paint.ts", line: 17, end: 19, typeOnly: true });
+  const check = fn("rejects invalid color", { file: "paint.test.ts", isTest: true, end: 3 });
+  const rows = ["const brush = paint();", "// @ts-expect-error", "brush.fill(42);"];
+  const gitDiff = "@@ -0,0 +1,3 @@\n+" + rows.join("\n+");
+  const ref = { name: check.name, file: check.file, line: 1, target };
+  const [row] = buildTestMap({ nodes: [{ type: "File", file: check.file, gitDiff }] },
+    { changed: [target, check], paths: [], typeReferences: [ref] },
+    { head: [{ path: check.file, content: rows.join("\n") }], base: [] }).edited;
+  assert.equal(row.kind, "related");
+  assert.equal(row.target, target);
+  assert.equal(row.targetLine, 17);
+  assert.equal(row.testLine, 2);
+  assert.equal(row.path, undefined);
+});
+
+test("an unresolved loop input does not inherit a literal from the preceding case", () => {
+  const check = fn("checks", { file: "ranges.test.ts", isTest: true });
+  const rows = [
+    'const items = ["old", "}"];',
+    "for (const entry of items) {",
+    "  run(entry);",
+    "}",
+    "for (const item of externalList) {",
+    "  expect(check(item)).toBe(false);",
+    "}",
+  ];
+  const [row] = sample([[check, rows]]).edited;
+  assert.equal(row.testLine, 6);
+  assert.equal(row.example, undefined);
+});

@@ -1,20 +1,10 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import { beforeEach, test } from 'node:test';
-import ts from 'typescript';
 import {
   __resetSecurityStateForTests, isValidEmail, parseGitHubRepoUrl,
 } from '../server/security.js';
 import { findNewestBundle } from '../server/registry.js';
-
-async function loadHandler(name) {
-  const source = await readFile(new URL(`../api/${name}.ts`, import.meta.url), 'utf8');
-  const { outputText } = ts.transpileModule(source, {
-    compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 },
-  });
-  const code = outputText.replace(/\.\.\/server\/\w+\.js/g, path => new URL(path, import.meta.url).href);
-  return (await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`)).default;
-}
+import { loadHandler, response } from './load-handler.mjs';
 
 const handler = await loadHandler('trigger-bundle');
 
@@ -62,13 +52,6 @@ beforeEach(() => {
   for (const name of ['GITHUB_REPOSITORY', 'BUNDLE_TRIGGER_API_KEY', 'BUNDLE_TRIGGER_ALLOWED_ORIGINS', 'HF_REGISTRY_REPO']) {
     delete process.env[name];
   }
-});
-
-const response = () => ({
-  headers: {},
-  setHeader(name, value) { this.headers[name] = value; },
-  status(code) { this.statusCode = code; return this; },
-  json(payload) { this.payload = payload; return this; },
 });
 
 /** Runs the handler with every outgoing request mocked; nothing reaches the network. */
@@ -175,4 +158,24 @@ test('the newest bundle wins when a repository has several', async (t) => {
   assert.equal(res.payload.download_url, 'newest');
   assert.equal(findNewestBundle({ bundles }, 'o/none'), undefined);
   assert.equal(findNewestBundle({}, 'o/r'), undefined);
+});
+
+test('bundle-status accepts digits only as a run ID', async (t) => {
+  const handleStatus = await loadHandler('bundle-status');
+  const urls = [];
+  t.mock.method(globalThis, 'fetch', async (url) => { urls.push(String(url)); return Response.json({ status: 'queued' }); });
+  const invalid = ['1/../../../user', '../1', '1?x=1', '1#x', '%31', ' 1', '1\n', '-1', '1.0', '1e3', 'abc', '\u0661', '1'.repeat(21), ['1'], { a: '1' }];
+  for (const run_id of invalid) {
+    for (const repo of [undefined, 'o/r']) {
+      const res = response();
+      await handleStatus({ query: { run_id, repo } }, res);
+      assert.equal(res.statusCode, 400, JSON.stringify(run_id));
+    }
+  }
+  assert.deepEqual(urls, []);
+
+  const res = response();
+  await handleStatus({ query: { run_id: '12345678901' } }, res);
+  assert.equal(res.payload.status, 'queued');
+  assert.deepEqual(urls, ['https://api.github.com/repos/CodeGraphContext/CodeGraphContext/actions/runs/12345678901']);
 });

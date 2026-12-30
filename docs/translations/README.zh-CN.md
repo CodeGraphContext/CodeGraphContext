@@ -554,7 +554,7 @@ codegraphcontext find pattern "Auth" --viz
     配置成功后，`codegraphcontext mcp setup` 将生成并放置必要的配置文件：
     *   在当前目录创建一个 `mcp.json` 文件供参考。
     *   将你的数据库凭据安全地存储在 `~/.codegraphcontext/.env`。
-    *   更新你选择的 IDE/CLI 的设置文件（例如 `.claude.json` 或 VS Code 的 `settings.json`）。
+    *   更新你选择的 IDE/CLI 的设置文件（例如 `~/.claude.json` 或 Cursor 的 `~/.cursor/mcp.json`）。
 
 2.  **启动:** 启动 MCP 服务端：    
     ```bash
@@ -589,7 +589,7 @@ codegraphcontext find pattern "Auth" --viz
 
 `codegraphcontext mcp setup` 命令尝试自动配置你的 IDE/CLI。如果你选择不使用自动设置，或者你的工具不受支持，你可以进行手动配置。
 
-将以下服务端配置添加到客户端的设置文件中（例如 VS Code 的 `settings.json` 或 `.claude.json`）：
+将以下服务端配置添加到客户端的设置文件中（例如 Cursor 的 `~/.cursor/mcp.json` 或 `~/.claude.json`）：
 
 ```json
 {
@@ -599,9 +599,7 @@ codegraphcontext find pattern "Auth" --viz
       "args": [
         "mcp",
         "start"
-      ],
-      "disabled": false,
-      "alwaysAllow": []
+      ]
     }
   }
 }
@@ -629,9 +627,7 @@ codegraphcontext find pattern "Auth" --viz
         "NEO4J_URI": "YOUR_NEO4J_URI",
         "NEO4J_USERNAME": "YOUR_NEO4J_USERNAME",
         "NEO4J_PASSWORD": "YOUR_NEO4J_PASSWORD"
-      },
-      "disabled": false,
-      "alwaysAllow": []
+      }
     }
   }
 }

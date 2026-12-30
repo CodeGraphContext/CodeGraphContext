@@ -1,8 +1,10 @@
 import React, { useState, useEffect } from "react";
+import { useLocation } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { ChevronUp } from "lucide-react";
 
 const MoveToTop: React.FC = () => {
+    const location = useLocation();
     const [showButton, setShowButton] = useState<boolean>(false);
 
     useEffect(() => {
@@ -18,6 +20,8 @@ const MoveToTop: React.FC = () => {
         window.addEventListener("scroll", handleScroll);
         return () => window.removeEventListener("scroll", handleScroll);
     }, []);
+
+    if (location.pathname.startsWith("/embed/")) return null;
 
     const scrollToTop = () => {
         window.scrollTo({ top: 0, behavior: "smooth" });
