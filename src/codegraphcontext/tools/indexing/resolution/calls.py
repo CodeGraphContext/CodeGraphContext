@@ -3215,9 +3215,13 @@ def build_function_call_groups(
 
             python_import_target = None
             if caller_lang == "python":
-                if py_targets is None:
-                    py_targets = PythonImportTargets(all_file_data)
-                python_import_target = _python_import_call_target(py_targets, file_data, call_to_resolve)
+                local_lambda_line = call_to_resolve.get("local_lambda_line")
+                if local_lambda_line is not None:
+                    python_import_target = Found(caller_file_path, call_to_resolve["name"], "Function", local_lambda_line)
+                else:
+                    if py_targets is None:
+                        py_targets = PythonImportTargets(all_file_data)
+                    python_import_target = _python_import_call_target(py_targets, file_data, call_to_resolve)
 
             resolved = resolve_function_call(
                 call_to_resolve,
