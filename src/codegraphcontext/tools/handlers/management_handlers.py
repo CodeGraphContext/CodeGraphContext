@@ -140,6 +140,67 @@ def list_jobs(job_manager: JobManager) -> Dict[str, Any]:
         return {"error": f"Failed to list jobs: {str(e)}"}
 
 
+def cancel_job(job_manager: JobManager, **args) -> Dict[str, Any]:
+    """Request cooperative cancellation of a background indexing job."""
+    job_id = args.get("job_id")
+    if not isinstance(job_id, str) or not job_id.strip():
+        return {"error": "Job ID is a required argument."}
+
+    job_id = job_id.strip()
+    try:
+        cancelled = job_manager.cancel_job(job_id)
+        job = job_manager.get_job(job_id)
+
+        if job is None:
+            return {
+                "success": True,
+                "job_id": job_id,
+                "cancelled": False,
+                "cancel_requested": False,
+                "status": "not_found",
+                "message": (
+                    f"Job with ID '{job_id}' not found. The ID may be incorrect "
+                    "or the job may have been cleared after a server restart."
+                ),
+            }
+
+        status = job.status.value
+        cancel_requested = bool(job.cancel_requested)
+
+        if cancelled and status == JobStatus.PENDING.value:
+            message = f"Cancellation requested for job '{job_id}'. The job was pending and has been marked cancelled."
+        elif cancelled and status == JobStatus.CANCELLED.value:
+            message = f"Cancellation requested for job '{job_id}'. The job is cancelled."
+        elif cancelled:
+            message = (
+                f"Cancellation requested for job '{job_id}'. "
+                "The current indexing phase may finish before cancellation becomes observable."
+            )
+        elif cancel_requested and status == JobStatus.CANCELLED.value:
+            message = f"Job '{job_id}' has already been cancelled."
+        elif cancel_requested:
+            message = (
+                f"Cancellation is already pending for job '{job_id}'. "
+                "The current indexing phase may finish before cancellation becomes observable."
+            )
+        elif status in (JobStatus.COMPLETED.value, JobStatus.FAILED.value):
+            message = f"Job '{job_id}' is already terminal and cannot be cancelled."
+        else:
+            message = f"Job '{job_id}' cannot be cancelled in its current state."
+
+        return {
+            "success": True,
+            "job_id": job_id,
+            "cancelled": cancelled,
+            "cancel_requested": cancel_requested,
+            "status": status,
+            "message": message,
+        }
+    except Exception as e:
+        debug_log(f"Error cancelling job: {str(e)}")
+        return {"error": f"Failed to cancel job: {str(e)}"}
+
+
 def load_bundle(code_finder: CodeFinder, **args) -> Dict[str, Any]:
     """Tool to load a .cgc bundle into the database."""
     from pathlib import Path

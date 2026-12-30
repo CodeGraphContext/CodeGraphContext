@@ -1,6 +1,6 @@
 # Indexing cancellation
 
-The in-process `JobManager.cancel_job(job_id)` method requests cooperative cancellation of a full Tree-sitter or SCIP indexing job. It returns `True` for the first accepted request and `False` for an unknown job, a terminal job, or a repeated request. This is a core API; no MCP tool or HTTP cancellation endpoint is added.
+The in-process `JobManager.cancel_job(job_id)` method requests cooperative cancellation of a full Tree-sitter or SCIP indexing job. It returns `True` for the first accepted request and `False` for an unknown job, a terminal job, or a repeated request. Cooperative cancellation is also available through the MCP `cancel_job` tool; no separate HTTP cancellation endpoint and no CLI cancellation command are introduced.
 
 ```python
 accepted = server.job_manager.cancel_job(job_id)
@@ -32,5 +32,9 @@ Use `cancel_job` to request cancellation when scheduling with `asyncio.run_corou
 ## Validation
 
 `tests/unit/tools/test_indexing_cancellation.py` exercises both real pipeline entry points with controlled worker barriers, pending admission, repeated task cancellation, phase boundaries, queued parse rejection, completion races, failure diagnostics, context-switch/cleanup guards, and cancellation without SCIP fallback. Its subprocess case starts an owned Python child and verifies natural exit and temporary-directory cleanup before the cancelled task completes. `tests/unit/tools/test_indexing_gateway_liveness.py` verifies that health requests remain responsive while indexing is blocked and that a cancelled SCIP worker does not enter later graph writes.
+
+MCP clients can request cooperative cancellation with the `cancel_job` tool, passing the `job_id` returned by `add_code_to_graph` or `add_package_to_graph`. The tool calls the same `JobManager.cancel_job()` method described above and returns `cancelled: true` only when a new cancellation request is accepted. A running job may remain `running` after the request because the current phase can finish before cancellation becomes observable.
+
+The response includes both `cancelled` and `cancel_requested`. `cancelled` reports whether this invocation newly accepted the request. `cancel_requested` reports whether cancellation is pending or has completed for the job. A lost response followed by a retry can therefore return `cancelled: false`, `cancel_requested: true`, and `status: running` while the job is still draining. After the operation drains, `check_job_status` and `cancel_job` report `status: cancelled` with `cancel_requested: true`.
 
 Run the required unit and integration gate with `./tests/run_tests.sh fast`.

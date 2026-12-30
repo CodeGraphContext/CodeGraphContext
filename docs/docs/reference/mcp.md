@@ -77,7 +77,7 @@ be a class/module disambiguator. It is not a database-context switch.
 
 ## Other tool families
 
-- **Jobs and lifecycle:** `list_jobs`, `list_watched_paths`,
+- **Jobs and lifecycle:** `cancel_job`, `check_job_status`, `list_jobs`, `list_watched_paths`, with `cancel_job` providing cooperative cancellation (`cancelled` = request newly accepted, `cancel_requested` = cancellation pending or completed),
   `list_indexed_repositories`, `delete_repository`. Deletion is destructive,
   requires explicit server opt-in, and should be scoped to the intended repo.
 - **Dependencies and portability:** `add_package_to_graph`, `load_bundle`,
