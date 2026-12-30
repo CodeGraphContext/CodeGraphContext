@@ -7,7 +7,7 @@ The Python engine's file-extension registry is in `tools/graph_builder.py`; lang
 <!-- language-registry:start -->
 | Parser key | Language / format | Registered extensions |
 | --- | --- | --- |
-| `python` | Python | `.py`, `.ipynb` |
+| `python` | Python | `.py`, `.pyi`, `.ipynb` |
 | `javascript` | JavaScript | `.js`, `.jsx`, `.mjs`, `.cjs` |
 | `go` | Go | `.go` |
 | `typescript` | TypeScript | `.ts`, `.mts`, `.cts`, `.d.ts` |
@@ -36,7 +36,7 @@ The Python engine's file-extension registry is in `tools/graph_builder.py`; lang
 | `hcl` | HCL | `.tf`, `.tfvars`, `.hcl` |
 <!-- language-registry:end -->
 
-Python includes Jupyter notebook cell ingestion. Maven `pom.xml` and Gradle build metadata are handled by separate build extraction passes. Other configuration/text files can receive minimal `File` nodes without language-level symbol extraction. Supported declarations and relationships vary by language and source construct.
+Python includes Jupyter notebook cell ingestion. Type stubs (`.pyi`) contribute declarations, imports and type aliases without runtime calls. When both files exist, Python imports prefer the `.py` implementation. Maven `pom.xml` and Gradle build metadata are handled by separate build extraction passes. Other configuration/text files can receive minimal `File` nodes without language-level symbol extraction. Supported declarations and relationships vary by language and source construct.
 
 ## Add or extend a parser
 

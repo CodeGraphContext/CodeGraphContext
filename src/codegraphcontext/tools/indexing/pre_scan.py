@@ -51,6 +51,7 @@ def _register_prescans() -> Dict[str, _PreScanFn]:
 
     return {
         ".py": make_py(".py"),
+        ".pyi": make_py(".pyi"),
         ".ipynb": make_py(".ipynb"),
         ".js": make_js(".js"),
         ".jsx": make_js(".jsx"),

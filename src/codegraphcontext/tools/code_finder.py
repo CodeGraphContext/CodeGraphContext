@@ -128,7 +128,7 @@ _ANDROID_ENTRY_POINT_NAMES_CYPHER = "[" + ", ".join(
 _JVM_LANGS_CYPHER = "['kotlin', 'java']"
 
 def _markup_filter(alias: str) -> str:
-    """Return a Cypher expression that excludes markup-file Function nodes.
+    """Return a Cypher expression that excludes markup and non-executable stub declarations.
 
     The CSS parser stores every selector (class/id/tag) as a Function node
     (tools/languages/css.py).  Those selectors are never "called", so each one
@@ -144,7 +144,8 @@ def _markup_filter(alias: str) -> str:
     return (
         f"NOT ({alias}.path ENDS WITH '.css'"
         f" OR {alias}.path ENDS WITH '.html'"
-        f" OR {alias}.path ENDS WITH '.htm')"
+        f" OR {alias}.path ENDS WITH '.htm'"
+        f" OR {alias}.path ENDS WITH '.pyi')"
     )
 
 # Annotations whose presence means "something other than project code calls

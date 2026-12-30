@@ -74,7 +74,7 @@ def _confidence_label(tier: int, is_unresolved_external: bool) -> str:
 
 _SUFFIX_TO_LANG = {
     ".java": "java",
-    ".py": "python", ".ipynb": "python",
+    ".py": "python", ".pyi": "python", ".ipynb": "python",
     ".js": "javascript", ".jsx": "javascript", ".mjs": "javascript", ".cjs": "javascript",
     ".ts": "typescript", ".tsx": "typescript", ".mts": "typescript", ".cts": "typescript",
     ".go": "go",
@@ -2242,7 +2242,7 @@ def build_function_call_groups(
         if caller_lang not in _lang_imports_cache:
             _LANG_EXTS: Dict[str, set] = {
                 "java":       {".java"},
-                "python":     {".py", ".ipynb"},
+                "python":     {".py", ".pyi", ".ipynb"},
                 "javascript": {".js", ".jsx", ".mjs", ".cjs"},
                 "typescript": {".ts", ".tsx"},
                 "go":         {".go"},
