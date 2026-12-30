@@ -69,7 +69,7 @@ cgc find <subcommand> [args] [options]
 | `find pattern <text>` | Substring matching of indexed names; `--case-sensitive` enables case-sensitive matching. |
 | `find type <node_type>` | List nodes of a given label (e.g. `Function`, `Class`). |
 | `find content <text>` | Full-text / substring search in source and docstrings. Neo4j uses Lucene; embedded backends use portable substring matching. |
-| `find decorator <name>` | Functions with a given decorator. |
+| `find decorator <name>` | Functions with a given decorator, with or without arguments. The leading `@` is optional. |
 | `find argument <name-or-type>` | Functions declaring a parameter with the given name or type. |
 | `find variable <name>` | Variable references and assignments. |
 

@@ -78,7 +78,7 @@ be a class/module disambiguator. It is not a database-context switch.
 | Call chain | `start_function->end_function`; results contain ordered functions and call-site data. |
 | Class hierarchy/overrides | A class or method with its class context. |
 | Importers/module dependencies | A module name, with repository scope when needed. |
-| Argument/decorator lookup | Stored argument/decorator text; decorators use forms such as `@route`. Exact annotation membership differs from dead-code substring exclusions. |
+| Argument/decorator lookup | An argument name or type, or a decorator name such as `app.route`. The leading `@` is optional, and `app.route` also matches `@app.route("/users")`. Names match exactly, unlike dead-code exclusions, which match substrings. |
 | `who_modifies` | Legacy name for stored variable bindings and their containing scopes. It does not perform general write-site, alias or dataflow analysis. |
 | Complexity | Stored per-function scores and rankings; inspect the language's decision model. |
 | Dead code | A heuristic candidate list with confidence/reason, not permission to delete a function. Dynamic/framework/external uses can be missing. |
