@@ -70,6 +70,7 @@ def _run(args: str, env):
     ("find variable MAX_LIMIT", "variable(s) named 'MAX_LIMIT':"),
     ("find content busy", "content match(es) for 'busy':"),
     ("find argument x", "with argument 'x':"),
+    ("find decorator route", "with decorator '@route':"),
 ])
 def test_result_table_is_on_stdout_and_not_on_stderr(indexed_repo, cmd, header):
     r = _run(cmd, indexed_repo)
@@ -83,7 +84,7 @@ def test_result_table_is_on_stdout_and_not_on_stderr(indexed_repo, cmd, header):
 
 @pytest.mark.parametrize("cmd,notice", [
     ("find name nothing_here", "No code elements found with name 'nothing_here'"),
-    ("find decorator route", "No functions found with decorator '@route'"),
+    ("find decorator nothing_here", "No functions found with decorator '@nothing_here'"),
 ])
 def test_empty_result_notice_is_on_stdout(indexed_repo, cmd, notice):
     r = _run(cmd, indexed_repo)
