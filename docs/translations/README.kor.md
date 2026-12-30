@@ -358,7 +358,7 @@ cgc find pattern "Auth" --viz
     성공적으로 구성되면 `cgc mcp setup`이 필요한 설정 파일을 생성하고 배치합니다:
     *   현재 디렉토리에 참조용 `mcp.json` 파일을 생성합니다.
     *   데이터베이스 자격 증명을 `~/.codegraphcontext/.env`에 안전하게 저장합니다.
-    *   선택한 IDE/CLI의 설정 파일(예: `.claude.json` 또는 VS Code의 `settings.json`)을 업데이트합니다.
+    *   선택한 IDE/CLI의 설정 파일(예: `~/.claude.json` 또는 Cursor의 `~/.cursor/mcp.json`)을 업데이트합니다.
 
 2.  **시작:** MCP 서버를 실행합니다:
     ```bash
@@ -393,7 +393,7 @@ cgc find pattern "Auth" --viz
 
 `cgc mcp setup` 명령은 IDE/CLI를 자동으로 구성하려고 시도합니다. 자동 설정을 사용하지 않거나 도구가 지원되지 않는 경우 수동으로 구성할 수 있습니다.
 
-클라이언트의 설정 파일(예: VS Code의 `settings.json` 또는 `.claude.json`)에 다음 서버 설정을 추가하세요:
+클라이언트의 설정 파일(예: Cursor의 `~/.cursor/mcp.json` 또는 `~/.claude.json`)에 다음 서버 설정을 추가하세요:
 
 ```json
 {
@@ -408,9 +408,7 @@ cgc find pattern "Auth" --viz
         "NEO4J_URI": "YOUR_NEO4J_URI",
         "NEO4J_USERNAME": "YOUR_NEO4J_USERNAME",
         "NEO4J_PASSWORD": "YOUR_NEO4J_PASSWORD"
-      },
-      "disabled": false,
-      "alwaysAllow": []
+      }
     }
   }
 }

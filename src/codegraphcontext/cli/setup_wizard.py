@@ -14,6 +14,15 @@ import shutil
 import yaml 
 from codegraphcontext.core.database import DatabaseManager
 from codegraphcontext.cli.config_manager import normalize_config_path
+from codegraphcontext.cli.mcp_clients import (
+    MCP_CLIENTS,
+    SERVER_NAME,
+    build_entry,
+    find_config_path,
+    render_codex_toml,
+    update_codex_toml,
+    update_settings,
+)
 
 console = Console()
 
@@ -137,8 +146,8 @@ def _validate_neo4j_credentials(creds):
     return True
 
 
-def _generate_mcp_json(creds):
-    """Generates and prints the MCP JSON configuration."""
+def _build_mcp_config(env: dict) -> dict:
+    """Build the server definition that every client's configuration is derived from."""
     cgc_path = shutil.which("cgc")
     pipx_path = shutil.which("pipx")
 
@@ -152,34 +161,39 @@ def _generate_mcp_json(creds):
         command = sys.executable
         args = ["-m", "codegraphcontext", "mcp", "start"]
 
-    mcp_config = {
-        "mcpServers": {
-            "CodeGraphContext": {
-                "command": command,
-                "args": args,
-                "env": {
-                    "NEO4J_URI": creds.get("uri", ""),
-                    "NEO4J_USERNAME": creds.get("username", "neo4j"),
-                    "NEO4J_PASSWORD": creds.get("password", "")
-                },
-                "tools": {
-                    "alwaysAllow": [
-                        "add_code_to_graph", "add_package_to_graph",
-                        "check_job_status", "list_jobs", "find_code",
-                        "analyze_code_relationships", "watch_directory",
-                        "find_dead_code", "execute_cypher_query",
-                        "calculate_cyclomatic_complexity", "find_most_complex_functions",
-                        "list_indexed_repositories", "delete_repository", "list_watched_paths", 
-                        "unwatch_directory", "visualize_graph_query"
-                    ],
-                    "disabledTools": [],
-                    "disabled": False
-                },
-                "disabled": False 
-        
-            }
-        }
-    }
+    # Only fields that every client understands: people paste this into their own
+    # client, and strict ones such as Gemini CLI reject the file over an unknown key.
+    return {"mcpServers": {SERVER_NAME: {"command": command, "args": args, "env": env}}}
+
+
+def _write_mcp_json(mcp_file: Path, mcp_config: dict) -> None:
+    """Write the reference file, keeping the tools the user disabled in it.
+
+    The server reads `tools.disabledTools` from this file, so dropping the list would
+    silently turn those tools back on. Client files never get it.
+    """
+    try:
+        previous = json.loads(mcp_file.read_text(encoding="utf-8"))
+        disabled_tools = previous["mcpServers"][SERVER_NAME]["tools"]["disabledTools"]
+    except (OSError, ValueError, KeyError, TypeError):
+        disabled_tools = None
+
+    server = dict(mcp_config["mcpServers"][SERVER_NAME])
+    if isinstance(disabled_tools, list) and disabled_tools:
+        server["tools"] = {"disabledTools": disabled_tools}
+        console.print(f"[dim]Kept {len(disabled_tools)} disabled tool(s) from the existing mcp.json.[/dim]")
+
+    with open(mcp_file, "w", encoding="utf-8") as f:
+        json.dump({"mcpServers": {SERVER_NAME: server}}, f, indent=2)
+
+
+def _generate_mcp_json(creds):
+    """Generates and prints the MCP JSON configuration."""
+    mcp_config = _build_mcp_config({
+        "NEO4J_URI": creds.get("uri", ""),
+        "NEO4J_USERNAME": creds.get("username", "neo4j"),
+        "NEO4J_PASSWORD": creds.get("password", ""),
+    })
 
     console.print("\n[bold green]Configuration successful![/bold green]")
     console.print("Copy the following JSON and add it to your MCP server configuration file:")
@@ -198,8 +212,7 @@ def _generate_mcp_json(creds):
         return
 
     try:
-        with open(mcp_file, "w") as f:
-            json.dump(mcp_config, f, indent=2)
+        _write_mcp_json(mcp_file, mcp_config)
     except PermissionError:
         console.print(
             f"[bold red]Permission denied while writing:[/bold red] {escape(str(mcp_file))}"
@@ -228,10 +241,9 @@ def find_jetbrains_mcp_config():
                     configs.append(mcp_file)
                     print(mcp_file)
                     return configs
-    # Always return a list: callers store this directly in the config_paths
-    # mapping and iterate it, so returning None (no JetBrains install, or no
-    # mcpServer.xml yet) raised a TypeError instead of falling through to the
-    # "configure manually" path.
+    # Always return a list: the caller iterates it, so returning None (no JetBrains
+    # install, or no mcpServer.xml yet) would raise a TypeError instead of falling
+    # through to the "configure manually" path.
     return configs
 
 
@@ -394,7 +406,7 @@ def _configure_ide(mcp_config):
     questions = [
         {
             "type": "confirm",
-            "message": "Automatically configure your IDE/CLI (VS Code, Cursor, Windsurf, Zed, Claude, Gemini, Cline, RooCode, ChatGPT Codex, Amazon Q Developer, Aider, Kiro, Goose, Antigravity, OpenCode)?",
+            "message": "Automatically configure your IDE/CLI (VS Code, Cursor, Windsurf, Zed, Claude, Gemini, Cline, RooCode, ChatGPT Codex, Amazon Q Developer, Kiro, Goose, Antigravity, OpenCode)?",
             "name": "configure_ide",
             "default": True,
         }
@@ -427,109 +439,58 @@ def _configure_ide(mcp_config):
         )
         return
 
-    if ide_choice in ["VS Code", "Cursor", "Windsurf", "Zed", "Claude code", "Gemini CLI", "ChatGPT Codex", "Cline", "RooCode", "Amazon Q Developer", "JetBrainsAI", "Aider", "Kiro", "Goose", "Antigravity"]:
-        console.print(f"\n[bold cyan]Configuring for {ide_choice}...[/bold cyan]")
+    if ide_choice == "Aider":
+        console.print(
+            "\n[yellow]Aider does not document any MCP support, so there is no configuration file to write.[/yellow]"
+        )
+        console.print("[dim]Aider options:[/dim] https://aider.chat/docs/config/options.html")
+        return
 
-        if ide_choice == "Amazon Q Developer":
-            convert_mcp_json_to_yaml()
-            return  
-        
-        if ide_choice == "Goose":
-            _configure_goose(mcp_config)
-            return
-        
-        config_paths = {
-            "VS Code": [
-                Path.home() / ".config" / "Code" / "User" / "settings.json",
-                Path.home() / "Library" / "Application Support" / "Code" / "User" / "settings.json",
-                Path.home() / "AppData" / "Roaming" / "Code" / "User" / "settings.json"
-            ],
-            "Cursor": [
-                Path.home() / ".cursor" / "settings.json",
-                Path.home() / ".config" / "cursor" / "settings.json",
-                Path.home() / "Library" / "Application Support" / "cursor" / "settings.json",
-                Path.home() / "AppData" / "Roaming" / "cursor" / "settings.json",
-                Path.home() / ".config" / "Cursor" / "User" / "settings.json",
-            ],
-            "Windsurf": [
-                Path.home() / ".windsurf" / "settings.json",
-                Path.home() / ".config" / "windsurf" / "settings.json",
-                Path.home() / "Library" / "Application Support" / "windsurf" / "settings.json",
-                Path.home() / "AppData" / "Roaming" / "windsurf" / "settings.json",
-                Path.home() / ".config" / "Windsurf" / "User" / "settings.json",
-            ],
-            "Zed": [
-                Path.home() / ".config" / "zed" / "settings.json",
-                Path.home() / "AppData" / "Roaming" / "Zed" / "settings.json"
-            ],
-            "Claude code": [
-                Path.home() / ".claude.json"
-            ],
-            "Gemini CLI": [
-                Path.home() / ".gemini" / "settings.json"
-            ],
-            "ChatGPT Codex": [
-                Path.home() / ".openai" / "mcp_settings.json",
-                Path.home() / ".config" / "openai" / "settings.json",
-                Path.home() / "AppData" / "Roaming" / "OpenAI" / "settings.json"
-            ],
-            "Cline": [
-                Path.home() / ".config" / "Code" / "User" / "globalStorage" / "saoudrizwan.claude-dev" / "settings" / "cline_mcp_settings.json",
-                Path.home() / ".config" / "Code - OSS" / "User" / "globalStorage" / "saoudrizwan.claude-dev" / "settings" / "cline_mcp_settings.json",
-                Path.home() / "Library" / "Application Support" / "Code" / "User" / "globalStorage" / "saoudrizwan.claude-dev" / "settings" / "cline_mcp_settings.json",
-                Path.home() / "AppData" / "Roaming" / "Code" / "User" / "globalStorage" / "saoudrizwan.claude-dev" / "settings" / "cline_mcp_settings.json"
-            ],
+    console.print(f"\n[bold cyan]Configuring for {ide_choice}...[/bold cyan]")
 
-            "JetBrainsAI": find_jetbrains_mcp_config(), #only for jetbrains ide
+    if ide_choice == "Amazon Q Developer":
+        convert_mcp_json_to_yaml()
+    elif ide_choice == "Goose":
+        _configure_goose(mcp_config)
+    elif ide_choice == "JetBrainsAI":
+        # The IDE keeps its servers in XML, which this wizard cannot edit.
+        for path in find_jetbrains_mcp_config():
+            console.print(f"Found {escape(str(path))}. It is an XML file, so it was left untouched.")
+        console.print("Please add the MCP configuration manually from the `mcp.json` file generated above.")
+    else:
+        _configure_mcp_client_file(ide_choice, mcp_config["mcpServers"][SERVER_NAME])
 
-            "RooCode": [
-                Path.home() / ".config" / "Code" / "User" / "settings.json",   # Linux 
-                Path.home() / "AppData" / "Roaming" / "Code" / "User" / "settings.json",  # Windows
-                Path.home() / "Library" / "Application Support" / "Code" / "User" / "settings.json"  # macOS
-            ],
-            "Aider": [
-                Path.home() / ".aider" / "settings.json",
-                Path.home() / ".config" / "aider" / "settings.json",
-                Path.home() / "Library" / "Application Support" / "aider" / "settings.json",
-                Path.home() / "AppData" / "Roaming" / "aider" / "settings.json",
-                Path.home() / ".config" / "Aider" / "User" / "settings.json",
-            ],
-            "Kiro": [
-                Path.home() / ".kiro" / "settings" / "mcp.json",                                   # macOS / Linux / Windows (user-level global)
-                Path.home() / ".config" / "kiro" / "settings" / "mcp.json",                         # Linux (XDG config)
-                Path.home() / "AppData" / "Roaming" / "Kiro" / "settings" / "mcp.json",             # Windows
-            ],
-            "Antigravity": [
-                Path.home() / ".antigravity" / "mcp_settings.json",                                # macOS / Linux / Windows (user-level global)
-                Path.home() / ".config" / "antigravity" / "mcp_settings.json",                     # Linux (XDG config)
-                Path.home() / "AppData" / "Roaming" / "Antigravity" / "mcp_settings.json",         # Windows
-            ]
-        }
 
-        target_path = None
-        paths_to_check = config_paths.get(ide_choice, [])
-        for path in paths_to_check:
-            if path.exists():
-                target_path = path
-                break
-        
-        if not target_path:
-            # If file doesn't exist, check if parent directory exists
-            for path in paths_to_check:
-                if path.parent.exists():
-                    target_path = path
-                    break
-        
-        if not target_path:
-            console.print(f"[yellow]Could not automatically find or create the configuration directory for {ide_choice}.[/yellow]")
-            console.print("Please add the MCP configuration manually from the `mcp.json` file generated above.")
-            return
+def _configure_mcp_client_file(client_name: str, server: dict) -> None:
+    """Add the server to the client's own configuration file, keeping everything else in it."""
+    client = MCP_CLIENTS[client_name]
+    is_codex = client_name == "ChatGPT Codex"
+    target_path = find_config_path(client)
+    console.print(f"Using configuration file at: {escape(str(target_path))}")
 
-        console.print(f"Using configuration file at: {escape(str(target_path))}")
-        
-        had_comments = False
+    had_comments = False
+    try:
+        raw = target_path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        raw = ""
+    except (OSError, UnicodeDecodeError) as e:
+        console.print(f"[bold red]Could not read {escape(str(target_path))}:[/bold red] {escape(str(e))}")
+        return
+
+    if is_codex:
         try:
-            raw = target_path.read_text()
+            content, dropped = update_codex_toml(raw, server)
+        except ValueError as e:
+            console.print(
+                f"[bold red]Could not update {escape(str(target_path))}:[/bold red] {escape(str(e))}\n"
+                "Leaving it untouched so nothing is lost."
+            )
+            console.print(f"Please replace the {SERVER_NAME} entry in that file with:")
+            console.print(render_codex_toml(build_entry(client, server)[0]), markup=False)
+            return
+    else:
+        settings = {}
+        if raw.strip():
             try:
                 settings = json.loads(raw)
             except json.JSONDecodeError:
@@ -547,54 +508,56 @@ def _configure_ide(mcp_config):
                         "Please add the MCP configuration manually from the `mcp.json` file generated above."
                     )
                     return
-        except FileNotFoundError:
-            settings = {}
 
         if not isinstance(settings, dict):
             console.print(f"[red]Error: Configuration file at {escape(str(target_path))} is not a valid JSON object.[/red]")
             return
-
-        if ide_choice == "Zed":
-            if "context_servers" not in settings:
-                settings["context_servers"] = {}
-            settings["context_servers"].update(mcp_config["mcpServers"])
-        else:
-            if "mcpServers" not in settings:
-                settings["mcpServers"] = {}
-            settings["mcpServers"].update(mcp_config["mcpServers"])
-
         try:
-            if not _check_write_access(target_path):
-                console.print(
-                    f"[bold red]Permission denied:[/bold red] Cannot write to {escape(str(target_path))}"
-                )
-                console.print(
-                    "[yellow]Please check file permissions or run with appropriate privileges.[/yellow]"
-                )
-                return
+            dropped = update_settings(client, settings, server)
+        except ValueError as e:
+            console.print(
+                f"[red]Error: {escape(str(e))} in {escape(str(target_path))}. Leaving it untouched.[/red]"
+            )
+            return
+        content = json.dumps(settings, indent=2)
 
-            if target_path.exists():
-                backup_path = target_path.with_suffix(target_path.suffix + ".cgc-backup")
-                shutil.copy2(target_path, backup_path)
-                console.print(f"[dim]Backed up existing configuration to {escape(str(backup_path))}[/dim]")
-            if had_comments:
-                console.print(
-                    "[yellow]Note: this file contained comments. JSON output cannot keep them, "
-                    "so they are dropped in the rewritten file (the backup above still has them).[/yellow]"
-                )
-            try:
-                with open(target_path, "w") as f:
-                    json.dump(settings, f, indent=2)
-            except PermissionError:
-                console.print(
-                    f"[bold red]Permission denied while writing:[/bold red] {escape(str(target_path))}"
-                )
-                return
-            console.print(f"[green]Successfully updated {ide_choice} configuration.[/green]")
-        except Exception as e:
-            console.print(f"[red]Failed to write to configuration file: {escape(str(e))}[/red]")
+    try:
+        if not _check_write_access(target_path):
+            console.print(
+                f"[bold red]Permission denied:[/bold red] Cannot write to {escape(str(target_path))}"
+            )
+            console.print(
+                "[yellow]Please check file permissions or run with appropriate privileges.[/yellow]"
+            )
+            return
 
-
+        if target_path.exists():
+            backup_path = target_path.with_suffix(target_path.suffix + ".cgc-backup")
+            shutil.copy2(target_path, backup_path)
+            console.print(f"[dim]Backed up existing configuration to {escape(str(backup_path))}[/dim]")
+        if had_comments:
+            console.print(
+                "[yellow]Note: this file contained comments. JSON output cannot keep them, "
+                "so they are dropped in the rewritten file (the backup above still has them).[/yellow]"
+            )
+        if dropped:
+            console.print(
+                f"[yellow]Removed from the previous {SERVER_NAME} entry: {escape(', '.join(dropped))}[/yellow]"
+            )
+        try:
+            target_path.parent.mkdir(parents=True, exist_ok=True)
+            with open(target_path, "w", encoding="utf-8") as f:
+                f.write(content)
+        except PermissionError:
+            console.print(
+                f"[bold red]Permission denied while writing:[/bold red] {escape(str(target_path))}"
+            )
+            return
+        console.print(f"[green]Successfully updated {client_name} configuration.[/green]")
+        if client.note:
+            console.print(f"[dim]{client.note}[/dim]")
+    except Exception as e:
+        console.print(f"[red]Failed to write to configuration file: {escape(str(e))}[/red]")
 
 
 def get_project_root() -> Path:
@@ -712,44 +675,7 @@ def configure_mcp_client():
         env_vars[key] = value
     
     # Generate MCP configuration
-    cgc_path = shutil.which("cgc")
-    pipx_path = shutil.which("pipx")
-
-    if cgc_path:
-        command = cgc_path
-        args = ["mcp", "start"]
-    elif pipx_path:
-        command = pipx_path
-        args = ["run", "codegraphcontext", "mcp", "start"]
-    else:
-        command = sys.executable
-        args = ["-m", "codegraphcontext", "mcp", "start"]
-
-    # Create MCP config with complete env section
-    mcp_config = {
-        "mcpServers": {
-            "CodeGraphContext": {
-                "command": command,
-                "args": args,
-                "env": env_vars,
-                "tools": {
-                    "alwaysAllow": [
-                        "add_code_to_graph", "add_package_to_graph",
-                        "check_job_status", "list_jobs", "find_code",
-                        "analyze_code_relationships", "watch_directory",
-                        "find_dead_code", "execute_cypher_query",
-                        "calculate_cyclomatic_complexity", "find_most_complex_functions",
-                        "list_indexed_repositories", "delete_repository", "list_watched_paths", 
-                        "unwatch_directory", "visualize_graph_query"
-                    ],
-                    "disabledTools": [],
-                    "disabled": False
-                },
-                "disabled": False,
-                "alwaysAllow": []
-            }
-        }
-    }
+    mcp_config = _build_mcp_config(env_vars)
 
     console.print("\n[bold green]Configuration generated![/bold green]")
     console.print("Copy the following JSON and add it to your MCP server configuration file:")
@@ -765,8 +691,7 @@ def configure_mcp_client():
         return
 
     try:
-        with open(mcp_file, "w") as f:
-            json.dump(mcp_config, f, indent=2)
+        _write_mcp_json(mcp_file, mcp_config)
     except PermissionError:
         console.print(
             f"[bold red]Permission denied while writing:[/bold red] {escape(str(mcp_file))}"
