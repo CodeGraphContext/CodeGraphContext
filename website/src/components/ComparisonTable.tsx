@@ -8,6 +8,10 @@ const workflows = [
   { task: "Review unused-code candidates", cli: "cgc analyze dead-code", mcp: "find_dead_code" },
   { task: "Monitor source changes", cli: "cgc watch . --sync-on-start", mcp: "watch_directory" },
   { task: "Load a graph bundle", cli: "cgc bundle load bundle_name", mcp: "load_bundle" },
+  { task: "Compare a planned refactor", cli: "cgc simulate compare changes.json", mcp: "simulate_architectural_change" },
+  { task: "Find churn and complexity hotspots", cli: "cgc simulate timeline", mcp: "analyze_architectural_evolution" },
+  { task: "Summarize a codebase", cli: "cgc report", mcp: "generate_report" },
+  { task: "Inspect database schemas", cli: "cgc datasource mysql --help", mcp: "find_datasource_nodes, after CLI ingestion" },
 ];
 
 export default function ComparisonTable() {

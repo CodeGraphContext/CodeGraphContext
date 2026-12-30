@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import GlassCard from "./GlassCard";
 import SectionDivider from "./SectionDivider";
 import MagneticButton from "./MagneticButton";
+import McpConfigGenerator from "./McpConfigGenerator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 
@@ -214,7 +215,7 @@ const InstallationSection = () => {
               <TabsContent value="mcp" className="animate-in fade-in zoom-in-95 duration-300">
                 <div className="text-center mb-8">
                   <p className="text-[10px] font-mono text-gray-500 uppercase tracking-widest max-w-2xl mx-auto">
-                    Connect to AI IDEs (VS Code, Cursor, Windsurf, Claude). Let AI agents query your codebase using natural language.
+                    Pick your AI client and copy its exact configuration. Your assistant can then query your codebase in natural language.
                   </p>
                 </div>
                 
@@ -227,13 +228,16 @@ const InstallationSection = () => {
                       <div className="hidden sm:flex w-12 h-12 rounded-full bg-background border-2 border-white items-center justify-center z-10 shrink-0 font-bold text-white">
                         2
                       </div>
-                      <div className="flex-1 space-y-3">
+                      <div className="flex-1 min-w-0 space-y-5">
                         <h4 className="text-xs font-black uppercase tracking-widest text-white flex items-center gap-3">
                           <span className="sm:hidden w-6 h-6 rounded-full bg-purple-600 text-white flex items-center justify-center text-[10px]">2</span>
-                          Run Setup Wizard
+                          Connect Your Client
                         </h4>
-                        <CommandBlock>$ cgc mcp setup</CommandBlock>
-                        <p className="text-[10px] font-mono text-gray-500 uppercase tracking-widest">Configures your preferred IDE (Cursor, VS Code, etc.) with the correct paths.</p>
+                        <McpConfigGenerator />
+                        <div className="space-y-3 border-t border-white/10 pt-5">
+                          <p className="text-xs text-gray-300">Prefer the terminal? The setup wizard fills in your cgc path and saved settings.</p>
+                          <CommandBlock>$ cgc mcp setup</CommandBlock>
+                        </div>
                       </div>
                     </div>
                     
