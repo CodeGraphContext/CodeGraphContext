@@ -127,6 +127,17 @@ _ANDROID_ENTRY_POINT_NAMES_CYPHER = "[" + ", ".join(
 ) + "]"
 _JVM_LANGS_CYPHER = "['kotlin', 'java']"
 
+def _symbol_filter(alias: str, *, variable: bool = False) -> str:
+    """Filter legacy selector and HTML attribute nodes before paginating search.
+
+    CSS custom properties are real variables. Keep them searchable. Some
+    older code nodes lack a path or a language, so neither must be required.
+    """
+    path = f"toLower(coalesce({alias}.path, ''))"
+    suffixes = (".htm", ".html") if variable else (".htm", ".html", ".css")
+    return "NOT (" + " OR ".join(f"{path} ENDS WITH '{ext}'" for ext in suffixes) + ")"
+
+
 def _markup_filter(alias: str) -> str:
     """Return a Cypher expression that excludes markup-file Function nodes.
 
@@ -448,7 +459,7 @@ class CodeFinder:
 
     def format_query(self, find_by: Literal["Class", "Function"], fuzzy_search:bool, repo_path: Optional[str] = None) -> str:
         """Format the search query based on the search type and fuzzy search settings."""
-        repo_filter = "AND node.path STARTS WITH $repo_path" if repo_path else ""
+        repo_filter = f"AND {_symbol_filter('node')}" + (" AND node.path STARTS WITH $repo_path" if repo_path else "")
         if self._lacks_native_fulltext:
             # FalkorDB does not support CALL db.idx.fulltext.queryNodes.
             # Fall back to a pure Cypher CONTAINS/toLower match on node name.
@@ -487,7 +498,7 @@ class CodeFinder:
         """
         if not search_term.strip():
             return []
-        where_clause = "WHERE node.path STARTS WITH $repo_path" if repo_path else ""
+        where_clause = f"WHERE {_symbol_filter('node')}" + (" AND node.path STARTS WITH $repo_path" if repo_path else "")
         # Without a repo filter we must cap the candidate scan.  20 000 is enough to
         # cover any realistic single-repo codebase while keeping latency acceptable.
         limit_tail = "" if repo_path else " LIMIT 20000"
@@ -544,7 +555,7 @@ class CodeFinder:
             with self.driver.session() as session:
                 result = session.run(f"""
                     MATCH (node:Function {{name: $name}})
-                    {"WHERE node.path STARTS WITH $repo_path" if repo_path else ""}
+                    WHERE {_symbol_filter('node')} {"AND node.path STARTS WITH $repo_path" if repo_path else ""}
                     RETURN node.name as name, node.path as path, node.line_number as line_number,
                            node.source as source, node.docstring as docstring, node.is_dependency as is_dependency
                     ORDER BY node.is_dependency ASC, node.path, node.line_number
@@ -582,7 +593,7 @@ class CodeFinder:
             with self.driver.session() as session:
                 result = session.run(f"""
                     MATCH (node:Class {{name: $name}})
-                    {"WHERE node.path STARTS WITH $repo_path" if repo_path else ""}
+                    WHERE {_symbol_filter('node')} {"AND node.path STARTS WITH $repo_path" if repo_path else ""}
                     RETURN node.name as name, node.path as path, node.line_number as line_number,
                            node.source as source, node.docstring as docstring, node.is_dependency as is_dependency
                     ORDER BY node.is_dependency ASC, node.path, node.line_number
@@ -612,7 +623,8 @@ class CodeFinder:
         with self.driver.session() as session:
             result = session.run(f"""
                 MATCH (v:Variable)
-                WHERE v.name CONTAINS $search_term {"AND v.path STARTS WITH $repo_path" if repo_path else ""}
+                WHERE v.name CONTAINS $search_term AND {_symbol_filter('v', variable=True)}
+                    {"AND v.path STARTS WITH $repo_path" if repo_path else ""}
                 RETURN v.name as name, v.path as path, v.line_number as line_number,
                        v.value as value, v.context as context, v.is_dependency as is_dependency
                 ORDER BY v.is_dependency ASC, v.name, v.path, v.line_number
@@ -634,7 +646,9 @@ class CodeFinder:
             result = session.run(f"""
                 CALL db.index.fulltext.queryNodes("code_search_index", $search_term) YIELD node, score
                 WITH node, score
-                WHERE (node:Function OR node:Class OR node:Variable) {"AND node.path STARTS WITH $repo_path" if repo_path else ""}
+                WHERE (((node:Function OR node:Class) AND {_symbol_filter('node')})
+                       OR (node:Variable AND {_symbol_filter('node', variable=True)}))
+                    {"AND node.path STARTS WITH $repo_path" if repo_path else ""}
                 MATCH (node)<-[:CONTAINS]-(f:File)
                 RETURN
                     CASE
@@ -656,7 +670,7 @@ class CodeFinder:
         to substring matching on name, source, and docstring fields."""
         all_results = []
         with self.driver.session() as session:
-            repo_filter = "AND node.path STARTS WITH $repo_path" if repo_path else ""
+            repo_filter = f"AND {_symbol_filter('node')}" + (" AND node.path STARTS WITH $repo_path" if repo_path else "")
             for label, type_name in [('Function', 'function'), ('Class', 'class')]:
                 try:
                     result = session.run(f"""
