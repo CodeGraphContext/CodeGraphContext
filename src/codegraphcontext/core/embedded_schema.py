@@ -138,8 +138,8 @@ REL_TABLES = [
     ("PROVIDES_BEAN", "FROM Function TO Class, bean_name STRING, confidence_label STRING", False),
     ("BINDS", "FROM Interface TO Class, FROM Class TO Class, FROM Interface TO Interface, line_number INT64, provider STRING, confidence_label STRING", True),
     ("MAPS_TO", "FROM Class TO DbTable, datastore STRING, line_number INT64", False),
-    ("READS", "FROM Function TO DbTable, line_number INT64", False),
-    ("WRITES", "FROM Function TO DbTable, line_number INT64", False),
+    ("READS", "FROM Function TO DbTable, line_number INT64, source STRING", False),
+    ("WRITES", "FROM Function TO DbTable, line_number INT64, source STRING", False),
     ("STORED_IN", "FROM DbTable TO Datasource, FROM RedisKeyPattern TO Datasource", True),
     ("HAS_COLUMN", "FROM DbTable TO DbColumn", False),
 ]
