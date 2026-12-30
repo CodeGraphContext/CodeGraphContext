@@ -1,5 +1,6 @@
 import { ChildProcessWithoutNullStreams, spawn } from "child_process";
 import * as path from "path";
+import { connectionFailure } from "./startup";
 import * as vscode from "vscode";
 import { CgcMcpToolResponse, CgcTool } from "../types/cgc";
 import {
@@ -26,6 +27,10 @@ export class CgcMcpClient {
   private readonly output = vscode.window.createOutputChannel("CodeGraphContext");
 
   constructor(private readonly context: vscode.ExtensionContext) {}
+
+  public showOutput(): void {
+    this.output.show(true);
+  }
 
   public async ensureStarted(): Promise<void> {
     if (this.proc && !this.proc.killed && this.proc.exitCode === null) {
@@ -58,38 +63,39 @@ export class CgcMcpClient {
       env.MAX_TOOL_RESPONSE_TOKENS = String(maxTokens);
     }
 
+    let child: ChildProcessWithoutNullStreams | undefined;
+    let startupDetail = "";
     try {
-      this.output.appendLine(
-        `Spawning CGC (${resolved.source}): ${executable} ${extraArgs.join(" ")}`.trim()
-      );
+      this.output.appendLine(`Spawning CGC (${resolved.source}) via stdio: ${executable}`);
       const proc = spawn(executable, [...extraArgs, "mcp", "start"], { cwd, env });
-      this.proc = proc;
-      
-      proc.on("error", (err) => {
-        this.output.appendLine(`Failed to spawn CGC process: ${err.message}`);
-        this.proc = undefined;
-      });
-
-      proc.stderr.on("data", (buf) => this.output.appendLine(buf.toString()));
-      proc.stdout.on("data", (buf) => this.onStdout(buf.toString()));
-      proc.on("exit", (code) => {
-        this.output.appendLine(`CGC MCP process exited with code ${code}`);
-        for (const [, req] of this.pending) {
-          req.reject(new Error("CGC MCP process exited"));
-        }
+      child = this.proc = proc;
+      const disconnected = (err: Error) => {
+        if (this.proc !== proc) return;
+        this.output.appendLine(err.message);
+        for (const req of this.pending.values()) req.reject(err);
         this.pending.clear();
         this.proc = undefined;
+        if (!proc.killed && proc.exitCode === null && proc.pid) proc.kill();
+      };
+      proc.on("error", (err) => {
+        startupDetail = err.message;
+        disconnected(err);
       });
+      proc.stdin.on("error", disconnected);
+      proc.stderr.on("data", (buf) => {
+        this.output.appendLine(buf.toString());
+        if (child) startupDetail = (startupDetail + buf.toString()).slice(-4096);
+      });
+      proc.stdout.on("data", (buf) => {
+        if (this.proc === proc) this.onStdout(buf.toString());
+      });
+      proc.on("exit", (code) => disconnected(new Error(`CGC MCP process exited with code ${code}`)));
 
       // Give it a moment to start or fail
       await new Promise((resolve) => setTimeout(resolve, 500));
       
-      if (!proc || !proc.stdin) {
-        const hint =
-          resolved.source === "path"
-            ? "Is 'cgc' on your PATH? Install with `pip install codegraphcontext`, or reinstall the extension to get the bundled binary."
-            : `Tried to launch ${executable}.`;
-        throw new Error(`Failed to initialize CGC MCP process (no stdin). ${hint}`);
+      if (this.proc !== proc || proc.exitCode !== null || !proc.stdin.writable) {
+        throw new Error("CGC MCP exited before initialization");
       }
 
       // Handshake - Use internal methods to avoid infinite recursion through ensureProcessReady()
@@ -100,11 +106,16 @@ export class CgcMcpClient {
       });
       this.internalNotify(proc, "notifications/initialized", {});
       
+      child = undefined;
+      startupDetail = "";
       this.output.appendLine("CGC MCP handshake successful.");
     } catch (err) {
-      this.proc = undefined;
+      if (child && this.proc === child) {
+        this.proc = undefined;
+        child.kill();
+      }
       this.output.appendLine(`CGC Startup Error: ${String(err)}`);
-      throw err;
+      throw new Error(connectionFailure(executable, startupDetail + "\n" + String(err)));
     }
   }
 

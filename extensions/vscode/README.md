@@ -34,6 +34,14 @@ The CGC extension brings powerful code graph intelligence directly into your VS 
 2. Open your project folder.
 3. Run `CGC: Run Indexing Wizard` from the Command Palette (`Ctrl+Shift+P`).
 
+## Troubleshooting startup
+
+The extension launches `cgc mcp start` over stdio. If startup fails, choose
+**Show Output** to inspect the engine log, or **Open Settings** to check
+`cgc.executable` and `cgc.databaseMode`. If the engine reports an occupied
+port, free it or update the engine configuration. Select **Retry** after
+correcting the problem. The extension does not require a service on port 8080.
+
 ## Configuration
 
 Settings available under `CGC`:
