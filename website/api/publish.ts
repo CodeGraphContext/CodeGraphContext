@@ -5,6 +5,126 @@
 
 import JSZip from 'jszip';
 import crypto from 'crypto';
+import {
+    isValidBundleLabel,
+    isValidBundleSize,
+    isValidCommitSha,
+    isValidSha256,
+    parseGitHubRepo,
+    toBranchLabel,
+} from '../server/security.js';
+
+const MAX_COMMIT_ATTEMPTS = 4;
+
+/** The registry cannot be updated safely right now. Nothing was written, so trying again later is fine. */
+class RegistryUnavailableError extends Error {}
+
+/** Fetch from the registry, treating everything but a success (or an `allowed` status) as an error. */
+async function registryGet(url: string, hfToken: string, allowed?: number): Promise<Response> {
+    let response: Response;
+    try {
+        response = await fetch(url, { headers: { 'Authorization': `Bearer ${hfToken}` } });
+    } catch (err: any) {
+        throw new RegistryUnavailableError(`The registry could not be reached: ${err.message}`);
+    }
+    if (!response.ok && response.status !== allowed) {
+        throw new RegistryUnavailableError(`The registry returned status ${response.status}`);
+    }
+    return response;
+}
+
+async function readJson(response: Response, what: string): Promise<any> {
+    try {
+        return await response.json();
+    } catch {
+        throw new RegistryUnavailableError(`${what} could not be read`);
+    }
+}
+
+/**
+ * Return the manifest and the revision it was read from.
+ *
+ * The manifest lists every published bundle and is rewritten as a whole, so this
+ * throws unless it was read completely or the registry is confirmed to be new.
+ * scripts/publish_bundle.py follows the same rules; keep the two in step.
+ */
+async function fetchManifest(hfRepo: string, hfToken: string): Promise<{ manifest: any; revision: string }> {
+    const api = `https://huggingface.co/api/datasets/${hfRepo}`;
+    const revision = (await readJson(await registryGet(`${api}/revision/main`, hfToken), 'The registry revision'))?.sha;
+    if (typeof revision !== 'string' || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(revision)) {
+        throw new RegistryUnavailableError('The registry revision could not be read');
+    }
+
+    const response = await registryGet(
+        `https://huggingface.co/datasets/${hfRepo}/raw/${revision}/manifest.json`, hfToken, 404
+    );
+    if (response.status === 404) {
+        // Only the file listing can tell a new registry from one that we failed to read
+        const listing = await registryGet(`${api}/tree/${revision}`, hfToken);
+        const files = await readJson(listing, 'The registry file list');
+        const isComplete = Array.isArray(files) && !/rel="?next/.test(listing.headers.get('link') || '');
+        if (!isComplete || files.some((file: any) => ['manifest.json', 'bundles'].includes(file?.path))) {
+            throw new RegistryUnavailableError('The registry manifest is missing');
+        }
+        return { manifest: { bundles: [] }, revision };
+    }
+
+    const manifest = await readJson(response, 'The registry manifest');
+    if (!Array.isArray(manifest?.bundles)) {
+        throw new RegistryUnavailableError('The registry manifest does not have the expected structure');
+    }
+    return { manifest, revision };
+}
+
+/** Return a copy of the manifest with the entry added, replacing an older one for the same repository and version. */
+function mergeEntry(manifest: any, entry: any) {
+    const others = manifest.bundles.filter(
+        (b: any) => !(String(b?.repo).toLowerCase() === entry.repo.toLowerCase() && b.version === entry.version)
+    );
+    return { ...manifest, bundles: [...others, entry] };
+}
+
+/** Commit the uploaded bundle and its manifest entry together, starting over if the registry changed in between. */
+async function commitBundle(hfRepo: string, hfToken: string, entry: any, lfsFile: any): Promise<void> {
+    for (let attempt = 1; attempt <= MAX_COMMIT_ATTEMPTS; attempt++) {
+        const { manifest, revision } = await fetchManifest(hfRepo, hfToken);
+        const content = Buffer.from(JSON.stringify(mergeEntry(manifest, entry), null, 2)).toString('base64');
+
+        // Same request as huggingface_hub sends. With `parentCommit`, the registry
+        // answers 412 if anything was committed after the revision we read.
+        const operations = [
+            {
+                key: 'header',
+                value: {
+                    summary: `Publish ${entry.repo} (v${entry.version}) via CGC Open-Access Web Proxy`,
+                    description: '',
+                    parentCommit: revision
+                }
+            },
+            { key: 'lfsFile', value: lfsFile },
+            { key: 'file', value: { path: 'manifest.json', content, encoding: 'base64' } }
+        ];
+        const response = await fetch(`https://huggingface.co/api/datasets/${hfRepo}/commit/main`, {
+            method: 'POST',
+            headers: {
+                'Authorization': `Bearer ${hfToken}`,
+                'Content-Type': 'application/x-ndjson'
+            },
+            body: operations.map(operation => JSON.stringify(operation)).join('\n')
+        });
+
+        if (response.ok) {
+            return;
+        }
+        if (response.status !== 412) {
+            throw new Error(`Hugging Face API commit failed: ${await response.text()}`);
+        }
+        if (attempt < MAX_COMMIT_ATTEMPTS) {
+            await new Promise(resolve => setTimeout(resolve, attempt * 500));
+        }
+    }
+    throw new RegistryUnavailableError('The registry kept changing while publishing');
+}
 
 export default async function handler(req: any, res: any) {
     if (req.method !== 'POST') {
@@ -22,7 +142,6 @@ export default async function handler(req: any, res: any) {
         let sha256 = '';
         let size = 0;
         let bundleMetadata: any = {};
-        let displaySize = '';
         let fileBuffer = Buffer.alloc(0);
 
         if (isJson) {
@@ -38,20 +157,28 @@ export default async function handler(req: any, res: any) {
             } catch (err) {
                 return res.status(400).json({ error: "Invalid JSON body payload." });
             }
+            if (!body || typeof body !== 'object') {
+                return res.status(400).json({ error: "Invalid JSON body payload." });
+            }
 
             repo = body.repo;
             version = body.version;
-            stage = (req.headers['x-publish-stage'] || body.stage || '').toLowerCase();
+            stage = String(req.headers['x-publish-stage'] || body.stage || '').toLowerCase();
             sha256 = body.sha256;
             size = body.size;
-            bundleMetadata = body.bundleMetadata || {};
-            displaySize = body.displaySize || 'unknown';
+            bundleMetadata = body.bundleMetadata;
 
             if (!stage || !['handshake', 'commit'].includes(stage)) {
                 return res.status(400).json({ error: "Invalid or missing 'X-Publish-Stage' header. Expected 'handshake' or 'commit'." });
             }
             if (!sha256 || !size) {
                 return res.status(400).json({ error: "SHA256 hash and file size are required for the two-stage flow." });
+            }
+            if (!isValidSha256(sha256)) {
+                return res.status(400).json({ error: "Invalid SHA256 hash. Expected 64 lowercase hexadecimal characters." });
+            }
+            if (!isValidBundleSize(size)) {
+                return res.status(400).json({ error: "Invalid file size. Expected a number of bytes, at most 512MB." });
             }
         } else {
             // Legacy direct binary payload stream
@@ -106,20 +233,42 @@ export default async function handler(req: any, res: any) {
             return res.status(400).json({ error: "Repository parameter is required." });
         }
 
-        let cleanRepo = repo.trim().replace(/\/$/, "");
-        if (cleanRepo.includes("github.com/")) {
-            const parts = cleanRepo.split("github.com/");
-            cleanRepo = parts[parts.length - 1];
-        }
-        cleanRepo = cleanRepo.replace(/^(https?:\/\/)?(www\.)?github\.com\//, "");
-        const segments = cleanRepo.split("/").filter(Boolean);
-        if (segments.length < 2) {
+        // Everything below only uses the parsed owner and name, never the input
+        const repository = parseGitHubRepo(repo.trim());
+        if (!repository) {
             return res.status(400).json({ error: "Invalid repository format. Expected 'owner/repo' or a GitHub URL." });
         }
-        repo = `${segments[0]}/${segments[1]}`;
+        const { owner, repo: repoName } = repository;
+        repo = `${owner}/${repoName}`;
 
         if (!version || typeof version !== 'string') {
             return res.status(400).json({ error: "Version parameter is required." });
+        }
+        version = version.trim();
+        if (!isValidBundleLabel(version)) {
+            return res.status(400).json({ error: "Invalid version. Use letters, digits, '.', '_' and '-' only." });
+        }
+
+        // The metadata comes from the client too, also when it was read from the archive
+        const branch = toBranchLabel(bundleMetadata?.branch || 'main');
+        if (!branch) {
+            return res.status(400).json({ error: "Invalid branch name in the bundle metadata." });
+        }
+        const commit = bundleMetadata?.commit || bundleMetadata?.version || version;
+        if (!(bundleMetadata?.commit ? isValidCommitSha(commit) : isValidBundleLabel(commit))) {
+            return res.status(400).json({ error: "Invalid commit or version in the bundle metadata." });
+        }
+
+        // Build standard paths and filenames
+        const cleanCommit = commit.length === 40 && isValidCommitSha(commit) ? commit.substring(0, 7) : commit;
+        const finalBundleName = `${owner}__${repoName}__${branch}__${cleanCommit}.cgc.base64`;
+        const bundleFilename = `bundles/${finalBundleName}`;
+        // Files of server-indexed bundles start with "cgc__"; an upload must not get the same name
+        if (finalBundleName.startsWith('cgc__')) {
+            return res.status(400).json({ error: "The owner name 'cgc' is reserved." });
+        }
+        if (finalBundleName.length > 255) {
+            return res.status(400).json({ error: "The repository, branch and version names are too long for a file name." });
         }
 
         // 3. Verify public GitHub repository exists (done for handshake stage or legacy flow)
@@ -161,17 +310,6 @@ export default async function handler(req: any, res: any) {
         if (!hfToken) {
             return res.status(500).json({ error: "Registry write credentials are not configured on the server." });
         }
-
-        // Build standard paths and filenames
-        let finalBundleName = "";
-        const owner = repo.split('/')[0];
-        const repoName = repo.split('/')[1];
-        const branch = bundleMetadata.branch || "main";
-        const commit = bundleMetadata.commit || bundleMetadata.version || version || "latest";
-        const cleanCommit = commit.length === 40 && /^[0-9a-fA-F]+$/.test(commit) ? commit.substring(0, 7) : commit;
-        finalBundleName = `${owner}__${repoName}__${branch}__${cleanCommit}.cgc.base64`;
-        
-        const bundleFilename = `bundles/${finalBundleName}`;
 
         // ----------------- STAGE: HANDSHAKE -----------------
         if (stage === 'handshake') {
@@ -220,48 +358,6 @@ export default async function handler(req: any, res: any) {
         }
 
         // ----------------- STAGE: COMMIT or LEGACY FLOW -----------------
-        let manifest: any = { bundles: [] };
-        const manifestUrl = `https://huggingface.co/datasets/${hfRepo}/raw/main/manifest.json`;
-        
-        try {
-            const manifestRes = await fetch(manifestUrl, {
-                headers: {
-                    'Authorization': `Bearer ${hfToken}`
-                }
-            });
-            if (manifestRes.ok) {
-                manifest = await manifestRes.json();
-            }
-        } catch (e) {
-            console.log('No existing manifest.json found, creating a new one.');
-        }
-
-        const sizeStr = isJson ? displaySize : `${(fileBuffer.length / 1024 / 1024).toFixed(2)}MB`;
-
-        const newEntry = {
-            name: repoName,
-            repo: repo,
-            bundle_name: finalBundleName,
-            version: version,
-            commit: cleanCommit,
-            size: sizeStr,
-            download_url: `https://huggingface.co/datasets/${hfRepo}/resolve/main/${bundleFilename}`,
-            generated_at: new Date().toISOString(),
-            source: 'web-upload'
-        };
-
-        // De-duplicate existing matches for same repo/version
-        if (manifest.bundles && Array.isArray(manifest.bundles)) {
-            manifest.bundles = manifest.bundles.filter(
-                (b: any) => !(b.repo.toLowerCase() === repo.toLowerCase() && b.version === version)
-            );
-        } else {
-            manifest.bundles = [];
-        }
-        manifest.bundles.push(newEntry);
-
-        const base64Manifest = Buffer.from(JSON.stringify(manifest, null, 2)).toString('base64');
-
         if (!isJson) {
             // Legacy single-stage flow: calculates hashes and uploads LFS binary inline
             const base64Cgc = fileBuffer.toString('base64');
@@ -307,38 +403,19 @@ export default async function handler(req: any, res: any) {
             size = legacySize;
         }
 
-        // Commit file references to manifest on HF datasets API
-        const commitUrl = `https://huggingface.co/api/datasets/${hfRepo}/commit/main`;
-        const commitRes = await fetch(commitUrl, {
-            method: 'POST',
-            headers: {
-                'Authorization': `Bearer ${hfToken}`,
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({
-                summary: `Publish ${repo} (v${version}) via CGC Open-Access Web Proxy`,
-                lfsFiles: [
-                    {
-                        path: bundleFilename,
-                        oid: sha256,
-                        algo: 'sha256',
-                        size: size
-                    }
-                ],
-                files: [
-                    {
-                        path: 'manifest.json',
-                        content: base64Manifest,
-                        encoding: 'base64'
-                    }
-                ]
-            })
-        });
-
-        if (!commitRes.ok) {
-            const commitErr = await commitRes.text();
-            throw new Error(`Hugging Face API commit failed: ${commitErr}`);
-        }
+        const newEntry = {
+            name: repoName,
+            repo: repo,
+            bundle_name: finalBundleName,
+            version: version,
+            commit: cleanCommit,
+            // `size` counts base64 characters, four for every three bytes of the bundle
+            size: `${(size * 3 / 4 / 1024 / 1024).toFixed(2)}MB`,
+            download_url: `https://huggingface.co/datasets/${hfRepo}/resolve/main/${bundleFilename}`,
+            generated_at: new Date().toISOString(),
+            source: 'web-upload'
+        };
+        await commitBundle(hfRepo, hfToken, newEntry, { path: bundleFilename, algo: 'sha256', oid: sha256, size });
 
         return res.status(200).json({
             success: true,
@@ -348,6 +425,12 @@ export default async function handler(req: any, res: any) {
 
     } catch (err: any) {
         console.error('Publishing Exception:', err);
+        if (err instanceof RegistryUnavailableError) {
+            return res.status(503).json({
+                error: "The registry cannot be updated right now, so nothing was published. Please try again later.",
+                details: err.message
+            });
+        }
         return res.status(500).json({
             error: "Failed to publish bundle to the registry.",
             details: err.message
