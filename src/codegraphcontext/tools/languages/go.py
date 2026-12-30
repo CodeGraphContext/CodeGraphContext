@@ -580,8 +580,50 @@ class GoTreeSitterParser:
 
         return imports
 
+    def _local_call_bindings(self, root_node):
+        """Index local declarations by name and enclosing Go block (#2061)."""
+        bindings = {}
+        query = """
+            (short_var_declaration) @decl
+            (var_spec) @decl
+            (range_clause) @decl
+            (assignment_statement) @decl
+        """
+        for decl, _ in execute_query(self.language, query, root_node):
+            scope = decl.parent
+            while scope is not None and scope.type not in {
+                "block", "if_statement", "for_statement", "expression_switch_statement",
+                "type_switch_statement", "expression_case", "type_case", "communication_case", "default_case",
+            }:
+                scope = scope.parent
+            if scope is None:  # package-level var
+                continue
+            if decl.type == "var_spec":
+                names = decl.children_by_field_name("name")
+                right = decl.child_by_field_name("value")
+            else:
+                if decl.type == "range_clause" and not any(c.type == ":=" for c in decl.children):
+                    continue  # assignment to existing identifiers
+                left = decl.child_by_field_name("left")
+                names = left.named_children if left else []
+                right = decl.child_by_field_name("right")
+            values = right.named_children if right and right.type == "expression_list" else []
+            for i, name in enumerate(names):
+                if name.type != "identifier" or name.text == b"_":
+                    continue
+                value = values[i] if len(values) == len(names) else None
+                # Literal Function nodes use the binding's line, even for multiline declarations.
+                line = name.start_point[0] + 1 if value and value.type == "func_literal" else None
+                key = (self._get_node_text(name), scope.id)
+                if decl.type == "assignment_statement" and key not in bindings:
+                    continue  # Do not introduce a binding in a nested block.
+                bindings.setdefault(key, []).append((decl.end_byte, line))
+        return bindings
+
     def _find_calls(self, root_node):
         calls = []
+        bindings = self._local_call_bindings(root_node)
+        local_names = {name for name, _ in bindings}
         # A single-argument generic invocation and a type conversion share a
         # grammar shape. Retain ambiguous candidates explicitly; graph resolution
         # must verify an indexed generic function before creating an edge.
@@ -625,6 +667,20 @@ class GoTreeSitterParser:
                 'context': context, 'class_context': None,
                 'lang': self.language_name, 'is_dependency': False,
             }
+            if receiver is None and name in local_names:
+                scope = call.parent
+                while scope is not None:
+                    declarations = bindings.get((name, scope.id), ())
+                    # The initializer still sees the previous or outer binding.
+                    visible = next((d for d in reversed(declarations) if d[0] <= call.start_byte), None)
+                    if visible is not None:
+                        _, literal_line = visible
+                        if literal_line is None:
+                            record["calls_local_value"] = True
+                        else:
+                            record["local_callable_line"] = literal_line
+                        break
+                    scope = scope.parent
             if candidate:
                 record['call_kind'] = 'generic_or_conversion'
             calls.append(record)
