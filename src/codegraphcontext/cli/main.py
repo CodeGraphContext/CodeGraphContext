@@ -511,9 +511,11 @@ def _load_credentials(cli_context_flag: Optional[str] = None):
     else:
         # No explicit choice — ask the factory which backend it will use
         try:
-            from codegraphcontext.core import get_database_manager
+            from codegraphcontext.core import database_fallback_reason, get_database_manager, is_falkordb_usable
             _mgr = get_database_manager()
             default_db = _mgr.get_backend_type()   # e.g. 'falkordb' / 'kuzudb'
+            if database_fallback_reason() and is_falkordb_usable():  # installed, but it did not start
+                console.print(f"[yellow]⚠ {escape(database_fallback_reason())}[/yellow]")
         except Exception:
             # Factory failed entirely — still show a best-guess
             default_db = config_manager.default_database()

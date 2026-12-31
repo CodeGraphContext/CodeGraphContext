@@ -24,7 +24,7 @@ from rich.progress import (
     MofNCompleteColumn,
 )
 
-from ..core import get_database_manager
+from ..core import database_fallback_reason, get_database_manager
 from ..core.repository_stats import repository_stats
 from ..gateway_discovery import GatewayReadError, try_gateway_read
 from ..core.jobs import JobManager
@@ -68,6 +68,21 @@ def _kuzu_fallback_path(ctx: ResolvedContext) -> Optional[str]:
         return _default_global_db_path("kuzudb")
     except Exception:
         return None
+
+
+def _report_database_fallback(db_manager: Any) -> None:
+    """Correct the "Using database" line, printed before the database is opened, if another one is in use."""
+    reason = database_fallback_reason()
+    configured = os.getenv("CGC_SELECTED_DATABASE")
+    if not reason or not configured:
+        return
+    in_use = db_manager.get_backend_type()
+    if in_use != configured:
+        console.print(f"[yellow]⚠ {escape(reason)}[/yellow]")
+        console.print(
+            f"[yellow]  Using database: {escape(in_use)} instead. "
+            f"Graphs stored in {escape(configured)} are not visible here.[/yellow]"
+        )
 
 
 def _print_call_resolution_diagnostics(graph_builder: GraphBuilder, limit: int = 5) -> None:
@@ -288,6 +303,7 @@ def _initialize_services(
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
 
+    _report_database_fallback(db_manager)
     graph_builder = GraphBuilder(db_manager, JobManager(), loop)
     code_finder = CodeFinder(db_manager)
     console.print("[dim]Services initialized.[/dim]")
