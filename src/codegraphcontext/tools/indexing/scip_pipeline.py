@@ -261,6 +261,8 @@ def _run_scip_phases(
                             # call resolver needs to tell runtime globals apart (#1940)
                             if "module_scope_names" in ts_data:
                                 file_data["module_scope_names"] = ts_data["module_scope_names"]
+                            if "commonjs_exports" in ts_data:
+                                file_data["commonjs_exports"] = ts_data["commonjs_exports"]
                             if ts_data.get("function_calls"):
                                 file_data["function_calls"] = ts_data["function_calls"]
                     except Exception as e:
