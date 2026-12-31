@@ -262,7 +262,7 @@ def test_tree_sitter_summary_has_every_phase_in_order_within_the_total(tmp_path,
     ("write_decorated_by_links", "decorated_by"),
     ("write_embeds_links", "type_links"),
     ("write_cpp_class_function_links", "framework_links"),
-    ("add_file_to_graph", "write_nodes"),
+    ("add_files_to_graph", "write_nodes"),
 ])
 def test_a_slow_step_shows_in_its_own_phase(tmp_path, monkeypatch, slow, phase):
     summary, _, _, _ = _run_tree_sitter(tmp_path, monkeypatch, slow=slow)
@@ -405,7 +405,7 @@ def test_imports_writes_are_their_own_phase(tmp_path, monkeypatch, kuzu_builder)
     job_id = jobs.create_job(str(repo))
     loop.run_until_complete(builder.build_graph_from_path_async(repo, job_id=job_id))
     phases = builder.last_index_summary["phase_seconds"]
-    assert phases["write_imports"] >= 2 * SLOW  # both files import something
+    assert phases["write_imports"] >= SLOW  # both files are written together
     assert phases["write_nodes"] < phases["write_imports"], "IMPORTS time must not stay in write_nodes"
     assert jobs.get_job(job_id).result["index_summary"]["phase_seconds"] == phases
     with builder._writer.driver.session() as s:

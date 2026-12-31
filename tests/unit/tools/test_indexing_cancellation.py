@@ -122,7 +122,7 @@ async def test_failure_racing_cancellation_keeps_diagnostics_and_stops_write_ret
         block()
         raise OSError("write failed during cancellation")
 
-    writer.add_file_to_graph.side_effect = write
+    writer.add_files_to_graph.side_effect = write
     task = asyncio.create_task(make_pipeline(tmp_path, monkeypatch, kind, writer, jobs, job_id))
     try:
         await entered(block)
@@ -135,7 +135,8 @@ async def test_failure_racing_cancellation_keeps_diagnostics_and_stops_write_ret
     assert job.status == JobStatus.CANCELLED
     assert job.error_type == "OSError"
     assert job.errors == ["write failed during cancellation"]
-    writer.add_file_to_graph.assert_called_once()
+    writer.add_files_to_graph.assert_called_once()
+    writer.add_file_to_graph.assert_not_called()
     writer.add_minimal_file_node.assert_not_called()
     writer.write_function_call_groups.assert_not_called()
 
@@ -171,6 +172,7 @@ async def test_scip_request_after_cold_parser_load_does_not_start_parse(tmp_path
         await asyncio.gather(task, return_exceptions=True)
     assert task.cancelled()
     parser.parse.assert_not_called()
+    writer.add_files_to_graph.assert_not_called()
     writer.add_file_to_graph.assert_not_called()
 
 
@@ -212,6 +214,7 @@ async def test_cancelled_scip_does_not_fall_back_to_tree_sitter(tmp_path, monkey
     builder.parse_file.assert_not_called()
     builder.get_parser.assert_not_called()
     builder._writer.add_repository_to_graph.assert_called_once()
+    builder._writer.add_files_to_graph.assert_not_called()
     builder._writer.add_file_to_graph.assert_not_called()
     assert jobs.get_job(job_id).status == JobStatus.CANCELLED
     if failure == "runtime_error":
@@ -247,6 +250,7 @@ async def test_task_cancellation_waits_for_the_actual_blocking_worker(tmp_path, 
         assert await asyncio.to_thread(block.finished.wait, 5)
     assert task.cancelled()
     assert jobs.get_job(job_id).status == JobStatus.CANCELLED
+    writer.add_files_to_graph.assert_not_called()
     writer.add_file_to_graph.assert_not_called()
     writer.write_function_call_groups.assert_not_called()
 
@@ -355,7 +359,7 @@ async def test_tree_sitter_request_stops_later_phases(tmp_path, monkeypatch, sta
         monkeypatch.setattr(pipeline, "pre_scan_for_imports", prescan)
     elif stage in ("write", "inheritance", "calls"):
         names = {
-            "write": "add_file_to_graph",
+            "write": "add_files_to_graph",
             "inheritance": "write_inheritance_links",
             "calls": "write_function_call_groups",
         }
@@ -380,6 +384,7 @@ async def test_tree_sitter_request_stops_later_phases(tmp_path, monkeypatch, sta
     assert task.cancelled()
     assert jobs.get_job(job_id).status == JobStatus.CANCELLED
     if stage in ("discovery", "prescan", "parse"):
+        writer.add_files_to_graph.assert_not_called()
         writer.add_file_to_graph.assert_not_called()
     if stage in ("discovery", "prescan", "parse", "write", "inheritance"):
         writer.write_function_call_groups.assert_not_called()
@@ -420,6 +425,7 @@ async def test_tree_sitter_drains_admitted_parses_without_starting_queued_files(
         await asyncio.gather(task, return_exceptions=True)
     assert task.cancelled()
     assert len(calls) == 1
+    writer.add_files_to_graph.assert_not_called()
     writer.add_file_to_graph.assert_not_called()
     job = jobs.get_job(job_id)
     assert job.status == JobStatus.CANCELLED
@@ -488,5 +494,6 @@ async def test_scip_cancellation_drains_real_subprocess_before_temp_cleanup(tmp_
     assert child.returncode == 0
     assert not output_dir.exists()
     parser.assert_not_called()
+    writer.add_files_to_graph.assert_not_called()
     writer.add_file_to_graph.assert_not_called()
     assert jobs.get_job(job_id).status == JobStatus.CANCELLED

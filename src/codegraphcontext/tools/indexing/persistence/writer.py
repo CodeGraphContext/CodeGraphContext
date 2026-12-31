@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import time
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
@@ -65,14 +66,14 @@ JS_IMPORT_LANGS = frozenset({"javascript", "typescript", "tsx", "jsx"})
 #: cannot write different edges.
 IMPORTS_MODULE_QUERY = """
     UNWIND $batch AS row
-    MATCH (f:File {path: $file_path})
+    MATCH (f:File {path: row.path})
     MERGE (m:Module {name: row.name})
     SET m.lang = coalesce(m.lang, row.module_lang),
         m.full_import_name = coalesce(m.full_import_name, row.full_import_name)
 """
 IMPORTS_EDGE_QUERY = """
     UNWIND $batch AS row
-    MATCH (f:File {path: $file_path})
+    MATCH (f:File {path: row.path})
     MATCH (m:Module {name: row.name})
     MERGE (f)-[r:IMPORTS {line_number: row.line_number, imported_name: row.imported_name}]->(m)
     SET r.alias = row.alias,
@@ -81,7 +82,7 @@ IMPORTS_EDGE_QUERY = """
 """
 IMPORTS_MERGE_QUERY = """
     UNWIND $batch AS row
-    MATCH (f:File {path: $file_path})
+    MATCH (f:File {path: row.path})
     MERGE (m:Module {name: row.name})
     SET m.lang = coalesce(m.lang, row.module_lang),
         m.full_import_name = coalesce(m.full_import_name, row.full_import_name)
@@ -191,7 +192,8 @@ def _module_node_rows(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     query leaves on the node (``module_lang`` is the node's ``lang``; the edge's ``lang`` is the record's)."""
     nodes: Dict[str, Dict[str, Any]] = {}
     for r in rows:
-        n = nodes.setdefault(r["name"], {"name": r["name"], "module_lang": None, "full_import_name": None})
+        n = nodes.setdefault(
+            r["name"], {"name": r["name"], "path": r.get("path"), "module_lang": None, "full_import_name": None})
         for k in ("module_lang", "full_import_name"):
             if n[k] is None:
                 n[k] = r.get(k)
@@ -336,6 +338,159 @@ def _assign_occurrence_indices(
         seen[key] = index + 1
     collisions = [(name, line, count) for (name, line), count in seen.items() if count > 1]
     return indices, collisions
+
+
+def _uniform_rows(batch: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Give each property one type over a file's rows of one label, as embedded backends need."""
+    all_keys = set()
+    for b in batch:
+        all_keys.update(b.keys())
+
+    for k in all_keys:
+        counts: Dict[str, int] = {}
+        for b in batch:
+            v = b.get(k)
+            if v is not None:
+                tname = type(v).__name__
+                counts[tname] = counts.get(tname, 0) + 1
+
+        dominant = max(counts, key=counts.get) if counts else "str"
+
+        for b in batch:
+            v = b.get(k)
+            if dominant == "list":
+                # An empty list persists as [], not [""] (#1607).
+                # The sentinel was not guarding a backend that
+                # rejects empty lists: Kùzu accepts [] for a
+                # STRING[] column in every shape used here --
+                # inside UNWIND $rows, as a single-row parameter,
+                # and when every row in the batch is empty, so
+                # there is no sibling row to infer an element
+                # type from. `dominant` above is unaffected too:
+                # it only skips None, and [] is not None, so an
+                # always-empty key still resolves to "list".
+                if isinstance(v, list):
+                    b[k] = [str(x) for x in v]
+                elif isinstance(v, str) and v:
+                    try:
+                        p = json.loads(v)
+                        b[k] = [str(x) for x in p] if isinstance(p, list) and p else []
+                    except Exception:
+                        b[k] = [v]
+                else:
+                    b[k] = []
+            elif dominant == "int":
+                if v is None or v == "":
+                    b[k] = 0
+                elif not isinstance(v, int):
+                    try:
+                        b[k] = int(v)
+                    except Exception:
+                        b[k] = 0
+            elif dominant == "bool":
+                b[k] = bool(v) if v is not None else False
+            else:
+                if v is None:
+                    b.pop(k, None)
+                elif isinstance(v, list):
+                    b[k] = json.dumps(v)
+                elif not isinstance(v, str):
+                    b[k] = str(v)
+
+    key_order = sorted(all_keys)
+    return [{k: b[k] for k in key_order if k in b} for b in batch]
+
+
+def _rows_shape(rows: List[Dict[str, Any]]) -> Any:
+    """What two row lists must share to be sent as one batch.
+
+    An embedded backend reads a batch's columns and their types off its rows, so
+    lists merge only when every row has the same keys and types. A list whose own
+    rows differ gets a shape nothing else has and is sent as it is.
+    """
+    shapes = {tuple((k, type(v).__name__) for k, v in row.items()) for row in rows}
+    return shapes.pop() if len(shapes) == 1 else object()
+
+
+def _merge_batches(batches: Iterable[List[Dict[str, Any]]]) -> List[List[Dict[str, Any]]]:
+    merged: Dict[Any, List[Dict[str, Any]]] = {}
+    for rows in batches:
+        if rows:
+            merged.setdefault(_rows_shape(rows), []).extend(rows)
+    return list(merged.values())
+
+
+@dataclass
+class _FileRows:
+    """Everything one file writes, as batch rows. Every row carries the file's ``path``."""
+
+    path: str
+    file: Dict[str, Any]
+    folders: List[Dict[str, Any]]
+    parent: Dict[str, Any]
+    nodes: List[Tuple[str, List[Dict[str, Any]]]] = field(default_factory=list)
+    params: List[Dict[str, Any]] = field(default_factory=list)
+    enum_members: List[Dict[str, Any]] = field(default_factory=list)
+    methods: List[Dict[str, Any]] = field(default_factory=list)
+    nested_functions: List[Dict[str, Any]] = field(default_factory=list)
+    imports: List[Dict[str, Any]] = field(default_factory=list)
+    inclusions: List[Dict[str, Any]] = field(default_factory=list)
+    secrets: List[Tuple[str, str, str, Optional[str]]] = field(default_factory=list)
+
+    def names(self, label: str) -> set:
+        return {row.get("name") for of, rows in self.nodes if of == label for row in rows}
+
+    @property
+    def shares_nodes(self) -> bool:
+        """Whether it writes nodes other files write too, whose last writer wins."""
+        return any(label in _NAME_ONLY_MERGE_LABELS for label, _ in self.nodes)
+
+
+def _write_groups(files: List[_FileRows], backend: str) -> Iterable[List[_FileRows]]:
+    """Split files, in order, into runs that can be written together."""
+    group: List[_FileRows] = []
+    for rows in files:
+        # LadybugDB can drop rows of a batch and replays each one by itself, so
+        # larger batches gain it nothing.
+        alone = rows.shares_nodes or backend == "ladybugdb"
+        if alone and group:
+            yield group
+            group = []
+        group.append(rows)
+        if alone:
+            yield group
+            group = []
+    if group:
+        yield group
+
+
+def file_write_batches(
+    files: Iterable[Dict[str, Any]], max_files: int = 100, max_symbols: int = 5000,
+) -> Iterable[List[Dict[str, Any]]]:
+    """Group parsed files for ``GraphWriter.add_files_to_graph``, bounding each group's memory."""
+    batch: List[Dict[str, Any]] = []
+    symbols = 0
+    for file_data in files:
+        size = sum(len(file_data.get(key) or ()) for key, _ in _SYMBOL_LABELS)
+        if batch and (len(batch) >= max_files or symbols + size > max_symbols):
+            yield batch
+            batch, symbols = [], 0
+        batch.append(file_data)
+        symbols += size
+    if batch:
+        yield batch
+
+
+#: Where each kind of parsed symbol is in a file's data, in write order.
+_SYMBOL_LABELS = (
+    ("functions", "Function"), ("classes", "Class"), ("traits", "Trait"), ("variables", "Variable"),
+    ("interfaces", "Interface"), ("macros", "Macro"), ("structs", "Struct"), ("enums", "Enum"),
+    ("unions", "Union"), ("records", "Record"), ("properties", "Property"), ("mixins", "Mixin"),
+    ("extensions", "Extension"), ("modules", "Module"), ("objects", "Object"), ("enum_members", "EnumMember"),
+)
+
+#: Labels whose nodes can contain a method.
+_METHOD_OWNER_LABELS = ("Class", "Module", "Interface", "Struct", "Record", "Trait", "Object", "Mixin")
 
 
 def _cypher_label(label: str, backend: str) -> str:
@@ -510,469 +665,412 @@ class GraphWriter:
         imports_map: dict,
         repo_path_str: Optional[str] = None,
     ) -> None:
+        self.add_files_to_graph([file_data], repo_name, imports_map, repo_path_str)
+
+    def add_files_to_graph(
+        self,
+        files: List[Dict[str, Any]],
+        repo_name: str,
+        imports_map: dict,
+        repo_path_str: Optional[str] = None,
+    ) -> None:
+        """Write several files' nodes and the relationships inside each file.
+
+        A query costs about the same for one file as for a hundred, so each kind of
+        node or relationship is one query over all of them. The graph is the one
+        that writing the files one after another gives.
+        """
+        backend = get_backend_type(self.driver, self._db_manager)
+        from ....cli.config_manager import get_config_value
+
+        redact = (get_config_value("REDACT_SECRETS") or "false").lower() == "true"
+        prepared: List[_FileRows] = []
+
+        def _work(session):
+            prepared[:] = [
+                self._file_rows(
+                    file_data,
+                    _normalize_path(repo_path_str) if repo_path_str else self._repository_path(session, file_data),
+                    redact,
+                )
+                for file_data in files
+            ]
+            for group in _write_groups(prepared, backend):
+                self._write_file_group(session, backend, group)
+
+        execute_write_operation(self.driver, backend, _work)
+        for rows in prepared:
+            self._report_secrets(rows, redact)
+
+    @staticmethod
+    def _repository_path(session, file_data: Dict[str, Any]) -> str:
+        repo_path = _normalize_path(file_data["repo_path"])
+        repo_result = session.run(
+            "MATCH (r:Repository {path: $repo_path}) RETURN r.path as path", repo_path=repo_path,
+        ).single()
+        if repo_result:
+            return repo_result["path"]
+        warning_logger(
+            f"Repository node not found for {file_data['repo_path']} during indexing of "
+            f"{Path(file_data['path']).name}."
+        )
+        return repo_path
+
+    @staticmethod
+    def _file_rows(file_data: Dict[str, Any], repo_path: str, redact: bool) -> _FileRows:
+        """Turn one parsed file into batch rows. Touches no database."""
         # Normalize: always store with forward slashes
-        file_path_str = _normalize_path(file_data["path"])
-        file_name = Path(file_path_str).name
+        path = _normalize_path(file_data["path"])
+        name = Path(path).name
         is_dependency = file_data.get("is_dependency", False)
         lang = file_data.get("lang")
+        try:
+            relative = Path(path).relative_to(Path(repo_path))
+        except ValueError:
+            # _normalize_path calls .resolve(), which follows symlinks, so a
+            # symlink inside the repo pointing outside it lands here. This
+            # call used to be bare — unlike the guarded one 17 lines above
+            # and its sibling in add_minimal_file_node — and the ValueError
+            # unwound all the way out of the indexing run, so every file
+            # after this one was silently never indexed.
+            warning_logger(
+                f"{path} resolves outside the repository "
+                f"{repo_path} (symlink?); indexing it without a "
+                "directory hierarchy."
+            )
+            relative = Path(name)
 
-        backend = get_backend_type(self.driver, self._db_manager)
-        secret_findings: List[Tuple[str, str, str, Optional[str]]] = []
-        from ....cli.config_manager import get_config_value as _gcv
-        _should_redact = (_gcv("REDACT_SECRETS") or "false").lower() == "true"
-        def _work(session):
-            if repo_path_str:
-                resolved_repo_str = _normalize_path(repo_path_str)
-            else:
-                repo_result = session.run(
-                    "MATCH (r:Repository {path: $repo_path}) RETURN r.path as path",
-                    repo_path=_normalize_path(file_data["repo_path"]),
-                ).single()
-                resolved_repo_str = (
-                    repo_result["path"] if repo_result else _normalize_path(file_data["repo_path"])
-                )
-                if not repo_result:
-                    warning_logger(
-                        f"Repository node not found for {file_data['repo_path']} during indexing of {file_name}."
-                    )
+        folders: List[Dict[str, Any]] = []
+        parent, parent_label = repo_path, "Repository"
+        for part in relative.parts[:-1]:
+            folder = _normalize_path(Path(parent) / part)
+            folders.append({"parent_label": parent_label, "parent": parent, "path": folder, "name": part})
+            parent, parent_label = folder, "Directory"
 
-            try:
-                relative_path = Path(file_path_str).relative_to(Path(resolved_repo_str)).as_posix()
-            except ValueError:
-                relative_path = file_name
-
-            session.run(
-                """
-                MERGE (f:File {path: $path})
-                SET f.name = $name, f.relative_path = $relative_path, f.is_dependency = $is_dependency,
-                    f.language = $language, f.package_name = $package_name
-            """,
-                path=file_path_str,
-                name=file_name,
-                relative_path=relative_path,
-                is_dependency=is_dependency,
+        rows = _FileRows(
+            path=path,
+            file={
+                "path": path,
+                "name": name,
+                "relative_path": relative.as_posix(),
+                "is_dependency": is_dependency,
                 # Bundle export reads f.language to build metadata["languages"].
                 # Nothing set it before, so every bundle advertised no languages.
-                language=lang,
-                package_name=file_data.get("package_name"),
-            )
+                "language": lang,
+                "package_name": file_data.get("package_name"),
+            },
+            folders=folders,
+            parent={"parent_label": parent_label, "parent": parent, "path": path},
+        )
 
-            file_path_obj = Path(file_path_str)
-            repo_path_obj = Path(resolved_repo_str)
-            try:
-                relative_path_to_file = file_path_obj.relative_to(repo_path_obj)
-            except ValueError:
-                # _normalize_path calls .resolve(), which follows symlinks, so a
-                # symlink inside the repo pointing outside it lands here. This
-                # call used to be bare — unlike the guarded one 17 lines above
-                # and its sibling in add_minimal_file_node — and the ValueError
-                # unwound all the way out of the indexing run, so every file
-                # after this one was silently never indexed.
+        for items_key, label in _SYMBOL_LABELS:
+            item_list = file_data.get(items_key) or []
+            if not item_list:
+                continue
+
+            # Symbols sharing (name, line_number) in one file used to merge
+            # onto a single node and clobber each other's properties (#1393).
+            # Give each one a per-file ordinal so they stay distinct. Labels
+            # merged on name alone are global and keep their old identity.
+            keyed_by_position = label not in _NAME_ONLY_MERGE_LABELS
+            if label in _COALESCE_SAME_KEY_LABELS:
+                item_list = _coalesce_same_key_items(item_list)
+            occurrence_indices, key_collisions = _assign_occurrence_indices(item_list)
+            if keyed_by_position and key_collisions:
+                shown = ", ".join(
+                    f"{name!r}@line {line} x{count}" for name, line, count in key_collisions[:5]
+                )
+                remainder = len(key_collisions) - 5
+                if remainder > 0:
+                    shown += f", (+{remainder} more)"
                 warning_logger(
-                    f"{file_path_str} resolves outside the repository "
-                    f"{resolved_repo_str} (symlink?); indexing it without a "
-                    "directory hierarchy."
+                    f"{path}: {len(key_collisions)} {label} merge-key "
+                    f"collision(s) on (name, line_number); disambiguating with "
+                    f"occurrence_index: {shown}"
                 )
-                relative_path_to_file = Path(file_path_obj.name)
-            parent_path = resolved_repo_str
-            parent_label = "Repository"
-            for part in relative_path_to_file.parts[:-1]:
-                # Normalize directory paths too
-                current_path_str = _normalize_path(Path(parent_path) / part)
-                session.run(
-                    f"""
-                    MATCH (p:`{parent_label}` {{path: $parent_path}})
-                    MERGE (d:Directory {{path: $current_path}})
-                    SET d.name = $part
-                    MERGE (p)-[:CONTAINS]->(d)
-                """,
-                    parent_path=parent_path,
-                    current_path=current_path_str,
-                    part=part,
-                )
-                parent_path = current_path_str
-                parent_label = "Directory"
+
+            batch: List[Dict[str, Any]] = []
+            for occurrence_index, item in zip(occurrence_indices, item_list):
+                row = dict(item)
+                row["path"] = path
+                if keyed_by_position:
+                    row["occurrence_index"] = occurrence_index
+                # Inherit the file's is_dependency unless the extractor set its
+                # own. Only ~half the language extractors emit this per item, and
+                # find_dead_code filters on `func.is_dependency = false` -- in
+                # Cypher `null = false` is null, not false, so every function from
+                # an extractor that omitted it was silently dropped and the tool
+                # returned an empty list. Module has no such column in the schema.
+                if label != "Module":
+                    row.setdefault("is_dependency", is_dependency)
+                if label == "Function" and "cyclomatic_complexity" not in row:
+                    row["cyclomatic_complexity"] = 1
+                sanitized, findings = sanitize_props_with_secrets(row, redact=redact)
+                batch.append(sanitized)
+                for prop_key, pattern in findings:
+                    rows.secrets.append((label, item.get("name", "<unknown>"), prop_key, pattern))
+                if label == "EnumMember":
+                    rows.enum_members.append({
+                        "path": path,
+                        "class_name": item.get("enum_name"),
+                        "class_line": item.get("enum_line_number", -1),
+                        "member_name": item["name"],
+                    })
+                if label != "Function":
+                    continue
+                # dict.fromkeys: two colliding functions keep their own argument
+                # rows through occurrence_index; one function lists a name once.
+                for arg_name in dict.fromkeys(item.get("args", [])):
+                    rows.params.append({
+                        "path": path,
+                        "func_name": item["name"],
+                        "line_number": item["line_number"],
+                        "occurrence_index": occurrence_index,
+                        "arg_name": arg_name,
+                    })
+                if item.get("class_context"):
+                    class_line = item.get("class_context_line", -1)
+                    rows.methods.append({
+                        "path": path,
+                        "class_name": item["class_context"],
+                        "class_line": class_line if class_line is not None else -1,
+                        "func_name": item["name"],
+                        "func_line": item["line_number"],
+                        "func_occ": occurrence_index,
+                    })
+                if item.get("context_type") in _FUNCTION_CONTEXT_TYPES:
+                    outer_ctx = item.get("context")
+                    is_seq = isinstance(outer_ctx, (tuple, list)) and outer_ctx
+                    outer_name = outer_ctx[0] if is_seq else outer_ctx
+                    # The parser already reports the enclosing function's
+                    # line (_get_parent_context returns name, type, line)
+                    # but it was discarded, so the MATCH below keyed on
+                    # name alone. Any file with two same-named functions
+                    # — i.e. the same method name on two classes, which
+                    # is extremely common — got a false CONTAINS edge.
+                    if is_seq and len(outer_ctx) > 2 and isinstance(outer_ctx[2], int):
+                        outer_line = outer_ctx[2]
+                    else:
+                        # Parsers that flatten `context` to a bare name
+                        # report the line separately.
+                        raw_line = item.get("context_line", -1)
+                        outer_line = raw_line if isinstance(raw_line, int) else -1
+                    rows.nested_functions.append({
+                        "path": path,
+                        "outer": outer_name,
+                        "outer_line": outer_line,
+                        "inner_name": item["name"],
+                        "inner_line": item["line_number"],
+                        "inner_occ": occurrence_index,
+                    })
+            rows.nodes.append((label, _uniform_rows(batch)))
+
+        rows.imports = [{**row, "path": path} for row in build_import_rows(file_data.get("imports", []), lang)]
+        rows.inclusions = [
+            {**row, "path": path} for row in build_module_inclusion_rows(file_data.get("module_inclusions", []))
+        ]
+        return rows
+
+    @staticmethod
+    def _write_file_group(session, backend: str, files: List[_FileRows]) -> None:
+        for batch in _merge_batches([rows.file] for rows in files):
             session.run(
-                f"""
-                MATCH (p:`{parent_label}` {{path: $parent_path}})
-                MATCH (f:File {{path: $path}})
-                MERGE (p)-[:CONTAINS]->(f)
+                """
+                UNWIND $batch AS row
+                MERGE (f:File {path: row.path})
+                SET f.name = row.name, f.relative_path = row.relative_path, f.is_dependency = row.is_dependency,
+                    f.language = row.language, f.package_name = row.package_name
             """,
-                parent_path=parent_path,
-                path=file_path_str,
+                batch=batch,
             )
 
-            item_mappings = [
-                (file_data.get("functions", []), "Function"),
-                (file_data.get("classes", []), "Class"),
-                (file_data.get("traits", []), "Trait"),
-                (file_data.get("variables", []), "Variable"),
-                (file_data.get("interfaces", []), "Interface"),
-                (file_data.get("macros", []), "Macro"),
-                (file_data.get("structs", []), "Struct"),
-                (file_data.get("enums", []), "Enum"),
-                (file_data.get("unions", []), "Union"),
-                (file_data.get("records", []), "Record"),
-                (file_data.get("properties", []), "Property"),
-                (file_data.get("mixins", []), "Mixin"),
-                (file_data.get("extensions", []), "Extension"),
-                (file_data.get("modules", []), "Module"),
-                (file_data.get("objects", []), "Object"),
-                (file_data.get("enum_members", []), "EnumMember"),
-            ]
-
-            params_batch: List[Dict[str, Any]] = []
-            class_fn_batch: List[Dict[str, Any]] = []
-            enum_member_batch: List[Dict[str, Any]] = []
-            nested_fn_batch: List[Dict[str, Any]] = []
-
-            for item_list, label in item_mappings:
-                if not item_list:
-                    continue
-
-                # Symbols sharing (name, line_number) in one file used to merge
-                # onto a single node and clobber each other's properties (#1393).
-                # Give each one a per-file ordinal so they stay distinct. Labels
-                # merged on name alone are global and keep their old identity.
-                keyed_by_position = label not in _NAME_ONLY_MERGE_LABELS
-                if label in _COALESCE_SAME_KEY_LABELS:
-                    item_list = _coalesce_same_key_items(item_list)
-                occurrence_indices, key_collisions = _assign_occurrence_indices(item_list)
-                if keyed_by_position and key_collisions:
-                    shown = ", ".join(
-                        f"{name!r}@line {line} x{count}" for name, line, count in key_collisions[:5]
-                    )
-                    remainder = len(key_collisions) - 5
-                    if remainder > 0:
-                        shown += f", (+{remainder} more)"
-                    warning_logger(
-                        f"{file_path_str}: {len(key_collisions)} {label} merge-key "
-                        f"collision(s) on (name, line_number); disambiguating with "
-                        f"occurrence_index: {shown}"
-                    )
-
-                batch: List[Dict[str, Any]] = []
-                for occurrence_index, item in zip(occurrence_indices, item_list):
-                    row = dict(item)
-                    row["path"] = file_path_str
-                    if keyed_by_position:
-                        row["occurrence_index"] = occurrence_index
-                    # Inherit the file's is_dependency unless the extractor set its
-                    # own. Only ~half the language extractors emit this per item, and
-                    # find_dead_code filters on `func.is_dependency = false` -- in
-                    # Cypher `null = false` is null, not false, so every function from
-                    # an extractor that omitted it was silently dropped and the tool
-                    # returned an empty list. Module has no such column in the schema.
-                    if label != "Module":
-                        row.setdefault("is_dependency", is_dependency)
-                    if label == "Function" and "cyclomatic_complexity" not in row:
-                        row["cyclomatic_complexity"] = 1
-                    sanitized, findings = sanitize_props_with_secrets(row, redact=_should_redact)
-                    batch.append(sanitized)
-                    for prop_key, pattern in findings:
-                        item_name = item.get("name", "<unknown>")
-                        secret_findings.append((label, item_name, prop_key, pattern))
-                    if label == "EnumMember":
-                        enum_member_batch.append(
-                            {
-                                "class_name": item.get("enum_name"),
-                                "class_line": item.get("enum_line_number", -1),
-                                "member_name": item["name"],
-                            }
-                        )
-                    if label == "Function":
-                        for arg_name in item.get("args", []):
-                            params_batch.append(
-                                {
-                                    "func_name": item["name"],
-                                    "line_number": item["line_number"],
-                                    "occurrence_index": occurrence_index,
-                                    "arg_name": arg_name,
-                                }
-                            )
-                        if item.get("class_context"):
-                            class_fn_batch.append(
-                                {
-                                    "class_name": item["class_context"],
-                                    "class_line": item.get("class_context_line", -1)
-                                    if item.get("class_context_line") is not None
-                                    else -1,
-                                    "func_name": item["name"],
-                                    "func_line": item["line_number"],
-                                    "func_occ": occurrence_index,
-                                }
-                            )
-                        if item.get("context_type") in _FUNCTION_CONTEXT_TYPES:
-                            outer_ctx = item.get("context")
-                            is_seq = isinstance(outer_ctx, (tuple, list)) and outer_ctx
-                            outer_name = outer_ctx[0] if is_seq else outer_ctx
-                            # The parser already reports the enclosing function's
-                            # line (_get_parent_context returns name, type, line)
-                            # but it was discarded, so the MATCH below keyed on
-                            # name alone. Any file with two same-named functions
-                            # — i.e. the same method name on two classes, which
-                            # is extremely common — got a false CONTAINS edge.
-                            if is_seq and len(outer_ctx) > 2 and isinstance(outer_ctx[2], int):
-                                outer_line = outer_ctx[2]
-                            else:
-                                # Parsers that flatten `context` to a bare name
-                                # report the line separately.
-                                raw_line = item.get("context_line", -1)
-                                outer_line = raw_line if isinstance(raw_line, int) else -1
-                            nested_fn_batch.append(
-                                {
-                                    "outer": outer_name,
-                                    "outer_line": outer_line,
-                                    "inner_name": item["name"],
-                                    "inner_line": item["line_number"],
-                                    "inner_occ": occurrence_index,
-                                }
-                            )
-
+        folders = list({row["path"]: row for rows in files for row in rows.folders}.values())
+        if folders:
+            session.run(
+                """
+                UNWIND $batch AS row
+                MERGE (d:Directory {path: row.path})
+                SET d.name = row.name
+            """,
+                batch=[{"path": row["path"], "name": row["name"]} for row in folders],
+            )
+        for child_label, children in (("Directory", folders), ("File", [rows.parent for rows in files])):
+            for parent_label in ("Repository", "Directory"):
+                batch = [
+                    {"parent": row["parent"], "path": row["path"]}
+                    for row in children if row["parent_label"] == parent_label
+                ]
                 if batch:
-                    import json as _json
-
-                    all_keys = set()
-                    for b in batch:
-                        all_keys.update(b.keys())
-
-                    for k in all_keys:
-                        counts: Dict[str, int] = {}
-                        for b in batch:
-                            v = b.get(k)
-                            if v is not None:
-                                tname = type(v).__name__
-                                counts[tname] = counts.get(tname, 0) + 1
-
-                        dominant = max(counts, key=counts.get) if counts else "str"
-
-                        for b in batch:
-                            v = b.get(k)
-                            if dominant == "list":
-                                # An empty list persists as [], not [""] (#1607).
-                                # The sentinel was not guarding a backend that
-                                # rejects empty lists: Kùzu accepts [] for a
-                                # STRING[] column in every shape used here --
-                                # inside UNWIND $rows, as a single-row parameter,
-                                # and when every row in the batch is empty, so
-                                # there is no sibling row to infer an element
-                                # type from. `dominant` above is unaffected too:
-                                # it only skips None, and [] is not None, so an
-                                # always-empty key still resolves to "list".
-                                if isinstance(v, list):
-                                    b[k] = [str(x) for x in v]
-                                elif isinstance(v, str) and v:
-                                    try:
-                                        p = _json.loads(v)
-                                        b[k] = [str(x) for x in p] if isinstance(p, list) and p else []
-                                    except Exception:
-                                        b[k] = [v]
-                                else:
-                                    b[k] = []
-                            elif dominant == "int":
-                                if v is None or v == "":
-                                    b[k] = 0
-                                elif not isinstance(v, int):
-                                    try:
-                                        b[k] = int(v)
-                                    except Exception:
-                                        b[k] = 0
-                            elif dominant == "bool":
-                                b[k] = bool(v) if v is not None else False
-                            else:
-                                if v is None:
-                                    b.pop(k, None)
-                                elif isinstance(v, list):
-                                    b[k] = _json.dumps(v)
-                                elif not isinstance(v, str):
-                                    b[k] = str(v)
-
-                    key_order = sorted(all_keys)
-                    batch[:] = [{k: b[k] for k in key_order if k in b} for b in batch]
-
-                if not keyed_by_position:
-                    merge_clause = f"MERGE (n:{label} {{name: row.name}})"
-                    match_clause = f"MATCH (n:{label} {{name: row.name}})"
-                else:
-                    # occurrence_index is 0 unless two symbols in this file share
-                    # a (name, line_number), so the identity of every node in a
-                    # collision-free file is unchanged (#1393).
-                    node_key = (
-                        "name: row.name, path: $file_path, "
-                        "line_number: row.line_number, "
-                        "occurrence_index: row.occurrence_index"
+                    session.run(
+                        f"""
+                        UNWIND $batch AS row
+                        MATCH (p:{parent_label} {{path: row.parent}})
+                        MATCH (c:{child_label} {{path: row.path}})
+                        MERGE (p)-[:CONTAINS]->(c)
+                    """,
+                        batch=batch,
                     )
-                    merge_clause = f"MERGE (n:{label} {{{node_key}}})"
-                    match_clause = f"MATCH (n:{label} {{{node_key}}})"
 
+        for _, label in _SYMBOL_LABELS:
+            node_batches = [batch for rows in files for of, batch in rows.nodes if of == label]
+            if label in _NAME_ONLY_MERGE_LABELS:
+                key_fields = ("name",)
+                node_key = "name: row.name"
+            else:
+                # occurrence_index is 0 unless two symbols in this file share
+                # a (name, line_number), so the identity of every node in a
+                # collision-free file is unchanged (#1393).
+                key_fields = ("name", "path", "line_number", "occurrence_index")
+                node_key = ", ".join(f"{key}: row.{key}" for key in key_fields)
+            for batch in _merge_batches(node_batches):
                 session.run(
                     f"""
                     UNWIND $batch AS row
-                    {merge_clause}
+                    MERGE (n:{label} {{{node_key}}})
                     SET n += row
                 """,
                     batch=batch,
-                    file_path=file_path_str,
                 )
+            link_fields = dict.fromkeys(("path", *key_fields))
+            for batch in _merge_batches(
+                [{key: row[key] for key in link_fields if key in row} for row in batch] for batch in node_batches
+            ):
                 session.run(
                     f"""
                     UNWIND $batch AS row
-                    MATCH (f:File {{path: $file_path}})
-                    {match_clause}
+                    MATCH (f:File {{path: row.path}})
+                    MATCH (n:{label} {{{node_key}}})
                     MERGE (f)-[:CONTAINS]->(n)
                 """,
                     batch=batch,
-                    file_path=file_path_str,
                 )
 
-            if params_batch:
-                seen_params: set = set()
-                unique_params: List[Dict[str, Any]] = []
-                for p in params_batch:
-                    # occurrence_index belongs in the dedupe key too: without it
-                    # two colliding functions that share an argument name would
-                    # collapse to one row and only one of them would be linked.
-                    key = (p["func_name"], p["line_number"], p["occurrence_index"], p["arg_name"])
-                    if key not in seen_params:
-                        seen_params.add(key)
-                        unique_params.append(p)
-                fn_match = "MATCH (fn:Function {name: row.func_name, path: $file_path, line_number: row.line_number, occurrence_index: row.occurrence_index})"
+        params = [row for rows in files for row in rows.params]
+        if params:
+            fn_match = "MATCH (fn:Function {name: row.func_name, path: row.path, line_number: row.line_number, occurrence_index: row.occurrence_index})"
+            _run_node_then_rel(
+                session,
+                """
+                UNWIND $batch AS row
+                MERGE (p:Parameter {name: row.arg_name, path: row.path, function_line_number: row.line_number})
+                SET p.name = row.arg_name, p.path = row.path, p.function_line_number = row.line_number
+            """,
+                # one row per Parameter key whose Function exists, as the combined query's MATCH required
+                lambda s: s.run(f"UNWIND $batch AS row {fn_match} RETURN DISTINCT row.arg_name AS arg_name, "
+                                "row.path AS path, row.line_number AS line_number", batch=params).data(),
+                f"""
+                UNWIND $batch AS row
+                {fn_match}
+                MATCH (p:Parameter {{name: row.arg_name, path: row.path, function_line_number: row.line_number}})
+                MERGE (fn)-[:HAS_PARAMETER]->(p)
+            """,
+                params,
+                f"""
+                UNWIND $batch AS row
+                {fn_match}
+                MERGE (p:Parameter {{name: row.arg_name, path: row.path, function_line_number: row.line_number}})
+                SET p.name = row.arg_name, p.path = row.path, p.function_line_number = row.line_number
+                MERGE (fn)-[:HAS_PARAMETER]->(p)
+            """,
+                params,
+                split=backend != "ladybugdb",
+            )
+
+        def link_to_owner(owner_labels, rows_of, query: str) -> None:
+            """Run *query* per label, on the rows whose owner the file declares under that label."""
+            for label in owner_labels:
+                batch = []
+                for rows in files:
+                    names = rows.names(label)
+                    batch.extend(row for row in rows_of(rows) if row["class_name"] in names)
+                if not batch:
+                    continue
+                try:
+                    session.run(query.replace("OWNER", label), batch=batch)
+                except Exception as e:
+                    if not _is_binder_exception(e):
+                        raise
+
+        link_to_owner(("Class", "Enum"), lambda rows: rows.enum_members, """
+            UNWIND $batch AS row
+            MATCH (c:OWNER {name: row.class_name, path: row.path})
+            MATCH (m:EnumMember {name: row.member_name, path: row.path})
+            WHERE row.class_line < 0 OR c.line_number = row.class_line
+            MERGE (c)-[:CONTAINS]->(m)
+        """)
+        link_to_owner(_METHOD_OWNER_LABELS, lambda rows: rows.methods, """
+            UNWIND $batch AS row
+            MATCH (c:OWNER {name: row.class_name, path: row.path})
+            MATCH (fn:Function {name: row.func_name, path: row.path, line_number: row.func_line})
+            WHERE coalesce(fn.occurrence_index, 0) = row.func_occ
+              AND (row.class_line < 0 OR c.line_number = row.class_line)
+            MERGE (c)-[:CONTAINS]->(fn)
+        """)
+
+        nested = [row for rows in files for row in rows.nested_functions]
+        if nested:
+            session.run(
+                """
+                UNWIND $batch AS row
+                MATCH (outer:Function {name: row.outer, path: row.path})
+                WHERE row.outer_line < 0 OR outer.line_number = row.outer_line
+                MATCH (inner:Function {name: row.inner_name, path: row.path, line_number: row.inner_line})
+                WHERE coalesce(inner.occurrence_index, 0) = row.inner_occ
+                MERGE (outer)-[:CONTAINS]->(inner)
+            """,
+                batch=nested,
+            )
+
+        import_rows = [row for rows in files for row in rows.imports]
+        if import_rows:
+            # Node-only then relationship-only batches (#1748); the combined
+            # query is the per-row fallback and LadybugDB's path. Rows sharing
+            # an edge key collapse to the last one, as the row-by-row combined
+            # SET leaves it. Timed as its own index phase (a no-op outside a
+            # full index run).
+            with active_phase("write_imports"):
                 _run_node_then_rel(
                     session,
-                    """
-                    UNWIND $batch AS row
-                    MERGE (p:Parameter {name: row.arg_name, path: $file_path, function_line_number: row.line_number})
-                    SET p.name = row.arg_name, p.path = $file_path, p.function_line_number = row.line_number
-                """,
-                    # one row per Parameter key whose Function exists, as the combined query's MATCH required
-                    lambda s: s.run(f"UNWIND $batch AS row {fn_match} RETURN DISTINCT row.arg_name AS arg_name, "
-                                    "row.line_number AS line_number", batch=unique_params, file_path=file_path_str).data(),
-                    f"""
-                    UNWIND $batch AS row
-                    {fn_match}
-                    MATCH (p:Parameter {{name: row.arg_name, path: $file_path, function_line_number: row.line_number}})
-                    MERGE (fn)-[:HAS_PARAMETER]->(p)
-                """,
-                    unique_params,
-                    """
-                    UNWIND $batch AS row
-                    MATCH (fn:Function {name: row.func_name, path: $file_path, line_number: row.line_number, occurrence_index: row.occurrence_index})
-                    MERGE (p:Parameter {name: row.arg_name, path: $file_path, function_line_number: row.line_number})
-                    SET p.name = row.arg_name, p.path = $file_path, p.function_line_number = row.line_number
-                    MERGE (fn)-[:HAS_PARAMETER]->(p)
-                """,
-                    unique_params,
+                    IMPORTS_MODULE_QUERY,
+                    _module_node_rows(import_rows),
+                    IMPORTS_EDGE_QUERY,
+                    _last_row_per_key(
+                        import_rows, lambda r: (r["path"], r["name"], r["line_number"], r["imported_name"])),
+                    IMPORTS_MERGE_QUERY,
+                    import_rows,
                     split=backend != "ladybugdb",
-                    file_path=file_path_str,
                 )
 
-            if enum_member_batch:
-                for label in ("Class", "Enum"):
-                    try:
-                        session.run(
-                            f"""
-                            UNWIND $batch AS row
-                            MATCH (c:{label} {{name: row.class_name, path: $file_path}})
-                            MATCH (m:EnumMember {{name: row.member_name, path: $file_path}})
-                            WHERE row.class_line < 0 OR c.line_number = row.class_line
-                            MERGE (c)-[:CONTAINS]->(m)
-                            """,
-                            batch=enum_member_batch,
-                            file_path=file_path_str,
-                        )
-                    except Exception as e:
-                        if _is_binder_exception(e):
-                            continue
-                        raise e
-
-            if class_fn_batch:
-                for label in ("Class", "Module", "Interface", "Struct", "Record", "Trait", "Object", "Mixin"):
-                    try:
-                        session.run(
-                            f"""
-                            UNWIND $batch AS row
-                            MATCH (c:{label} {{name: row.class_name, path: $file_path}})
-                            MATCH (fn:Function {{name: row.func_name, path: $file_path, line_number: row.func_line}})
-                            WHERE coalesce(fn.occurrence_index, 0) = row.func_occ
-                              AND (row.class_line < 0 OR c.line_number = row.class_line)
-                            MERGE (c)-[:CONTAINS]->(fn)
-                            """,
-                            batch=class_fn_batch,
-                            file_path=file_path_str,
-                        )
-                    except Exception as e:
-                        if _is_binder_exception(e):
-                            continue
-                        raise e
-
-
-            if nested_fn_batch:
-                session.run(
-                    """
-                    UNWIND $batch AS row
-                    MATCH (outer:Function {name: row.outer, path: $file_path})
-                    WHERE row.outer_line < 0 OR outer.line_number = row.outer_line
-                    MATCH (inner:Function {name: row.inner_name, path: $file_path, line_number: row.inner_line})
-                    WHERE coalesce(inner.occurrence_index, 0) = row.inner_occ
-                    MERGE (outer)-[:CONTAINS]->(inner)
-                """,
-                    batch=nested_fn_batch,
-                    file_path=file_path_str,
-                )
-
-            import_rows = build_import_rows(file_data.get("imports", []), lang)
-            if import_rows:
-                # Node-only then relationship-only batches (#1748); the combined
-                # query is the per-row fallback and LadybugDB's path. Rows sharing
-                # an edge key collapse to the last one, as the row-by-row combined
-                # SET leaves it. Timed as its own index phase (a no-op outside a
-                # full index run).
-                with active_phase("write_imports"):
-                    _run_node_then_rel(
-                        session,
-                        IMPORTS_MODULE_QUERY,
-                        _module_node_rows(import_rows),
-                        IMPORTS_EDGE_QUERY,
-                        _last_row_per_key(import_rows, lambda r: (r["name"], r["line_number"], r["imported_name"])),
-                        IMPORTS_MERGE_QUERY,
-                        import_rows,
-                        split=backend != "ladybugdb",
-                        file_path=file_path_str,
-                    )
-
-            inclusion_rows = build_module_inclusion_rows(file_data.get("module_inclusions", []))
-            if inclusion_rows:
-                session.run(
-                    """
-                    UNWIND $batch AS row
-                    MATCH (c:Class {name: row.class_name, path: $file_path})
-                    MERGE (m:Module {name: row.module_name})
-                    MERGE (c)-[:INCLUDES]->(m)
-                """,
-                    batch=inclusion_rows,
-                    file_path=file_path_str,
-                )
-
-        execute_write_operation(self.driver, backend, _work)
-
-        if secret_findings:
-            from ....cli.config_manager import get_config_value
-            redact_on = (get_config_value("REDACT_SECRETS") or "false").lower() == "true"
-            count = len(secret_findings)
-            sample = secret_findings[:5]
-            sample_desc = "; ".join(
-                f"{lbl} '{nm}' prop={pk} ({pat})" for lbl, nm, pk, pat in sample
+        inclusions = [row for rows in files for row in rows.inclusions]
+        if inclusions:
+            session.run(
+                """
+                UNWIND $batch AS row
+                MATCH (c:Class {name: row.class_name, path: row.path})
+                MERGE (m:Module {name: row.module_name})
+                MERGE (c)-[:INCLUDES]->(m)
+            """,
+                batch=inclusions,
             )
-            suffix = f" (showing {len(sample)} of {count})" if count > 5 else ""
-            if redact_on:
-                warning_logger(
-                    f"[SECRETS] {count} potential secret(s) detected and REDACTED in {file_name}{suffix}: {sample_desc}"
-                )
-            else:
-                warning_logger(
-                    f"[SECRETS] {count} potential secret(s) detected in {file_name} "
-                    f"(values stored verbatim — set REDACT_SECRETS=true to redact){suffix}: {sample_desc}"
-                )
+
+    @staticmethod
+    def _report_secrets(rows: _FileRows, redacted: bool) -> None:
+        if not rows.secrets:
+            return
+        count = len(rows.secrets)
+        sample = rows.secrets[:5]
+        sample_desc = "; ".join(f"{lbl} '{nm}' prop={pk} ({pat})" for lbl, nm, pk, pat in sample)
+        suffix = f" (showing {len(sample)} of {count})" if count > 5 else ""
+        name = Path(rows.path).name
+        if redacted:
+            warning_logger(
+                f"[SECRETS] {count} potential secret(s) detected and REDACTED in {name}{suffix}: {sample_desc}"
+            )
+        else:
+            warning_logger(
+                f"[SECRETS] {count} potential secret(s) detected in {name} "
+                f"(values stored verbatim — set REDACT_SECRETS=true to redact){suffix}: {sample_desc}"
+            )
 
     def add_minimal_file_node(
         self, file_path: Path, repo_path: Path, is_dependency: bool = False
