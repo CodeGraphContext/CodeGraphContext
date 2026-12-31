@@ -1270,6 +1270,16 @@ class JavaTreeSitterParser:
         return types
 
 
+def is_call_reference(text_after_name: str) -> bool:
+    """Whether a reference to a method or constructor that `(` does not follow is a call.
+
+    Hook for the SCIP parser. Always true: Java has no function values, so what is left is
+    `new Foo<>(…)`, a method reference (`Foo::bar`), or an enum constant without arguments,
+    which calls its constructor.
+    """
+    return True
+
+
 def pre_scan_java(files: list[Path], parser_wrapper) -> dict:
     """Index actual type declarations, including records, without regex phantoms."""
     name_to_files = {}

@@ -14,6 +14,7 @@ from ...core.cgcignore import build_ignore_spec
 from ...core.jobs import JobManager, JobStatus
 from ...utils.debug_log import debug_log, error_logger, info_logger, warning_logger
 from ...utils.path_ignore import IndexPathFilter, file_path_has_ignore_dir_segment
+from ..scip_indexer import name_from_symbol
 from .constants import DEFAULT_IGNORE_PATTERNS
 from .persistence.writer import GraphWriter
 from .pre_scan import pre_scan_for_imports
@@ -22,16 +23,7 @@ from .phase_timings import PhaseTimings, recording
 from .pipeline import index_timing_fields, publish_index_summary
 from .resolution.calls import build_function_call_groups
 from .resolution.inheritance import build_inheritance_and_csharp_files
-
-
-def name_from_symbol(symbol: str) -> str:
-    import re
-
-    s = symbol.rstrip(".#")
-    s = re.sub(r"\(\)\.?$", "", s)
-    parts = re.split(r"[/#]", s)
-    last = parts[-1] if parts else symbol
-    return last or symbol
+from .resolution.scip_calls import attach_call_text, drop_answered_calls
 
 
 async def run_scip_index_async(
@@ -428,16 +420,18 @@ def _run_scip_phases(
         with timings.phase("calls_resolve"):
             resolved_calls = build_function_call_groups(all_file_data, imports_map, None)
         check_cancelled()
+        # SCIP first: only what it really wrote may replace a Tree-sitter guess.
+        with timings.phase("scip_calls"):
+            attach_call_text(files_data)
+            scip_calls = writer.write_scip_call_edges(files_data, name_from_symbol) or {}
+            resolved_calls = drop_answered_calls(resolved_calls, files_data, scip_calls)
+        check_cancelled()
         with timings.phase("calls_write"):
             writer.write_function_call_groups(*resolved_calls)
         info_logger(
             "[CALLS] Tree-sitter call resolution complete in "
             f"{timings.seconds('calls_resolve', 'calls_write'):.1f}s"
         )
-
-        check_cancelled()
-        with timings.phase("scip_calls"):
-            writer.write_scip_call_edges(files_data, name_from_symbol)
 
         # CLI-facing summary — the SCIP path never populated one, so
         # `cgc index` finished silently with no file/function/class report
@@ -457,7 +451,7 @@ def _run_scip_phases(
                     if fn.get("name") != "<module>"
                 ),
                 "class_nodes": sum(len(fd.get("classes", [])) for fd in all_file_data),
-                "call_edges": sum(len(g) for g in resolved_calls),
+                "call_edges": sum(len(g) for g in resolved_calls) + sum(len(c) for c in scip_calls.values()),
                 **index_timing_fields(timings, timings.elapsed(), post_parse_seconds),
                 "failed_files": 0,
                 "minimal_file_nodes": minimal_nodes,

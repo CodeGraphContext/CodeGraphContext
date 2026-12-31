@@ -36,12 +36,14 @@ JavaScript indexing notes:
   - Add @types/* packages as devDependencies for better type inference quality.
 """
 
+import importlib
 import json
 import os
 import shutil
 import subprocess
+from functools import lru_cache
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from ..utils.debug_log import error_logger, info_logger, warning_logger
 from ..utils.path_ignore import file_path_has_ignore_dir_segment
@@ -494,11 +496,60 @@ def _kind_buckets(Kind) -> Dict[int, str]:
     return {
         Kind.Function: "functions", Kind.Method: "functions",
         Kind.StaticMethod: "functions", Kind.Constructor: "functions",
+        Kind.AbstractMethod: "functions",
         Kind.Class: "classes", Kind.Delegate: "classes",
         Kind.Interface: "interfaces", Kind.Protocol: "interfaces",
         Kind.Enum: "enums", Kind.Struct: "structs", Kind.Trait: "traits",
         Kind.Variable: "variables", Kind.Field: "variables",
     }
+
+
+def name_from_symbol(symbol: str) -> str:
+    """Name of the node a SCIP symbol stands for. Nodes and CALLS endpoints must both use this."""
+    import re
+    # scip-clang appends a hash in parentheses to disambiguate overloads / template args
+    s = re.sub(r"\([0-9a-fA-F]{4,}\)\.?$", "", symbol)
+    # Strip parameter descriptors: .($param), .($p1).($p2), etc.
+    s = re.sub(r"\.\(\$?[^)]*\)", "", s)
+    s = s.rstrip(".#")
+    # Remove function/method call markers: () and the overload marker (+N)
+    s = re.sub(r"\((?:\+\d+)?\)\.?$", "", s)
+    parts = re.split(r"[/#]", s)
+    name = parts[-1] if parts else symbol
+    name = re.sub(r"^`([^`]+)`$", r"\1", name)
+    # Handle space-separated package descriptors (PHP: "project 1.0.0 Animal")
+    if " " in name:
+        name = name.rsplit(" ", 1)[-1]
+    return name
+
+
+def symbol_package(symbol: str) -> str:
+    """`<scheme> <manager> <package> <version>` of a SCIP symbol; a space inside a field is doubled."""
+    import re
+    match = re.match(r"(?:(?:[^ ]|  )*(?: |$)){4}", symbol)
+    return match.group() if match else ""
+
+
+@lru_cache(maxsize=None)
+def _language_hook(lang: str, name: str) -> Optional[Callable]:
+    """*name* from languages/<lang>.py, for rules that hold for that language only."""
+    module_name = f"{__package__}.languages.{lang}"
+    try:
+        module = importlib.import_module(module_name)
+    except ModuleNotFoundError as e:
+        if e.name != module_name:
+            raise
+        return None
+    return getattr(module, name, None)
+
+
+# What a call site refers to when no CALLS edge comes from it.
+CALLS_OUTSIDE = "outside"  # nothing in this repository
+CALLS_UNKNOWN = "unknown"  # the index does not tell
+
+# Buckets whose nodes can be the caller of a CALLS edge. An enum has a node, but
+# the embedded CALLS table has no FROM Enum, so its calls count as file-level.
+_CALLER_BUCKETS = frozenset({"functions", "classes", "interfaces", "structs", "traits", "variables"})
 
 
 def _document_position_encoding(doc, tool_name: str) -> int:
@@ -649,6 +700,8 @@ class ScipIndexParser:
             ):
                 info["bases"] = list(set(info.get("bases", []) + list(rust_impls[name])))
 
+        own_packages = {symbol_package(sym) for sym in symbol_def_table if sym != "rust_impls"}
+
         for doc in index.documents:
             rel_path = doc.relative_path
             resolved = (project_path / rel_path).resolve()
@@ -663,49 +716,27 @@ class ScipIndexParser:
                 "functions": [], "classes": [], "variables": [], "imports": [],
                 "function_calls_scip": [], "module_level_calls_scip": [],
                 "path": abs_path, "lang": self._lang_from_path(rel_path),
-                "is_dependency": False,
+                "is_dependency": False, "call_path_scip": call_path,
             }
+            # (line, name as written) -> [(column, edge or CALLS_*)], one per call the index knows
+            call_sites: Dict[Tuple[int, str], List[Tuple[int, Any]]] = {}
 
-            definition_symbols_in_doc = []
-            for occ in doc.occurrences:
-                role = getattr(occ, "symbol_roles", getattr(occ, "role", 0))
-                if role & 1:
-                    definition_symbols_in_doc.append(occ)
+            # `local N` ids are only unique per document, so the methods of anonymous
+            # classes and nested functions are looked up here, not in symbol_def_table.
+            local_callables = self._local_callables(doc, kind_buckets)
+            callers = self._caller_candidates(doc, symbol_def_table, local_callables, kind_buckets, source_lines)
 
             for occ in doc.occurrences:
                 sym = occ.symbol
-                if sym.startswith("local ") or sym == "rust_impls": continue
+                if (sym.startswith("local ") and sym not in local_callables) or sym == "rust_impls": continue
                 r = _occurrence_range(occ)
                 line = r[0] + 1 if r else 0
                 role = getattr(occ, "symbol_roles", getattr(occ, "role", 0))
 
                 if role & 1:  # Definition
-                    defn = symbol_def_table.get(sym, {})
-                    kind = defn.get("kind", 0)
-                    if kind == 0:
-                        ck = self._infer_cxx_zero_kind(sym, line, source_lines)
-                        if ck:
-                            kind = ck
-                    if kind == 0:
-                        # Check method before function: methods have # in symbol
-                        if self._is_callable_symbol(sym) and "#" in sym:
-                            kind = 26  # Method
-                        elif self._is_callable_symbol(sym):
-                            kind = 17  # Function
-                        elif sym.endswith("#"):
-                            # Check source to distinguish class/interface/trait
-                            src = doc_source_lines.get(rel_path, [])
-                            src_line = src[line - 1].strip().lower() if 0 < line <= len(src) else ""
-                            if src_line.startswith("interface "):
-                                kind = Kind.Interface
-                            elif src_line.startswith("trait "):
-                                kind = 53
-                            elif sym.startswith("scip-go") or sym.startswith("rust-analyzer"):
-                                kind = 49
-                            else:
-                                kind = 7
-                    
-                    name = self._name_from_symbol(sym)
+                    defn = local_callables.get(sym) or symbol_def_table.get(sym, {})
+                    kind = self._definition_kind(sym, defn, line, source_lines)
+                    name = defn.get("name") or self._name_from_symbol(sym)
                     args, return_type = self._parse_signature(defn.get("display_name", ""), kind)
 
                     node = {
@@ -715,10 +746,7 @@ class ScipIndexParser:
                         "return_type": return_type, "args": args,
                     }
 
-                    bucket = kind_buckets.get(kind)
-                    # A Module kind on a type descriptor is a VB module (a static class), not a namespace.
-                    if kind == Kind.Module and sym.endswith("#"):
-                        bucket = "classes"
+                    bucket = self._node_bucket(sym, kind, kind_buckets)
                     if bucket == "functions":
                         node.update({"cyclomatic_complexity": 1, "decorators": [], "context": None, "class_context": None})
                     elif bucket == "variables":
@@ -731,9 +759,8 @@ class ScipIndexParser:
                         file_data.setdefault(bucket, []).append(node)
 
                 else: # Reference
-                    if sym not in symbol_def_table: continue
+                    callee_info = local_callables.get(sym) or symbol_def_table.get(sym)
                     if not r: continue
-                    callee_info = symbol_def_table[sym]
                     ref_line_idx = r[0]
                     if len(r) == 4:
                         col_end = r[3]
@@ -743,26 +770,49 @@ class ScipIndexParser:
                         col_end = r[1] if len(r) > 1 else 0
                     src_line = source_lines[ref_line_idx] if ref_line_idx < len(source_lines) else ""
                     col_end = _str_index(src_line, col_end, position_encoding)
-                    char_after = src_line[col_end:col_end + 1] if col_end < len(src_line) else ""
+                    callee_kind = self._definition_kind(sym, callee_info or {}, 0, [])
+                    callee_bucket = kind_buckets.get(callee_kind)
+                    if not self._is_call(src_line[col_end:], callee_bucket == "functions", file_data["lang"]): continue
 
-                    if char_after != "(": continue
+                    written_name = src_line[_str_index(src_line, r[1], position_encoding):col_end]
+                    site = call_sites.setdefault((line, written_name), [])
+                    if sym.endswith((")", "]")):
+                        # A parameter or type parameter: what it calls is up to the caller.
+                        site.append((r[1], CALLS_UNKNOWN))
+                        continue
+                    if callee_info is None:
+                        # Not defined in the index. In a package of its own, it may still be ours:
+                        # a constructor nobody wrote, or a file the index left out.
+                        outside = not sym.startswith("local ") and symbol_package(sym) not in own_packages
+                        site.append((r[1], CALLS_OUTSIDE if outside else CALLS_UNKNOWN))
+                        continue
+                    if callee_bucket in ("interfaces", "traits"):
+                        # No constructor to call: `new Reader() {…}`, `@Test(…)`, Go's `Reader(x)`.
+                        site.append((r[1], CALLS_OUTSIDE))
+                        continue
 
-                    caller_sym = self._find_enclosing_definition(line, definition_symbols_in_doc)
+                    caller = self._find_enclosing_definition((r[0], r[1]), callers)
                     edge = {
                         "callee_symbol": sym,
                         "callee_file": (project_path / callee_info["file"]).resolve().as_posix(),
-                        "callee_line": callee_info["line"], "callee_name": self._name_from_symbol(sym),
+                        "callee_line": callee_info["line"],
+                        "callee_name": callee_info.get("name") or self._name_from_symbol(sym),
                         "callee_kind": callee_info.get("kind", 0), "ref_line": line, "caller_file": call_path,
+                        "written_name": written_name,
                     }
+                    site.append((r[1], edge))
 
-                    if caller_sym:
-                        caller_info = symbol_def_table.get(caller_sym, {})
-                        edge.update({"caller_symbol": caller_sym, "caller_line": caller_info.get("line", 0)})
+                    if caller:
+                        edge.update({"caller_symbol": caller["symbol"], "caller_name": caller["name"], "caller_line": caller["line"]})
                         file_data["function_calls_scip"].append(edge)
                     else:
                         edge.update({"caller_symbol": None, "caller_line": 0})
                         file_data["module_level_calls_scip"].append(edge)
 
+            file_data["call_sites_scip"] = {
+                site: [target for _, target in sorted(targets, key=lambda t: t[0])]
+                for site, targets in call_sites.items()
+            }
             files_data[abs_path] = file_data
 
         return {"files": files_data, "symbol_table": symbol_def_table}
@@ -773,21 +823,7 @@ class ScipIndexParser:
         return re.search(r"\((?:\+\d+)?\)\.$", sym) is not None
 
     def _name_from_symbol(self, symbol: str) -> str:
-        import re
-        # scip-clang appends a hash in parentheses to disambiguate overloads / template args
-        s = re.sub(r"\([0-9a-fA-F]{4,}\)\.?$", "", symbol)
-        # Strip parameter descriptors: .($param), .($p1).($p2), etc.
-        s = re.sub(r"\.\(\$?[^)]*\)", "", s)
-        s = s.rstrip(".#")
-        # Remove function/method call markers: () and the scip-dotnet overload marker (+N)
-        s = re.sub(r"\((?:\+\d+)?\)\.?$", "", s)
-        parts = re.split(r"[/#]", s)
-        name = parts[-1] if parts else symbol
-        name = re.sub(r"^`([^`]+)`$", r"\1", name)
-        # Handle space-separated package descriptors (PHP: "project 1.0.0 Animal")
-        if " " in name:
-            name = name.rsplit(" ", 1)[-1]
-        return name
+        return name_from_symbol(symbol)
 
     def _infer_cxx_zero_kind(self, sym: str, line: int, source_lines: List[str]) -> int:
         """Infer SCIP SymbolKind when indexer reports 0 (scip-clang). Returns SCIP kind int."""
@@ -844,15 +880,114 @@ class ScipIndexParser:
                 if name: args.append(name)
         return args, return_type
 
-    def _find_enclosing_definition(self, ref_line: int, definition_occurrences: list) -> Optional[str]:
-        best_enclosing: Optional[str] = None
-        best_enclosing_start = -1
-        for occ in definition_occurrences:
-            if occ.symbol.endswith("/"): continue
+    @staticmethod
+    def _is_call(rest: str, is_callable: bool, lang: str) -> bool:
+        """Whether a reference followed by *rest* on its line calls the symbol."""
+        if rest.startswith("("):
+            return True
+        # Type arguments: `f<int>(x)`, `new Box<T>(x)`, Rust `f::<u8>(x)`
+        type_args = rest.removeprefix("::")
+        depth = 0
+        for i, ch in enumerate(type_args):
+            if ch == "<":
+                depth += 1
+            elif ch == ">":
+                depth -= 1
+            if depth == 0:
+                if ch == ">" and type_args[i + 1:i + 2] == "(":
+                    return True
+                break
+        if not is_callable:
+            return False
+        # A bare name is a value, unless the language says otherwise.
+        hook = _language_hook(lang, "is_call_reference")
+        return hook is not None and hook(rest)
+
+    def _definition_kind(self, sym: str, defn: Dict[str, Any], line: int, source_lines: List[str]) -> int:
+        """The kind the producer reports, or one inferred from the symbol and its source line."""
+        kind = defn.get("kind", 0) or self._infer_cxx_zero_kind(sym, line, source_lines)
+        if kind:
+            return kind
+        if self._is_callable_symbol(sym):
+            return 26 if "#" in sym else 17  # Method / Function
+        if sym.endswith("#"):
+            src_line = source_lines[line - 1].strip().lower() if 0 < line <= len(source_lines) else ""
+            if src_line.startswith("interface "):
+                return 21  # Interface
+            if src_line.startswith("trait "):
+                return 53  # Trait
+            return 49 if sym.startswith(("scip-go", "rust-analyzer")) else 7  # Struct / Class
+        return 0
+
+    @staticmethod
+    def _node_bucket(sym: str, kind: int, kind_buckets: Dict[int, str]) -> Optional[str]:
+        # A Module kind on a type descriptor is a VB module (a static class), not a namespace.
+        if kind == 29 and sym.endswith("#"):
+            return "classes"
+        return kind_buckets.get(kind)
+
+    @staticmethod
+    def _local_callables(doc, kind_buckets: Dict[int, str]) -> Dict[str, Dict[str, Any]]:
+        """Functions the producer declares as `local N`, e.g. the methods of a Java anonymous class."""
+        import re
+        infos = {}
+        for info in doc.symbols:
+            if info.symbol.startswith("local ") and kind_buckets.get(info.kind) == "functions":
+                # A local symbol has no descriptor: only display_name tells its name.
+                name = re.match(r"[\w$]+(?=\(|$)", info.display_name)
+                if name:
+                    infos[info.symbol] = {
+                        "file": doc.relative_path, "name": name.group(), "kind": info.kind,
+                        "display_name": info.display_name, "documentation": "\n".join(info.documentation),
+                    }
+        found: Dict[str, Dict[str, Any]] = {}
+        for occ in doc.occurrences:
+            if occ.symbol in infos and occ.symbol_roles & 1:
+                r = _occurrence_range(occ)
+                if r:
+                    found[occ.symbol] = {**infos[occ.symbol], "line": r[0] + 1}
+        return found
+
+    def _caller_candidates(
+        self, doc, symbol_def_table: Dict[str, Dict], local_callables: Dict[str, Dict[str, Any]],
+        kind_buckets: Dict[int, str], source_lines: List[str],
+    ) -> List[Dict[str, Any]]:
+        """Definitions of the document that get a node and tell which source range they enclose.
+
+        Parameters, local variables and type parameters have no node: an edge from one is lost.
+        """
+        candidates = []
+        for occ in doc.occurrences:
+            sym = occ.symbol
+            if not occ.symbol_roles & 1 or (sym.startswith("local ") and sym not in local_callables):
+                continue
+            r = _occurrence_range(occ)
             er = _occurrence_range(occ, "typed_enclosing_range", "enclosing_range")
-            if not er: continue
-            enc_start, enc_end = (er[0] + 1, er[2] + 1) if len(er) == 4 else (er[0] + 1, er[0] + 1)
-            if enc_start <= ref_line <= enc_end and enc_start > best_enclosing_start:
-                best_enclosing = occ.symbol
-                best_enclosing_start = enc_start
-        return best_enclosing
+            if not r or not er:
+                continue
+            line = r[0] + 1
+            defn = local_callables.get(sym) or symbol_def_table.get(sym, {})
+            bucket = self._node_bucket(sym, self._definition_kind(sym, defn, line, source_lines), kind_buckets)
+            if bucket is None:
+                continue
+            candidates.append({
+                "symbol": sym, "name": defn.get("name") or self._name_from_symbol(sym), "line": line,
+                "bucket": bucket, "start": (er[0], er[1]), "end": (er[-2] if len(er) == 4 else er[0], er[-1]),
+            })
+        return candidates
+
+    @staticmethod
+    def _find_enclosing_definition(pos: Tuple[int, int], candidates: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        """The definition a call at (line, character) belongs to, or None for a file-level call."""
+        enclosing = [c for c in candidates if c["start"][0] <= pos[0] <= c["end"][0]]
+        # Several definitions can share a line; a producer may also give line-only ranges.
+        enclosing = [c for c in enclosing if c["start"] <= pos <= c["end"]] or enclosing
+        innermost = max((c for c in enclosing if c["bucket"] != "variables"), key=lambda c: c["start"], default=None)
+        if innermost is None or innermost["bucket"] != "functions":
+            # Outside any function, a variable is a field or global whose initialiser makes the call.
+            fields = [
+                c for c in enclosing
+                if c["bucket"] == "variables" and (innermost is None or c["start"] >= innermost["start"])
+            ]
+            innermost = max(fields, key=lambda c: c["start"], default=innermost)
+        return innermost if innermost and innermost["bucket"] in _CALLER_BUCKETS else None

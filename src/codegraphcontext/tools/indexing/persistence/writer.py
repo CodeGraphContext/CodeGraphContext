@@ -3,13 +3,14 @@
 
 from __future__ import annotations
 
+import json
 import os
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
-from ....utils.debug_log import info_logger, warning_logger
+from ....utils.debug_log import debug_log, info_logger, warning_logger
 from ....utils.git_utils import get_repo_commit_hash
 from ....utils.repo_path import repository_directory_prefix
 from ..phase_timings import active_phase
@@ -272,6 +273,14 @@ _FUNCTION_CONTEXT_TYPES = {
     "method",                         # ruby
     "singleton_method",               # ruby
     "lambda_expression",              # cpp, java
+}
+
+
+# file_data key -> node label of the endpoints a SCIP CALLS edge can have.
+_SCIP_CALL_LABELS = {
+    "functions": "Function", "classes": "Class", "interfaces": "Interface", "traits": "Trait",
+    "structs": "Struct", "enums": "Enum", "records": "Record", "unions": "Union",
+    "mixins": "Mixin", "extensions": "Extension", "variables": "Variable",
 }
 
 
@@ -1869,55 +1878,108 @@ class GraphWriter:
 
     def write_scip_call_edges(
         self, files_data: Dict[str, Any], name_from_symbol: Callable[[str], str]
-    ) -> None:
+    ) -> Dict[Tuple[str, int, str], List[Tuple[str, str, int]]]:
+        """Write the CALLS edges ScipIndexParser found, one batched query per label pair.
+
+        The nodes were written from *files_data*, so it tells which (label, line) an
+        endpoint has. An edge whose caller or callee has no node there is skipped.
+
+        Returns the callees (file, name, line) written per call site: caller file, line
+        and the callee's name as it is written there.
+        """
+        batch_size = 1000
         backend = get_backend_type(self.driver, self._db_manager)
+        # Same form create_nodes stores. A raw Windows path does not match (#2001).
+        normalized: Dict[str, str] = {}
+
+        def _path(raw: str) -> str:
+            if raw not in normalized:
+                normalized[raw] = _normalize_path(raw)
+            return normalized[raw]
+
+        nodes: Dict[Tuple[str, str], List[Tuple[str, int]]] = {}
+        for key, file_data in files_data.items():
+            path = _path(file_data.get("path") or key)
+            for bucket, label in _SCIP_CALL_LABELS.items():
+                for item in file_data.get(bucket) or []:
+                    found = nodes.setdefault((path, item.get("name")), [])
+                    node = (label, item.get("line_number"))
+                    if node not in found:
+                        found.append(node)
+
+        def _endpoints(path: str, name: str, line: Any, excluded_label: str) -> List[Tuple[str, int]]:
+            # The line tells overloads apart; without one, every node of the name matches.
+            return [
+                (label, node_line) for label, node_line in nodes.get((path, name), [])
+                if label != excluded_label and (not line or node_line == line)
+            ]
+
+        # Rows are dict keys: the same call twice on one line is one edge, and a
+        # batched MERGE can write a repeated row twice.
+        groups: Dict[Tuple[str, str], Dict[Tuple, Tuple[List[str], str]]] = {}
+        skipped = 0
+        for file_data in files_data.values():
+            for edge in [*file_data.get("function_calls_scip", []), *file_data.get("module_level_calls_scip", [])]:
+                caller_file = _path(edge["caller_file"])
+                callee_file = _path(edge["callee_file"])
+                if edge.get("caller_symbol"):
+                    caller_name = edge.get("caller_name") or name_from_symbol(edge["caller_symbol"])
+                    callers = _endpoints(caller_file, caller_name, edge["caller_line"], "Enum")
+                else:
+                    caller_name, callers = "", [("File", 0)]
+                callees = _endpoints(callee_file, edge["callee_name"], edge.get("callee_line"), "Variable")
+                if not callers or not callees:
+                    skipped += 1
+                args = edge.get("args") or []
+                call_name = edge.get("full_call_name") or edge.get("written_name") or edge["callee_name"]
+                for caller_label, caller_line in callers:
+                    for callee_label, callee_line in callees:
+                        groups.setdefault((caller_label, callee_label), {})[(
+                            caller_name, caller_file, caller_line,
+                            edge["callee_name"], callee_file, callee_line, edge["ref_line"],
+                            call_name, json.dumps(args),
+                        )] = (args, edge.get("written_name") or edge["callee_name"])
+        if skipped:
+            debug_log(f"[CALLS] {skipped} SCIP call(s) skipped: the caller or callee has no node")
+
+        columns = (
+            "caller_name", "caller_file", "caller_line", "callee_name", "callee_file", "callee_line", "ref_line",
+            "full_call_name", "args_key",
+        )
+
         def _work(session):
-            for file_data in files_data.values():
-                caller_labels = ("Function", "Variable", "Class", "Interface", "Trait", "Struct", "Record", "Union", "Mixin", "Extension")
-                callee_labels = ("Function", "Class", "Interface", "Trait", "Struct", "Enum", "Record", "Union", "Mixin", "Extension")
-                for edge in file_data.get("function_calls_scip", []):
-                    # Same form create_nodes stores. A raw Windows path does not match (#2001).
-                    caller_file = _normalize_path(edge["caller_file"])
-                    callee_file = _normalize_path(edge["callee_file"])
-                    for clab in caller_labels:
-                        for calab in callee_labels:
-                            try:
-                                session.run(
-                                    f"""
-                                    MATCH (caller:`{clab}` {{name: $caller_name, path: $caller_file, line_number: $caller_line}})
-                                    MATCH (callee:`{calab}` {{name: $callee_name, path: $callee_file}})
-                                    MERGE (caller)-[:CALLS {{line_number: $ref_line, source: 'scip'}}]->(callee)
-                                """,
-                                    caller_name=name_from_symbol(edge["caller_symbol"]),
-                                    caller_file=caller_file,
-                                    caller_line=edge["caller_line"],
-                                    callee_name=edge["callee_name"],
-                                    callee_file=callee_file,
-                                    ref_line=edge["ref_line"],
-                                )
-                            except Exception as e:
-                                warning_logger(f"Failed to write SCIP call edge: {e}")
+            written: Dict[Tuple[str, int, str], List[Tuple[str, str, int]]] = {}
+            for (caller_label, callee_label), calls in groups.items():
+                caller_key = "path: row.caller_file"
+                if caller_label != "File":
+                    caller_key += ", name: row.caller_name, line_number: row.caller_line"
+                query = f"""
+                    UNWIND $batch AS row
+                    MATCH (caller:{_cypher_label(caller_label, backend)} {{{caller_key}}})
+                    MATCH (callee:{_cypher_label(callee_label, backend)} {{name: row.callee_name, path: row.callee_file, line_number: row.callee_line}})
+                    MERGE (caller)-[call:CALLS {{line_number: row.ref_line, full_call_name: row.full_call_name, args_key: row.args_key}}]->(callee)
+                    SET call.source = 'scip'
+                    SET call.args = row.args
+                    SET call.confidence = 1.0
+                    SET call.confidence_label = 'EXTRACTED'
+                """
+                items = list(calls.items())
+                for i in range(0, len(items), batch_size):
+                    batch = items[i : i + batch_size]
+                    try:
+                        session.run(query, batch=[{**dict(zip(columns, key)), "args": args} for key, (args, _) in batch])
+                    except Exception as e:
+                        if _is_binder_exception(e):
+                            debug_log(f"No CALLS from {caller_label} to {callee_label} in this backend: {e}")
+                            break
+                        warning_logger(f"Failed to write {len(batch)} SCIP call edges: {e}")
+                        continue
+                    for (_, caller_file, _, name, callee_file, line, ref_line, _, _), (_, written_name) in batch:
+                        written.setdefault((caller_file, ref_line, written_name), []).append((callee_file, name, line))
+            return written
 
-                for edge in file_data.get("module_level_calls_scip", []):
-                    caller_file = _normalize_path(edge["caller_file"])
-                    callee_file = _normalize_path(edge["callee_file"])
-                    for calab in callee_labels:
-                        try:
-                            session.run(
-                                f"""
-                                MATCH (caller:File {{path: $caller_file}})
-                                MATCH (callee:`{calab}` {{name: $callee_name, path: $callee_file}})
-                                MERGE (caller)-[:CALLS {{line_number: $ref_line, source: 'scip'}}]->(callee)
-                            """,
-                                caller_file=caller_file,
-                                callee_name=edge["callee_name"],
-                                callee_file=callee_file,
-                                ref_line=edge["ref_line"],
-                            )
-                        except Exception as e:
-                            warning_logger(f"Failed to write SCIP module-level call edge: {e}")
+        return execute_write_operation(self.driver, backend, _work)
 
-        execute_write_operation(self.driver, backend, _work)
     def delete_file_from_graph(self, path: str) -> None:
         file_path_str = _normalize_path(path)
         backend = get_backend_type(self.driver, self._db_manager)

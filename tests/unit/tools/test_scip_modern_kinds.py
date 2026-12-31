@@ -46,6 +46,7 @@ def _buckets(file_data: dict) -> list:
         (scip_pb2.SymbolInformation.Trait, "pkg . . sample/Show#", "traits"),
         (scip_pb2.SymbolInformation.Function, "pkg . . sample/make().", "functions"),
         (scip_pb2.SymbolInformation.Method, "pkg . . sample/Point#read().", "functions"),
+        (scip_pb2.SymbolInformation.AbstractMethod, "pkg . . sample/Reader#read().", "functions"),
         (scip_pb2.SymbolInformation.Field, "pkg . . sample/Point#name.", "variables"),
         (scip_pb2.SymbolInformation.Variable, "pkg . . sample/count.", "variables"),
     ],
