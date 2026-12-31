@@ -10,6 +10,7 @@ import logging
 import warnings
 from codegraphcontext.utils.debug_log import debug_log, info_logger, error_logger, warning_logger, debug_logger
 from codegraphcontext.utils.tree_sitter_manager import execute_query
+from .python_scopes import collect_scopes, enclosing_scope, type_expression
 
 # Suppress verbose traitlets/nbconvert DEBUG logs
 logging.getLogger('traitlets').setLevel(logging.WARNING)
@@ -186,6 +187,8 @@ class PythonTreeSitterParser:
                 # `from m import *` modules (resolution/python_import_targets.py)
                 "py_star_imports": sorted(star_imports),
                 "function_calls": function_calls,
+                # what each name is bound to (resolution/python_receiver_types.py)
+                "py_scopes": collect_scopes(root_node),
                 "is_dependency": is_dependency,
                 "lang": self.language_name,
             }
@@ -604,6 +607,10 @@ class PythonTreeSitterParser:
         )
         if function_node.type == "identifier" and called_name in local_values:
             calls[-1]["calls_local_value"] = True
+        if function_node.type == "attribute":
+            receiver = type_expression(function_node.child_by_field_name("object"))
+            if receiver:
+                calls[-1]["receiver"] = (receiver, enclosing_scope(call_node))
         return called_name
 
     def _walk_call_tree(self, node, calls, local_values=frozenset()):

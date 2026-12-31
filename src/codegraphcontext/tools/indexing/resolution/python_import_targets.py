@@ -570,6 +570,12 @@ class PythonImportTargets:
         # bindings that disagree (try / except ImportError): the one that runs decides
         return Unresolved(display, may_export=True)
 
+    def resolve_binding(self, importer: str, module: str, imported: Optional[str],
+                        parts: Sequence[str] = ()) -> Any:
+        """The target of ``name.<parts>`` where the file *importer* binds ``name`` by
+        ``from module import imported``, or by ``import module`` (*imported* None)."""
+        return self._binding_target(importer, module, imported, [imported or module, *parts], 0)
+
     def resolve_unbound(self, file_data: Dict[str, Any], name: str) -> Any:
         """A name no import binds: what the file's ``*`` imports supply, else UNBOUND (a
         builtin or global — never a same-named definition found elsewhere)."""
