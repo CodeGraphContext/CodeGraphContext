@@ -9,6 +9,7 @@ import traceback
 import os
 import re
 import threading
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from dataclasses import asdict
@@ -53,6 +54,22 @@ DEFAULT_EDIT_DISTANCE = 2
 DEFAULT_FUZZY_SEARCH = False
 
 WORKSPACE_PREFIX = "/workspace/"
+
+
+@contextmanager
+def _scoped_env_var(key: str, value: Optional[str]):
+    """Temporarily set *key* in os.environ and restore its previous state on exit."""
+    had_var = key in os.environ
+    previous = os.environ.get(key)
+    if value:
+        os.environ[key] = value
+    try:
+        yield
+    finally:
+        if had_var:
+            os.environ[key] = previous  # type: ignore[assignment]
+        else:
+            os.environ.pop(key, None)
 
 
 def _teardown_db_manager(db_manager) -> None:
@@ -254,6 +271,30 @@ class MCPServer:
     - The main JSON-RPC communication loop for interacting with an AI assistant.
     """
 
+    def _resolve_default_db_type(self) -> str:
+        """Resolve the global/default backend without leaking project or prior switch overrides."""
+        runtime_db = os.getenv("CGC_RUNTIME_DB_TYPE")
+        if runtime_db:
+            return runtime_db
+        with _scoped_env_var("CGC_IGNORE_PROJECT_ENV", "1"):
+            return load_config().get("DEFAULT_DATABASE", default_database())
+
+    def _resolve_local_db_type(self, cgc_dir: Path) -> str:
+        """Read the backend pinned in *cgc_dir*/config.yaml, or fall back to the default backend."""
+        local_yaml = cgc_dir / "config.yaml"
+        if local_yaml.exists():
+            try:
+                import yaml
+                with open(local_yaml, encoding="utf-8") as f:
+                    raw = yaml.safe_load(f) or {}
+                if isinstance(raw, dict):
+                    configured = raw.get("database")
+                    if isinstance(configured, str) and configured.strip():
+                        return configured.strip()
+            except Exception:
+                pass
+        return self._resolve_default_db_type()
+
     def __init__(self, loop=None, cwd: Path | None = None):
         """
         Initializes the MCP server and its components. 
@@ -276,11 +317,10 @@ class MCPServer:
             ctx = resolve_context(cwd=self.cwd)
             self.resolved_context = ctx
 
-            if ctx.database and not os.environ.get('CGC_RUNTIME_DB_TYPE'):
-                os.environ['CGC_RUNTIME_DB_TYPE'] = ctx.database
-
-            self.db_manager = get_database_manager(db_path=ctx.db_path)
-            self.db_manager.get_driver()
+            target_db = None if os.environ.get("CGC_RUNTIME_DB_TYPE") else ctx.database
+            with _scoped_env_var("CGC_RUNTIME_DB_TYPE", target_db):
+                self.db_manager = get_database_manager(db_path=ctx.db_path)
+                self.db_manager.get_driver()
 
             if not ctx.is_local:
                 try:
@@ -673,111 +713,59 @@ class MCPServer:
         if not raw_path:
             return {"error": "context_path is required."}
 
-        # --- Special case: switch back to the global context ---
-        if raw_path == "global":
-            blocked = self._active_jobs_block_context_switch()
-            if blocked:
-                return blocked
-            try:
-                if self._gateway_owner is not None:
-                    self._gateway_owner.invalidate()
-                watcher_was_running = self._stop_current_watcher()
-                try:
-                    _teardown_db_manager(self.db_manager)
-                except Exception as exc:
-                    warning_logger(f"Failed to tear down old DB manager during context switch: {exc}")
+        is_global = raw_path == "global"
+        cgc_dir: Optional[Path] = None
+        if not is_global:
+            from .utils.path_sandbox import is_path_allowed
 
-                # Resolve global DB path directly — do NOT use resolve_context()
-                # because that checks CWD for local .codegraphcontext/ and may
-                # return per-repo instead of global.
-                db = os.getenv("CGC_RUNTIME_DB_TYPE") or load_config().get("DEFAULT_DATABASE", default_database())
-                global_db_path = _default_global_db_path(db)
-                new_manager = get_database_manager(db_path=global_db_path)
-                new_manager.get_driver()
-
-                self.db_manager = new_manager
-                self.resolved_context = type(self.resolved_context)(
-                    mode="global",
-                    context_name="",
-                    database=db,
-                    db_path=global_db_path,
-                    cgcignore_path=str(CONFIG_DIR / "global" / ".cgcignore"),
-                    is_local=False,
-                )
-
-                # Rebuild dependent components
-                self.graph_builder = GraphBuilder(self.db_manager, self.job_manager, self.loop)
-                self.code_finder = CodeFinder(self.db_manager)
-                self.code_watcher = CodeWatcher(self.graph_builder, self.job_manager)
-                self._start_watcher_if(watcher_was_running)
-                self._context_note_pending = False
-
-                if self._gateway_owner is not None:
-                    self._gateway_owner.publish(self)
-
-                return {
-                    "status": "ok",
-                    "message": f"Switched back to global context at {global_db_path}.",
-                    "database": db,
-                    "db_path": global_db_path,
-                }
-            except Exception as e:
-                return {"error": f"Failed to switch to global context: {e}"}
-
-        # --- Normal path-based switch ---
-        from .utils.path_sandbox import is_path_allowed
-
-        target = Path(raw_path).resolve()
-        if not is_path_allowed(target):
-            return {"error": f"Context path '{target}' is outside allowed roots."}
-        # Accept either the repo dir or the .codegraphcontext dir directly
-        if target.name == ".codegraphcontext":
-            cgc_dir = target
-        else:
-            cgc_dir = target / ".codegraphcontext"
-
-        if not cgc_dir.exists() or not cgc_dir.is_dir():
-            return {"error": f"No .codegraphcontext directory found at {cgc_dir}."}
+            target = Path(raw_path).resolve()
+            if not is_path_allowed(target):
+                return {"error": f"Context path '{target}' is outside allowed roots."}
+            # Accept either the repo dir or the .codegraphcontext dir directly
+            cgc_dir = target if target.name == ".codegraphcontext" else target / ".codegraphcontext"
+            if not cgc_dir.exists() or not cgc_dir.is_dir():
+                return {"error": f"No .codegraphcontext directory found at {cgc_dir}."}
 
         blocked = self._active_jobs_block_context_switch()
         if blocked:
             return blocked
 
-        local_db = "falkordb"
-        local_yaml = cgc_dir / "config.yaml"
-        if local_yaml.exists():
-            try:
-                import yaml
-                with open(local_yaml) as f:
-                    raw = yaml.safe_load(f) or {}
-                local_db = raw.get("database", "falkordb")
-            except Exception:
-                pass
-
-        new_db_path = str(cgc_dir / "db" / local_db)
-
         try:
+            if cgc_dir is None:
+                # Resolve global DB path directly instead of resolve_context(),
+                # which checks CWD for local .codegraphcontext/ directories.
+                target_db = self._resolve_default_db_type()
+                target_db_path = _default_global_db_path(target_db)
+                target_mode = "global"
+                cgcignore_path = str(CONFIG_DIR / "global" / ".cgcignore")
+                message = f"Switched back to global context at {target_db_path}."
+            else:
+                target_db = self._resolve_local_db_type(cgc_dir)
+                target_db_path = str(cgc_dir / "db" / target_db)
+                target_mode = "per-repo"
+                cgcignore_path = str(cgc_dir / ".cgcignore")
+                message = f"Switched to context at {cgc_dir}."
+
             if self._gateway_owner is not None:
                 self._gateway_owner.invalidate()
             watcher_was_running = self._stop_current_watcher()
-            # Tear down old connection
             try:
                 _teardown_db_manager(self.db_manager)
             except Exception as exc:
                 warning_logger(f"Failed to tear down old DB manager during context switch: {exc}")
 
-            os.environ['CGC_RUNTIME_DB_TYPE'] = local_db
-            new_manager = get_database_manager(db_path=new_db_path)
-            new_manager.get_driver()
+            with _scoped_env_var("CGC_RUNTIME_DB_TYPE", target_db):
+                new_manager = get_database_manager(db_path=target_db_path)
+                new_manager.get_driver()
 
             self.db_manager = new_manager
             self.resolved_context = type(self.resolved_context)(
-                mode="per-repo",
+                mode=target_mode,
                 context_name="",
-                database=local_db,
-                db_path=new_db_path,
-                cgcignore_path=str(cgc_dir / ".cgcignore"),
-                is_local=True,
+                database=target_db,
+                db_path=target_db_path,
+                cgcignore_path=cgcignore_path,
+                is_local=cgc_dir is not None,
             )
 
             # Rebuild dependent components with the new DB manager
@@ -786,7 +774,7 @@ class MCPServer:
             self.code_watcher = CodeWatcher(self.graph_builder, self.job_manager)
             self._start_watcher_if(watcher_was_running)
 
-            if should_save:
+            if cgc_dir is not None and should_save:
                 save_workspace_mapping(self.cwd, cgc_dir)
 
             self._context_note_pending = False
@@ -794,15 +782,18 @@ class MCPServer:
             if self._gateway_owner is not None:
                 self._gateway_owner.publish(self)
 
-            return {
+            response: Dict[str, Any] = {
                 "status": "ok",
-                "message": f"Switched to context at {cgc_dir}.",
-                "database": local_db,
-                "db_path": new_db_path,
-                "saved": should_save,
+                "message": message,
+                "database": target_db,
+                "db_path": target_db_path,
             }
+            if cgc_dir is not None:
+                response["saved"] = should_save
+            return response
         except Exception as e:
-            return {"error": f"Failed to switch context: {e}"}
+            prefix = "Failed to switch to global context" if is_global else "Failed to switch context"
+            return {"error": f"{prefix}: {e}"}
 
 
     async def handle_tool_call(self, tool_name: str, args: Dict[str, Any]) -> Dict[str, Any]:

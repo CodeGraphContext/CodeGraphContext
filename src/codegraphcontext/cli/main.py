@@ -17,6 +17,8 @@ from rich.table import Table
 from rich import box
 from typing import Optional
 import asyncio
+from contextlib import contextmanager
+from contextvars import ContextVar
 import logging
 import json
 import os
@@ -144,7 +146,8 @@ def mcp_start():
     This is used by IDE integrations (VS Code, Cursor, Zed, etc.).
     """
     console.print("[bold green]Starting CodeGraphContext Server...[/bold green]")
-    _load_credentials()
+    with _preserve_global_default_database():
+        _load_credentials()
 
     server = None
     loop = asyncio.new_event_loop()
@@ -319,6 +322,21 @@ def context_default(
 # CREDENTIALS LOADING PRECEDENCE
 # ============================================================================
 
+_PRESERVE_GLOBAL_DEFAULT_DB: ContextVar[bool] = ContextVar(
+    "_preserve_global_default_db", default=False
+)
+
+
+@contextmanager
+def _preserve_global_default_database():
+    """Keep long-lived servers from leaking project/context DEFAULT_DATABASE globally."""
+    token = _PRESERVE_GLOBAL_DEFAULT_DB.set(True)
+    try:
+        yield
+    finally:
+        _PRESERVE_GLOBAL_DEFAULT_DB.reset(token)
+
+
 def _load_credentials(cli_context_flag: Optional[str] = None):
     """
     Loads configuration and credentials from various sources into environment variables.
@@ -391,6 +409,15 @@ def _load_credentials(cli_context_flag: Optional[str] = None):
         except Exception as e:
             console.print(f"[yellow]Warning: Could not load global .env: {escape(str(e))}[/yellow]")
     
+    # Snapshot DEFAULT_DATABASE from caller env / global .env / mcp.json before
+    # project-local .env or resolved context overrides are applied.
+    non_project_default_db = runtime_env.get("DEFAULT_DATABASE")
+    if non_project_default_db is None:
+        for src_vals in config_sources:
+            val = src_vals.get("DEFAULT_DATABASE")
+            if val is not None:
+                non_project_default_db = str(val)
+
     # 2. Local project .env (only when cwd is under HOME, or CGC_LOAD_PROJECT_ENV=1)
     if config_manager.should_apply_project_dotenv():
         try:
@@ -554,6 +581,12 @@ def _load_credentials(cli_context_flag: Optional[str] = None):
     # Persist selection metadata for downstream diagnostics and error messages.
     os.environ["CGC_SELECTED_DATABASE"] = default_db
     os.environ["CGC_DB_SELECTION_SOURCE"] = db_source
+
+    if _PRESERVE_GLOBAL_DEFAULT_DB.get():
+        if non_project_default_db is None:
+            os.environ.pop("DEFAULT_DATABASE", None)
+        else:
+            os.environ["DEFAULT_DATABASE"] = non_project_default_db
 
 
 
@@ -1364,7 +1397,8 @@ def api_start(
     """
     import uvicorn
     console.print(f"[bold green]Starting CGC Gateway on {host}:{port}...[/bold green]")
-    _load_credentials()
+    with _preserve_global_default_database():
+        _load_credentials()
     if reload:
         # A reload supervisor is not the serving database owner. Until its
         # child endpoint can be established, retain ordinary direct CLI access.
