@@ -494,6 +494,7 @@ def _kind_buckets(Kind) -> Dict[int, str]:
     return {
         Kind.Function: "functions", Kind.Method: "functions",
         Kind.StaticMethod: "functions", Kind.Constructor: "functions",
+        Kind.AbstractMethod: "functions",
         Kind.Class: "classes", Kind.Delegate: "classes",
         Kind.Interface: "interfaces", Kind.Protocol: "interfaces",
         Kind.Enum: "enums", Kind.Struct: "structs", Kind.Trait: "traits",

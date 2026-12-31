@@ -158,3 +158,14 @@ def test_diamond_constructors_and_method_references_are_calls(tmp_path: Path) ->
 )
 def test_what_follows_a_name_decides_whether_it_is_called(rest: str, is_callable: bool, lang: str, expected: bool) -> None:
     assert ScipIndexParser._is_call(rest, is_callable, lang) is expected
+
+
+def test_an_interface_method_is_a_node_that_calls_can_reach(tmp_path: Path) -> None:
+    source = "interface A {\n  int size();\n  default int twice() { return size() * 2; }\n}\n"
+    fd = _parse(tmp_path, source, [
+        (P + "A#", Info.Interface, "interface A", "A", source.rstrip("\n")),
+        (P + "A#size().", Info.AbstractMethod, "int size()", "size", "int size();"),
+        (P + "A#twice().", Info.Method, "int twice()", "twice", "default int twice() { return size() * 2; }"),
+    ], [(P + "A#size().", "return size()", "size")])
+    assert [(f["name"], f["line_number"]) for f in fd["functions"]] == [("size", 2), ("twice", 3)]
+    assert _calls(fd) == [("twice", 3, "size", 3)]
