@@ -123,3 +123,38 @@ def test_a_method_of_an_anonymous_class_is_a_node_and_a_caller(tmp_path: Path) -
     ], [(P + "A#help().", "return help()", "help")])
     assert [(f["name"], f["line_number"]) for f in fd["functions"]] == [("help", 2), ("make", 3), ("size", 5)]
     assert _calls(fd) == [("size", 5, "help", 5)]
+
+
+def test_diamond_constructors_and_method_references_are_calls(tmp_path: Path) -> None:
+    source = (
+        "class A<T> {\n  A() { }\n  static int help() { return 1; }\n"
+        "  void run() {\n    new A<>();\n    new A<String>();\n    use(A::help);\n  }\n}\n"
+    )
+    init = P + "A#`<init>`()."
+    fd = _parse(tmp_path, source, [
+        (init, Info.Constructor, "  A() { }", "A", "A() { }"),
+        HELPER,
+        (P + "A#run().", Info.Method, "void run()", "run", source[source.index("void run"):source.rindex("\n}")]),
+    ], [(init, "new A<>", "A"), (init, "new A<String>", "A"), (P + "A#help().", "A::help", "help")])
+    assert _calls(fd) == [("run", 4, "<init>", 5), ("run", 4, "<init>", 6), ("run", 4, "help", 7)]
+
+
+@pytest.mark.parametrize(
+    "rest, is_callable, lang, expected",
+    [
+        ("(x)", True, "python", True),
+        ("(x)", False, "python", True),  # Foo(x) refers to the class
+        (", xs)", True, "python", False),  # map(f, xs)
+        ("<number>(x)", True, "typescript", True),
+        ("<Map<string, X>>(x)", True, "typescript", True),
+        ("::<u8>(x)", True, "rust", True),
+        ("::new)", True, "rust", False),
+        (" < n && m > (k)", True, "cpp", False),
+        ("<int> v;", False, "cpp", False),
+        ("<", True, "cpp", False),
+        ("", True, "cpp", False),
+        ("<> x;", False, "java", False),  # a type, not a constructor
+    ],
+)
+def test_what_follows_a_name_decides_whether_it_is_called(rest: str, is_callable: bool, lang: str, expected: bool) -> None:
+    assert ScipIndexParser._is_call(rest, is_callable, lang) is expected

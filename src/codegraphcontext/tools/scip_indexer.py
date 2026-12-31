@@ -739,9 +739,9 @@ class ScipIndexParser:
                         col_end = r[1] if len(r) > 1 else 0
                     src_line = source_lines[ref_line_idx] if ref_line_idx < len(source_lines) else ""
                     col_end = _str_index(src_line, col_end, position_encoding)
-                    char_after = src_line[col_end:col_end + 1] if col_end < len(src_line) else ""
-
-                    if char_after != "(": continue
+                    callee_kind = self._definition_kind(sym, callee_info, callee_info["line"], [])
+                    is_callable = kind_buckets.get(callee_kind) == "functions"
+                    if not self._is_call(src_line[col_end:], is_callable, file_data["lang"]): continue
 
                     caller = self._find_enclosing_definition((r[0], r[1]), callers)
                     edge = {
@@ -825,6 +825,29 @@ class ScipIndexParser:
                 name = param.strip().split(":")[0].split("=")[0].strip().lstrip("*")
                 if name: args.append(name)
         return args, return_type
+
+    @staticmethod
+    def _is_call(rest: str, is_callable: bool, lang: str) -> bool:
+        """Whether a reference followed by *rest* on its line calls the symbol."""
+        if rest.startswith("("):
+            return True
+        if not is_callable:
+            return False
+        if lang == "java":
+            # Java has no function values: what is not `f(` is `new Foo<>(`, `Foo::bar`
+            # or an enum constant, which calls its constructor.
+            return True
+        # Type arguments: `f<int>(x)`, Rust `f::<u8>(x)`. Elsewhere a bare name is a value.
+        rest = rest.removeprefix("::")
+        depth = 0
+        for i, ch in enumerate(rest):
+            if ch == "<":
+                depth += 1
+            elif ch == ">":
+                depth -= 1
+            if depth == 0:
+                return ch == ">" and rest[i + 1:i + 2] == "("
+        return False
 
     def _definition_kind(self, sym: str, defn: Dict[str, Any], line: int, source_lines: List[str]) -> int:
         """The kind the producer reports, or one inferred from the symbol and its source line."""
