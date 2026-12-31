@@ -36,12 +36,14 @@ JavaScript indexing notes:
   - Add @types/* packages as devDependencies for better type inference quality.
 """
 
+import importlib
 import json
 import os
 import shutil
 import subprocess
+from functools import lru_cache
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from ..utils.debug_log import error_logger, info_logger, warning_logger
 from ..utils.path_ignore import file_path_has_ignore_dir_segment
@@ -521,6 +523,19 @@ def name_from_symbol(symbol: str) -> str:
     return name
 
 
+@lru_cache(maxsize=None)
+def _language_hook(lang: str, name: str) -> Optional[Callable]:
+    """*name* from languages/<lang>.py, for rules that hold for that language only."""
+    module_name = f"{__package__}.languages.{lang}"
+    try:
+        module = importlib.import_module(module_name)
+    except ModuleNotFoundError as e:
+        if e.name != module_name:
+            raise
+        return None
+    return getattr(module, name, None)
+
+
 # Buckets whose nodes can be the caller of a CALLS edge. An enum has a node, but
 # the embedded CALLS table has no FROM Enum, so its calls count as file-level.
 _CALLER_BUCKETS = frozenset({"functions", "classes", "interfaces", "structs", "traits", "variables"})
@@ -832,23 +847,23 @@ class ScipIndexParser:
         """Whether a reference followed by *rest* on its line calls the symbol."""
         if rest.startswith("("):
             return True
-        if not is_callable:
-            return False
-        if lang == "java":
-            # Java has no function values: what is not `f(` is `new Foo<>(`, `Foo::bar`
-            # or an enum constant, which calls its constructor.
-            return True
-        # Type arguments: `f<int>(x)`, Rust `f::<u8>(x)`. Elsewhere a bare name is a value.
-        rest = rest.removeprefix("::")
+        # Type arguments: `f<int>(x)`, `new Box<T>(x)`, Rust `f::<u8>(x)`
+        type_args = rest.removeprefix("::")
         depth = 0
-        for i, ch in enumerate(rest):
+        for i, ch in enumerate(type_args):
             if ch == "<":
                 depth += 1
             elif ch == ">":
                 depth -= 1
             if depth == 0:
-                return ch == ">" and rest[i + 1:i + 2] == "("
-        return False
+                if ch == ">" and type_args[i + 1:i + 2] == "(":
+                    return True
+                break
+        if not is_callable:
+            return False
+        # A bare name is a value, unless the language says otherwise.
+        hook = _language_hook(lang, "is_call_reference")
+        return hook is not None and hook(rest)
 
     def _definition_kind(self, sym: str, defn: Dict[str, Any], line: int, source_lines: List[str]) -> int:
         """The kind the producer reports, or one inferred from the symbol and its source line."""
