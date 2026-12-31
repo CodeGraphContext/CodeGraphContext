@@ -6,6 +6,7 @@ from codegraphcontext.utils.tree_sitter_manager import execute_query
 from .js_dynamic_imports import extract_dynamic_import_call, extract_dynamic_import_record
 from .js_reexports import extract_reexports
 from .js_module_scope import module_scope_names
+from .js_scip import SCIP_OMITS_FUNCTIONS, scip_function_name  # noqa: F401 - read by the SCIP importer
 
 TS_QUERIES = {
     "functions": """
