@@ -21,6 +21,7 @@ from .python_import_targets import (
     _repo_relative_posix,
     _resolved_posix,
 )
+from .python_receiver_types import NO_SUCH_MEMBER, Member, PythonReceiverTypes
 
 
 def import_path_in_candidate(import_name: str, candidate_path: str, repo_root: Optional[str] = None) -> bool:
@@ -149,6 +150,7 @@ def resolve_function_call(
     diagnostics: Optional[List[Dict[str, Any]]] = None,
     repo_root: Optional[str] = None,
     python_import_target: Any = None,
+    python_member: Optional[Member] = None,
 ) -> Optional[Dict[str, Any]]:
     """Resolve a single function call to its target. Returns call params dict or None if skipped.
 
@@ -160,10 +162,13 @@ def resolve_function_call(
     in scope, what that import names (``_python_import_call_target``): a ``Found``
     function or class is the target; anything else (the in-repository module
     defines no such name, or several) makes no edge rather than a namesake.
+
+    *python_member*: the method a Python ``receiver.method()`` call reaches, when the
+    receiver's type is known (``python_receiver_types``).
     """
     caller_lang = detect_lang_from_path(caller_file_path)
     called_name = call["name"]
-    if called_name in __builtins__:
+    if called_name in __builtins__ and python_member is None:
         return None
 
     resolved_called_name = called_name
@@ -257,7 +262,13 @@ def resolve_function_call(
             **details,
         })
 
-    if python_import_target is not None:
+    if python_member is not None:
+        resolved_path = python_member.path
+        resolved_called_name = python_member.name
+        resolved_called_line_number = python_member.line
+        resolved_called_context = python_member.owner
+        resolution_tier = python_member.tier
+    elif python_import_target is not None:
         if isinstance(python_import_target, Found) and python_import_target.label in ("Function", "Class"):
             resolved_path = python_import_target.path
             resolved_called_name = python_import_target.name
@@ -2354,6 +2365,7 @@ def build_function_call_groups(
     # Python from-import bindings resolve through the imported module's file; built
     # on the first Python file, over every file of the run.
     py_targets: Optional[PythonImportTargets] = None
+    py_receivers: Optional[PythonReceiverTypes] = None
 
     for idx, file_data in enumerate(all_file_data):
         caller_file_path = _resolved_posix(file_data["path"])
@@ -2930,6 +2942,26 @@ def build_function_call_groups(
                     **call_to_resolve,
                     "enclosing_class": class_context[0],
                 }
+            python_member = None
+            if caller_lang == "python" and call.get("receiver"):
+                if py_targets is None:
+                    py_targets = PythonImportTargets(all_file_data)
+                if py_receivers is None:
+                    py_receivers = PythonReceiverTypes(all_file_data, py_targets)
+                python_member = py_receivers.member_target(file_data, call)
+                if python_member is NO_SUCH_MEMBER:
+                    # The receiver's class is known and has no such method: a same-named
+                    # function elsewhere is not what this calls.
+                    if diagnostics is not None:
+                        diagnostics.append({
+                            "reason": "python_member_not_found",
+                            "caller_name": (call.get("context") or (None,))[0],
+                            "caller_file_path": caller_file_path,
+                            "line_number": call.get("line_number"),
+                            "full_call_name": call.get("full_name"),
+                            "call_kind": call.get("call_kind", "call"),
+                        })
+                    continue
             enclosing_fn = enclosing_function_for_call(call_to_resolve)
             if enclosing_fn and not call_to_resolve.get("enclosing_class"):
                 fn_class_context = enclosing_fn.get("class_context")
@@ -2946,7 +2978,7 @@ def build_function_call_groups(
             if enclosing_fn:
                 param_names = enclosing_fn.get("args") or enclosing_fn.get("parameters") or []
                 called_name = call_to_resolve.get("name")
-                if called_name and called_name in param_names:
+                if called_name and called_name in param_names and python_member is None:
                     if not _calls_the_name_itself(call_to_resolve.get("full_name"), called_name):
                         # `Math.min(…)` inside `function clamp(value, min, max)`, or
                         # `obj.message()` inside `function send(message)`: a member call
@@ -3240,6 +3272,7 @@ def build_function_call_groups(
                 diagnostics=diagnostics,
                 repo_root=file_data.get("repo_path"),
                 python_import_target=python_import_target,
+                python_member=python_member,
             )
             if not resolved:
                 continue
