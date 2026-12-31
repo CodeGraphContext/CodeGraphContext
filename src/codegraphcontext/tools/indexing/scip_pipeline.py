@@ -14,6 +14,7 @@ from ...core.cgcignore import build_ignore_spec
 from ...core.jobs import JobManager, JobStatus
 from ...utils.debug_log import debug_log, error_logger, info_logger, warning_logger
 from ...utils.path_ignore import IndexPathFilter, file_path_has_ignore_dir_segment
+from ..scip_indexer import name_from_symbol
 from .constants import DEFAULT_IGNORE_PATTERNS
 from .persistence.writer import GraphWriter
 from .pre_scan import pre_scan_for_imports
@@ -22,16 +23,6 @@ from .phase_timings import PhaseTimings, recording
 from .pipeline import index_timing_fields, publish_index_summary
 from .resolution.calls import build_function_call_groups
 from .resolution.inheritance import build_inheritance_and_csharp_files
-
-
-def name_from_symbol(symbol: str) -> str:
-    import re
-
-    s = symbol.rstrip(".#")
-    s = re.sub(r"\(\)\.?$", "", s)
-    parts = re.split(r"[/#]", s)
-    last = parts[-1] if parts else symbol
-    return last or symbol
 
 
 async def run_scip_index_async(

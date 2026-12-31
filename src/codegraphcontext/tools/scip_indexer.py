@@ -501,6 +501,25 @@ def _kind_buckets(Kind) -> Dict[int, str]:
     }
 
 
+def name_from_symbol(symbol: str) -> str:
+    """Name of the node a SCIP symbol stands for. Nodes and CALLS endpoints must both use this."""
+    import re
+    # scip-clang appends a hash in parentheses to disambiguate overloads / template args
+    s = re.sub(r"\([0-9a-fA-F]{4,}\)\.?$", "", symbol)
+    # Strip parameter descriptors: .($param), .($p1).($p2), etc.
+    s = re.sub(r"\.\(\$?[^)]*\)", "", s)
+    s = s.rstrip(".#")
+    # Remove function/method call markers: () and the overload marker (+N)
+    s = re.sub(r"\((?:\+\d+)?\)\.?$", "", s)
+    parts = re.split(r"[/#]", s)
+    name = parts[-1] if parts else symbol
+    name = re.sub(r"^`([^`]+)`$", r"\1", name)
+    # Handle space-separated package descriptors (PHP: "project 1.0.0 Animal")
+    if " " in name:
+        name = name.rsplit(" ", 1)[-1]
+    return name
+
+
 def _document_position_encoding(doc, tool_name: str) -> int:
     from . import scip_pb2
 
@@ -773,21 +792,7 @@ class ScipIndexParser:
         return re.search(r"\((?:\+\d+)?\)\.$", sym) is not None
 
     def _name_from_symbol(self, symbol: str) -> str:
-        import re
-        # scip-clang appends a hash in parentheses to disambiguate overloads / template args
-        s = re.sub(r"\([0-9a-fA-F]{4,}\)\.?$", "", symbol)
-        # Strip parameter descriptors: .($param), .($p1).($p2), etc.
-        s = re.sub(r"\.\(\$?[^)]*\)", "", s)
-        s = s.rstrip(".#")
-        # Remove function/method call markers: () and the scip-dotnet overload marker (+N)
-        s = re.sub(r"\((?:\+\d+)?\)\.?$", "", s)
-        parts = re.split(r"[/#]", s)
-        name = parts[-1] if parts else symbol
-        name = re.sub(r"^`([^`]+)`$", r"\1", name)
-        # Handle space-separated package descriptors (PHP: "project 1.0.0 Animal")
-        if " " in name:
-            name = name.rsplit(" ", 1)[-1]
-        return name
+        return name_from_symbol(symbol)
 
     def _infer_cxx_zero_kind(self, sym: str, line: int, source_lines: List[str]) -> int:
         """Infer SCIP SymbolKind when indexer reports 0 (scip-clang). Returns SCIP kind int."""
