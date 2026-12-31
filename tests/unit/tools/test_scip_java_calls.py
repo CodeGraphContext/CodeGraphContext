@@ -151,6 +151,7 @@ def test_diamond_constructors_and_method_references_are_calls(tmp_path: Path) ->
         ("::new)", True, "rust", False),
         (" < n && m > (k)", True, "cpp", False),
         ("<int> v;", False, "cpp", False),
+        ("<T>(x)", False, "typescript", True),  # new Box<T>(x)
         ("<", True, "cpp", False),
         ("", True, "cpp", False),
         ("<> x;", False, "java", False),  # a type, not a constructor
@@ -169,3 +170,34 @@ def test_an_interface_method_is_a_node_that_calls_can_reach(tmp_path: Path) -> N
     ], [(P + "A#size().", "return size()", "size")])
     assert [(f["name"], f["line_number"]) for f in fd["functions"]] == [("size", 2), ("twice", 3)]
     assert _calls(fd) == [("twice", 3, "size", 3)]
+
+
+def test_call_sites_tell_repository_external_and_unknown_calls_apart(tmp_path: Path) -> None:
+    source = (
+        "class A {\n  static int help() { return 1; }\n  void run(Runnable f) {\n    help();\n    of();\n"
+        "    lost();\n    f();\n    new R() { };\n    new Box<String>();\n  }\n}\ninterface R { }\nclass Box<T> { }\n"
+    )
+    fd = _parse(tmp_path, source, [
+        HELPER,
+        (P + "A#run().", Info.Method, "void run(", "run", source[source.index("void run"):source.index("\n}\n")]),
+        (P + "A#run().(f)", Info.Parameter, "Runnable f", "f", None),
+        (P + "R#", Info.Interface, "interface R", "R", None),
+        (P + "Box#", Info.Class, "class Box", "Box", None),
+    ], [
+        (P + "A#help().", "    help()", "help"),
+        ("scip-java maven jdk 21 java/util/List#of().", " of()", "of"),
+        (P + "Gone#lost().", "lost()", "lost"),
+        (P + "A#run().(f)", " f()", "f"),
+        (P + "R#", "new R()", "R"),
+        (P + "Box#", "new Box<", "Box"),
+    ])
+    sites = {name: [t if isinstance(t, str) else t["callee_name"] for t in targets]
+             for (_, name), targets in fd["call_sites_scip"].items()}
+    assert sites == {
+        "help": ["help"], "of": ["outside"],
+        "lost": ["unknown"],  # of this repository, but in a file the index left out
+        "f": ["unknown"],  # whatever the caller passed
+        "R": ["outside"],  # an interface has no constructor
+        "Box": ["Box"],
+    }
+    assert _calls(fd) == [("run", 3, "help", 4), ("run", 3, "Box", 9)]

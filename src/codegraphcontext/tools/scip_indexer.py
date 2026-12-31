@@ -523,6 +523,13 @@ def name_from_symbol(symbol: str) -> str:
     return name
 
 
+def symbol_package(symbol: str) -> str:
+    """`<scheme> <manager> <package> <version>` of a SCIP symbol; a space inside a field is doubled."""
+    import re
+    match = re.match(r"(?:(?:[^ ]|  )*(?: |$)){4}", symbol)
+    return match.group() if match else ""
+
+
 @lru_cache(maxsize=None)
 def _language_hook(lang: str, name: str) -> Optional[Callable]:
     """*name* from languages/<lang>.py, for rules that hold for that language only."""
@@ -535,6 +542,10 @@ def _language_hook(lang: str, name: str) -> Optional[Callable]:
         return None
     return getattr(module, name, None)
 
+
+# What a call site refers to when no CALLS edge comes from it.
+CALLS_OUTSIDE = "outside"  # nothing in this repository
+CALLS_UNKNOWN = "unknown"  # the index does not tell
 
 # Buckets whose nodes can be the caller of a CALLS edge. An enum has a node, but
 # the embedded CALLS table has no FROM Enum, so its calls count as file-level.
@@ -689,6 +700,8 @@ class ScipIndexParser:
             ):
                 info["bases"] = list(set(info.get("bases", []) + list(rust_impls[name])))
 
+        own_packages = {symbol_package(sym) for sym in symbol_def_table if sym != "rust_impls"}
+
         for doc in index.documents:
             rel_path = doc.relative_path
             resolved = (project_path / rel_path).resolve()
@@ -703,8 +716,10 @@ class ScipIndexParser:
                 "functions": [], "classes": [], "variables": [], "imports": [],
                 "function_calls_scip": [], "module_level_calls_scip": [],
                 "path": abs_path, "lang": self._lang_from_path(rel_path),
-                "is_dependency": False,
+                "is_dependency": False, "call_path_scip": call_path,
             }
+            # (line, name as written) -> [(column, edge or CALLS_*)], one per call the index knows
+            call_sites: Dict[Tuple[int, str], List[Tuple[int, Any]]] = {}
 
             # `local N` ids are only unique per document, so the methods of anonymous
             # classes and nested functions are looked up here, not in symbol_def_table.
@@ -745,7 +760,7 @@ class ScipIndexParser:
 
                 else: # Reference
                     callee_info = local_callables.get(sym) or symbol_def_table.get(sym)
-                    if callee_info is None or not r: continue
+                    if not r: continue
                     ref_line_idx = r[0]
                     if len(r) == 4:
                         col_end = r[3]
@@ -755,9 +770,26 @@ class ScipIndexParser:
                         col_end = r[1] if len(r) > 1 else 0
                     src_line = source_lines[ref_line_idx] if ref_line_idx < len(source_lines) else ""
                     col_end = _str_index(src_line, col_end, position_encoding)
-                    callee_kind = self._definition_kind(sym, callee_info, callee_info["line"], [])
-                    is_callable = kind_buckets.get(callee_kind) == "functions"
-                    if not self._is_call(src_line[col_end:], is_callable, file_data["lang"]): continue
+                    callee_kind = self._definition_kind(sym, callee_info or {}, 0, [])
+                    callee_bucket = kind_buckets.get(callee_kind)
+                    if not self._is_call(src_line[col_end:], callee_bucket == "functions", file_data["lang"]): continue
+
+                    written_name = src_line[_str_index(src_line, r[1], position_encoding):col_end]
+                    site = call_sites.setdefault((line, written_name), [])
+                    if sym.endswith((")", "]")):
+                        # A parameter or type parameter: what it calls is up to the caller.
+                        site.append((r[1], CALLS_UNKNOWN))
+                        continue
+                    if callee_info is None:
+                        # Not defined in the index. In a package of its own, it may still be ours:
+                        # a constructor nobody wrote, or a file the index left out.
+                        outside = not sym.startswith("local ") and symbol_package(sym) not in own_packages
+                        site.append((r[1], CALLS_OUTSIDE if outside else CALLS_UNKNOWN))
+                        continue
+                    if callee_bucket in ("interfaces", "traits"):
+                        # No constructor to call: `new Reader() {…}`, `@Test(…)`, Go's `Reader(x)`.
+                        site.append((r[1], CALLS_OUTSIDE))
+                        continue
 
                     caller = self._find_enclosing_definition((r[0], r[1]), callers)
                     edge = {
@@ -766,7 +798,9 @@ class ScipIndexParser:
                         "callee_line": callee_info["line"],
                         "callee_name": callee_info.get("name") or self._name_from_symbol(sym),
                         "callee_kind": callee_info.get("kind", 0), "ref_line": line, "caller_file": call_path,
+                        "written_name": written_name,
                     }
+                    site.append((r[1], edge))
 
                     if caller:
                         edge.update({"caller_symbol": caller["symbol"], "caller_name": caller["name"], "caller_line": caller["line"]})
@@ -775,6 +809,10 @@ class ScipIndexParser:
                         edge.update({"caller_symbol": None, "caller_line": 0})
                         file_data["module_level_calls_scip"].append(edge)
 
+            file_data["call_sites_scip"] = {
+                site: [target for _, target in sorted(targets, key=lambda t: t[0])]
+                for site, targets in call_sites.items()
+            }
             files_data[abs_path] = file_data
 
         return {"files": files_data, "symbol_table": symbol_def_table}

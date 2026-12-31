@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import time
 from datetime import datetime, timezone
@@ -1877,11 +1878,14 @@ class GraphWriter:
 
     def write_scip_call_edges(
         self, files_data: Dict[str, Any], name_from_symbol: Callable[[str], str]
-    ) -> None:
+    ) -> Dict[Tuple[str, int, str], List[Tuple[str, str, int]]]:
         """Write the CALLS edges ScipIndexParser found, one batched query per label pair.
 
         The nodes were written from *files_data*, so it tells which (label, line) an
         endpoint has. An edge whose caller or callee has no node there is skipped.
+
+        Returns the callees (file, name, line) written per call site: caller file, line
+        and the callee's name as it is written there.
         """
         batch_size = 1000
         backend = get_backend_type(self.driver, self._db_manager)
@@ -1910,9 +1914,9 @@ class GraphWriter:
                 if label != excluded_label and (not line or node_line == line)
             ]
 
-        # Rows are dict keys: two calls of one callee on one line are one edge, and
-        # a batched MERGE can write a repeated row twice.
-        groups: Dict[Tuple[str, str], Dict[Tuple, None]] = {}
+        # Rows are dict keys: the same call twice on one line is one edge, and a
+        # batched MERGE can write a repeated row twice.
+        groups: Dict[Tuple[str, str], Dict[Tuple, Tuple[List[str], str]]] = {}
         skipped = 0
         for file_data in files_data.values():
             for edge in [*file_data.get("function_calls_scip", []), *file_data.get("module_level_calls_scip", [])]:
@@ -1926,21 +1930,26 @@ class GraphWriter:
                 callees = _endpoints(callee_file, edge["callee_name"], edge.get("callee_line"), "Variable")
                 if not callers or not callees:
                     skipped += 1
+                args = edge.get("args") or []
+                call_name = edge.get("full_call_name") or edge.get("written_name") or edge["callee_name"]
                 for caller_label, caller_line in callers:
                     for callee_label, callee_line in callees:
                         groups.setdefault((caller_label, callee_label), {})[(
                             caller_name, caller_file, caller_line,
                             edge["callee_name"], callee_file, callee_line, edge["ref_line"],
-                        )] = None
+                            call_name, json.dumps(args),
+                        )] = (args, edge.get("written_name") or edge["callee_name"])
         if skipped:
             debug_log(f"[CALLS] {skipped} SCIP call(s) skipped: the caller or callee has no node")
 
         columns = (
             "caller_name", "caller_file", "caller_line", "callee_name", "callee_file", "callee_line", "ref_line",
+            "full_call_name", "args_key",
         )
 
         def _work(session):
-            for (caller_label, callee_label), keys in groups.items():
+            written: Dict[Tuple[str, int, str], List[Tuple[str, str, int]]] = {}
+            for (caller_label, callee_label), calls in groups.items():
                 caller_key = "path: row.caller_file"
                 if caller_label != "File":
                     caller_key += ", name: row.caller_name, line_number: row.caller_line"
@@ -1948,20 +1957,28 @@ class GraphWriter:
                     UNWIND $batch AS row
                     MATCH (caller:{_cypher_label(caller_label, backend)} {{{caller_key}}})
                     MATCH (callee:{_cypher_label(callee_label, backend)} {{name: row.callee_name, path: row.callee_file, line_number: row.callee_line}})
-                    MERGE (caller)-[:CALLS {{line_number: row.ref_line, source: 'scip'}}]->(callee)
+                    MERGE (caller)-[call:CALLS {{line_number: row.ref_line, full_call_name: row.full_call_name, args_key: row.args_key}}]->(callee)
+                    SET call.source = 'scip'
+                    SET call.args = row.args
+                    SET call.confidence = 1.0
+                    SET call.confidence_label = 'EXTRACTED'
                 """
-                rows = [dict(zip(columns, key)) for key in keys]
-                for i in range(0, len(rows), batch_size):
-                    batch = rows[i : i + batch_size]
+                items = list(calls.items())
+                for i in range(0, len(items), batch_size):
+                    batch = items[i : i + batch_size]
                     try:
-                        session.run(query, batch=batch)
+                        session.run(query, batch=[{**dict(zip(columns, key)), "args": args} for key, (args, _) in batch])
                     except Exception as e:
                         if _is_binder_exception(e):
                             debug_log(f"No CALLS from {caller_label} to {callee_label} in this backend: {e}")
                             break
                         warning_logger(f"Failed to write {len(batch)} SCIP call edges: {e}")
+                        continue
+                    for (_, caller_file, _, name, callee_file, line, ref_line, _, _), (_, written_name) in batch:
+                        written.setdefault((caller_file, ref_line, written_name), []).append((callee_file, name, line))
+            return written
 
-        execute_write_operation(self.driver, backend, _work)
+        return execute_write_operation(self.driver, backend, _work)
 
     def delete_file_from_graph(self, path: str) -> None:
         file_path_str = _normalize_path(path)

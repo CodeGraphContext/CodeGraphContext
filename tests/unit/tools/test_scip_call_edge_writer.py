@@ -113,3 +113,33 @@ def test_a_failing_batch_does_not_abort_the_index(tmp_path: Path, message: str) 
     path = str(tmp_path / "A.java")
     files = _file(path, [_edge(path, "set", 5, 4)], functions=[_node("run", 3), _node("set", 5)])
     assert len(_write(files, RuntimeError(message))) == 1
+
+
+def test_the_written_callees_are_returned_per_call_site() -> None:
+    files = _file("/r/A.java", [
+        _edge("/r/A.java", "set", 5, 10, written_name="set"), _edge("/r/A.java", "set", 7, 10, written_name="set"),
+        _edge("/r/A.java", "<init>", 2, 11, written_name="A"), _edge("/r/A.java", "gone", 99, 12, written_name="gone"),
+    ], functions=[_node("run", 3), _node("set", 5), _node("set", 7), _node("<init>", 2)])
+    assert GraphWriter(_Driver()).write_scip_call_edges(files, name_from_symbol) == {
+        ("/r/A.java", 10, "set"): [("/r/A.java", "set", 5), ("/r/A.java", "set", 7)],
+        ("/r/A.java", 11, "A"): [("/r/A.java", "<init>", 2)],
+    }
+
+
+def test_edges_of_a_failed_batch_are_not_returned() -> None:
+    files = _file("/r/A.java", [_edge("/r/A.java", "set", 5, 10)], functions=[_node("run", 3), _node("set", 5)])
+    driver = _Driver()
+    driver.session_obj.error = RuntimeError("connection lost")
+    assert GraphWriter(driver).write_scip_call_edges(files, name_from_symbol) == {}
+    assert len(driver.session_obj.calls) == 1
+
+
+def test_two_calls_of_one_callee_on_a_line_stay_apart_by_their_text() -> None:
+    files = _file("/r/A.java", [
+        _edge("/r/A.java", "set", 5, 10, full_call_name="a.set", args=["1"]),
+        _edge("/r/A.java", "set", 5, 10, full_call_name="b.set", args=["2"]),
+    ], functions=[_node("run", 3), _node("set", 5)])
+    (_, params), = _write(files)
+    assert [(r["full_call_name"], r["args"], r["args_key"]) for r in params["batch"]] == [
+        ("a.set", ["1"], '["1"]'), ("b.set", ["2"], '["2"]'),
+    ]
