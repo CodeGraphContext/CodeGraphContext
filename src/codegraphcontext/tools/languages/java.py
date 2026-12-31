@@ -4,6 +4,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import re
 from codegraphcontext.utils.debug_log import debug_log, info_logger, error_logger, warning_logger
 from codegraphcontext.utils.tree_sitter_manager import execute_query
+from .java_scopes import CALLS, call_id, collect_scopes
 
 # Spring stereotype annotations → canonical label written to the graph (#887)
 _SPRING_CLASS_STEREOTYPES: Dict[str, str] = {
@@ -260,6 +261,7 @@ class JavaTreeSitterParser:
                 "variables": parsed_variables,
                 "imports": parsed_imports,
                 "function_calls": parsed_calls,
+                "java_scopes": collect_scopes(tree.root_node, package_name),
                 "spring_injections": spring_injections,
                 "spring_bean_provisions": spring_bean_provisions,
                 "orm_mappings": orm_mappings,
@@ -1024,6 +1026,7 @@ class JavaTreeSitterParser:
                             "full_import_name": import_path,
                             "line_number": node.start_point[0] + 1,
                             "alias": None,
+                            "is_static": re.match(r'import\s+static\s', import_text) is not None,
                             "context": (None, None),
                             "lang": self.language_name,
                             "is_dependency": False,
@@ -1114,6 +1117,8 @@ class JavaTreeSitterParser:
                         "lang": self.language_name,
                         "is_dependency": False,
                     }
+                    if call_node.type in CALLS:
+                        call_data["java_call"] = call_id(call_node)
                     calls.append(call_data)
                 except Exception as e:
                     error_logger(f"Error parsing call: {e}")

@@ -10,6 +10,7 @@ from ....cli.config_manager import get_config_value
 from ...type_utils import strip_type_modifiers
 from ...languages.js_reexports import binding_imports
 from ....utils.debug_log import info_logger
+from .java_targets import JavaTargets
 from .js_runtime_globals import JS_RUNTIME_GLOBALS, js_module_bound_names
 # the path helpers live in the Python import-target layer (standard library only)
 from .python_import_targets import (
@@ -2366,6 +2367,7 @@ def build_function_call_groups(
     # on the first Python file, over every file of the run.
     py_targets: Optional[PythonImportTargets] = None
     py_receivers: Optional[PythonReceiverTypes] = None
+    java_targets = JavaTargets(all_file_data)
 
     for idx, file_data in enumerate(all_file_data):
         caller_file_path = _resolved_posix(file_data["path"])
@@ -2926,6 +2928,11 @@ def build_function_call_groups(
             return matches[0] if len(matches) == 1 else None
 
         for call in file_data.get("function_calls", []):
+            if caller_lang == "java" and "java_scopes" in file_data and "java_call" in call:
+                java_edges = java_targets.edges(file_data["path"], call, diagnostics)
+                if java_edges is not None:
+                    resolved_calls.extend(java_edges)
+                    continue
             call_to_resolve = (
                 {**call, "package": caller_package}
                 if caller_package and not call.get("package")
@@ -3377,7 +3384,7 @@ def build_function_call_groups(
             edge["called_file_path"] = _resolved_posix(called_fp)
         called_path = _resolved_posix(edge.get("called_file_path", ""))
         called_name = edge.get("called_name")
-        target_label = file_symbol_labels.get(called_path, {}).get(called_name)
+        target_label = edge.get("target_label") or file_symbol_labels.get(called_path, {}).get(called_name)
 
         if edge.get("type") == "parameter":
             fn_to_param.append(edge)

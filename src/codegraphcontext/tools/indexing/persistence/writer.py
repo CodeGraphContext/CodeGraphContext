@@ -1093,6 +1093,18 @@ class GraphWriter:
             (file_to_interface, "File", "Interface"),
             (file_to_object, "File", "Object"),
         ]
+        # A Java field initializer calls from the field, not from a function.
+        def from_field(row: Any) -> bool:
+            return isinstance(row, dict) and row.get("caller_label") == "Variable"
+
+        queries = [
+            ([row for row in rows if not from_field(row)], caller_label, called_label)
+            for rows, caller_label, called_label in queries
+        ] + [
+            ([row for row in rows if from_field(row)], "Variable", called_label)
+            for rows, caller_label, called_label in queries if caller_label == "Function"
+        ]
+
         def relationship_label_for_row(row: Dict[str, Any]) -> str:
             tier = row.get("resolution_tier")
             try:
