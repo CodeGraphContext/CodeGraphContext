@@ -4,6 +4,7 @@ from typing import Any, Dict, Optional, Tuple
 import re
 from codegraphcontext.utils.debug_log import debug_log, info_logger, error_logger, warning_logger
 from codegraphcontext.utils.tree_sitter_manager import execute_query
+from .js_commonjs import commonjs_facts
 from .js_dynamic_imports import extract_dynamic_import_call, extract_dynamic_import_record
 from .js_reexports import extract_reexports
 from .js_module_scope import module_scope_names
@@ -87,6 +88,15 @@ JS_QUERIES = {
             )
             right: (arrow_function
                 parameters: (formal_parameters) @params
+            ) @function_node
+        )
+        
+        (assignment_expression
+            left: (member_expression 
+                property: (property_identifier) @name
+            )
+            right: (arrow_function
+                parameter: (identifier) @single_param
             ) @function_node
         )
     """,
@@ -255,9 +265,12 @@ class JavascriptTreeSitterParser:
             functions = self._find_functions(root_node)
             classes = self._find_classes(root_node)
             imports = self._find_imports(root_node)
-            function_calls = self._find_calls(root_node)
+            commonjs = commonjs_facts(self.language, root_node, source_code, functions, classes)
+            function_calls = self._find_calls(root_node, commonjs)
             variables = self._find_variables(root_node)
             components = self._find_react_components(root_node)
+
+            commonjs_exports = commonjs.exports() if commonjs else None
 
             return {
                 "path": str(path),
@@ -266,6 +279,7 @@ class JavascriptTreeSitterParser:
                 "variables": variables,
                 "imports": imports,
                 "function_calls": function_calls,
+                **({"commonjs_exports": commonjs_exports} if commonjs_exports else {}),
                 "module_scope_names": module_scope_names(root_node),
                 "components": components,
                 "is_dependency": is_dependency,
@@ -640,7 +654,7 @@ class JavascriptTreeSitterParser:
         return imports
 
 
-    def _find_calls(self, root_node):
+    def _find_calls(self, root_node, commonjs=None):
         calls = []
         query_str = JS_QUERIES['calls']
         for node, capture_name in execute_query(self.language, query_str, root_node):
@@ -679,6 +693,26 @@ class JavascriptTreeSitterParser:
                     "is_dependency": False,
                 }
                 calls.append(call_data)
+                if commonjs is None or not call_node:
+                    continue
+                callee = call_node.child_by_field_name('function') or call_node.child_by_field_name('constructor')
+                target = commonjs.require_target(callee)
+                if target:
+                    call_data["require_target"] = target
+                # `require('./routes')(app)` also calls what it loads.
+                target = commonjs.require_target(call_node) if name == 'require' else None
+                outer = call_node.parent
+                if target and outer.type == 'call_expression' and outer.child_by_field_name('function') == call_node:
+                    calls.append({
+                        **call_data,
+                        "full_name": self._get_node_text(outer),
+                        "args": [
+                            self._get_node_text(arg)
+                            for arg in outer.child_by_field_name('arguments').named_children
+                            if arg.type != 'comment'
+                        ],
+                        "require_target": target,
+                    })
         return calls
 
 

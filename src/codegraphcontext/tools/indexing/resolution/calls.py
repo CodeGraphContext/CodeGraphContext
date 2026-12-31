@@ -10,6 +10,7 @@ from ....cli.config_manager import get_config_value
 from ...type_utils import strip_type_modifiers
 from ...languages.js_reexports import binding_imports
 from ....utils.debug_log import info_logger
+from .commonjs_targets import CommonjsTargets
 from .java_targets import JavaTargets
 from .js_runtime_globals import JS_RUNTIME_GLOBALS, js_module_bound_names
 # the path helpers live in the Python import-target layer (standard library only)
@@ -2368,6 +2369,7 @@ def build_function_call_groups(
     py_targets: Optional[PythonImportTargets] = None
     py_receivers: Optional[PythonReceiverTypes] = None
     java_targets = JavaTargets(all_file_data)
+    commonjs_targets: Optional[CommonjsTargets] = None
 
     for idx, file_data in enumerate(all_file_data):
         caller_file_path = _resolved_posix(file_data["path"])
@@ -2932,6 +2934,13 @@ def build_function_call_groups(
                 java_edges = java_targets.edges(file_data["path"], call, diagnostics)
                 if java_edges is not None:
                     resolved_calls.extend(java_edges)
+                    continue
+            if "require_target" in call:
+                if commonjs_targets is None:
+                    commonjs_targets = CommonjsTargets(all_file_data)
+                required_edge = commonjs_targets.edge(file_data, call)
+                if required_edge is not None:
+                    resolved_calls.append(required_edge)
                     continue
             call_to_resolve = (
                 {**call, "package": caller_package}
