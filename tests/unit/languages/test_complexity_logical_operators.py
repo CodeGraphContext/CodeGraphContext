@@ -1,4 +1,4 @@
-"""Which syntax adds a branch: logical operators but not arithmetic, and JS/TS, Dart and Perl control flow."""
+"""Which syntax adds a branch: logical operators but not arithmetic, and JS/TS, Dart, Perl and Ruby control flow."""
 
 import pytest
 
@@ -129,3 +129,72 @@ def test_dart_and_perl_branches_add_complexity(tmp_path, language, filename, cod
     functions = TreeSitterParser(language).parse(path)["functions"]
 
     assert {f["name"]: f["cyclomatic_complexity"] for f in functions} == expected
+
+
+RUBY = """
+def area(w, h) = w * h + 2 * (w + h)
+def chain(n)
+  if n > 1 then 1 elsif n > 0 then 2 else 3 end
+end
+def guard(n)
+  return 1 if n
+  return 2 unless n
+end
+def negated(n)
+  unless n then 1 end
+end
+def pick(n) = n ? 1 : 2
+def loops(xs)
+  while xs do step end
+  until xs do step end
+  for x in xs do step end
+end
+def after(n)
+  n -= 1 while n
+  n += 1 until n
+end
+def kind(n)
+  case n
+  when 1 then "one"
+  when 2 then "two"
+  else "many"
+  end
+end
+def shape(n)
+  case n
+  in Integer then 1
+  in String then 2
+  end
+end
+def safe
+  load
+rescue IOError
+  1
+rescue KeyError
+  2
+ensure
+  close
+end
+def inline = load rescue nil
+def logic(a, b)
+  a && b
+  a || b
+  a and b
+  a or b
+end
+def self.build(n)
+  n if n
+end
+"""
+
+
+def test_ruby_branches_add_complexity(tmp_path):
+    path = tmp_path / "m.rb"
+    path.write_text(RUBY, encoding="utf-8")
+
+    functions = TreeSitterParser("ruby").parse(path)["functions"]
+
+    assert {f["name"]: f["cyclomatic_complexity"] for f in functions} == {
+        "area": 1, "chain": 3, "guard": 3, "negated": 2, "pick": 2, "loops": 4, "after": 3,
+        "kind": 4, "shape": 4, "safe": 3, "inline": 2, "logic": 5, "build": 2,
+    }

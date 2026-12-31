@@ -156,9 +156,11 @@ class RubyTreeSitterParser:
         """Calculate cyclomatic complexity for Ruby constructs."""
         from codegraphcontext.tools.indexing.constants import MAX_AST_DEPTH
         complexity_nodes = {
-            "if", "unless", "case", "when", "while", "until", "for", "rescue", "ensure",
-            "and", "or", "&&", "||", "?", "ternary"
+            "if", "elsif", "unless", "if_modifier", "unless_modifier", "conditional",
+            "while", "until", "for", "while_modifier", "until_modifier",
+            "case", "when", "case_match", "in_clause", "rescue", "rescue_modifier"
         }
+        logical_operators = {"&&", "||", "and", "or"}
         count = 1
         skipped = False
 
@@ -167,7 +169,11 @@ class RubyTreeSitterParser:
             if depth > MAX_AST_DEPTH:
                 skipped = True
                 return
-            if n.type in complexity_nodes:
+            if n.type == "binary":
+                if any(not child.is_named and child.type in logical_operators for child in n.children):
+                    count += 1
+            elif n.is_named and n.type in complexity_nodes:
+                # The `if` keyword token has the same type as its node.
                 count += 1
             for child in n.children:
                 traverse(child, depth + 1)
@@ -321,6 +327,7 @@ class RubyTreeSitterParser:
                     "end_line": func_node.end_point[0] + 1,
                     "args": args,
                     "class_context": class_context,
+                    "cyclomatic_complexity": self._calculate_complexity(func_node),
                     "lang": self.language_name,
                     "is_dependency": False,
                 }
