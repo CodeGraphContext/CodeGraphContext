@@ -184,13 +184,7 @@ class TestCrossLangCallResolutionPatterns:
         parser = GoTreeSitterParser(wrapper)
         path = FIXTURES / "sample_project_go" / "interfaces.go"
         parsed = parser.parse(str(path))
-        file_data = {
-            "path": str(path.resolve()),
-            "lang": "go",
-            "functions": parsed["functions"],
-            "structs": parsed["structs"],
-            "interfaces": parsed["interfaces"],
-        }
+        file_data = {**parsed, "path": str(path.resolve()), "lang": "go"}
         links = build_go_implements_links([file_data])
         shape_impls = {
             (row["child_name"], row["parent_name"])

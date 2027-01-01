@@ -18,7 +18,7 @@ import atexit
 import threading
 import re
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import Any, Optional, Tuple
 
 from codegraphcontext.utils.cypher_ddl import ddl_kind, is_schema_ddl
 from codegraphcontext.utils.debug_log import debug_log, info_logger, error_logger, warning_logger
@@ -79,6 +79,7 @@ class FalkorDBManager:
     """
     _instance = None
     _process = None
+    before_shutdown: list = []  # what has to end before the server of this process does
     _driver = None
     _graphs = {}
     _lock = threading.Lock()
@@ -499,6 +500,11 @@ class FalkorDBManager:
         """Persist and stop the embedded server before terminating its worker."""
         if self._process:
             if self._process.poll() is None:
+                while self.before_shutdown:
+                    try:
+                        self.before_shutdown.pop()()
+                    except Exception as exc:  # noqa: BLE001 - the server ends in any case
+                        info_logger(f"FalkorDB does not wait any longer: {exc}")
                 info_logger("Stopping FalkorDB subprocess...")
                 try:
                     from redis import Redis
@@ -595,6 +601,15 @@ class FalkorDBDriverWrapper:
         pass
 
 
+def _without_nul(value: Any) -> Any:
+    """*value* without NUL characters: FalkorDB reads a query, with its parameters, only up to the first one."""
+    if isinstance(value, str):
+        return value.replace("\0", "")
+    if isinstance(value, dict):
+        return {key: _without_nul(item) for key, item in value.items()}
+    return [_without_nul(item) for item in value] if isinstance(value, (list, tuple)) else value
+
+
 class FalkorDBSessionWrapper:
     """
     Wrapper class to provide Neo4j session-like interface for FalkorDB Lite.
@@ -614,6 +629,7 @@ class FalkorDBSessionWrapper:
         write-oriented constraint/schema translation below is skipped entirely
         so that a smuggled write cannot be silently rewritten into a success.
         """
+        parameters = _without_nul(parameters)
         if self.read_only:
             try:
                 ro_query = getattr(self.graph, "ro_query", None)

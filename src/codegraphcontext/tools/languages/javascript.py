@@ -7,7 +7,8 @@ from codegraphcontext.utils.tree_sitter_manager import execute_query
 from .js_commonjs import commonjs_facts
 from .js_dynamic_imports import extract_dynamic_import_call, extract_dynamic_import_record
 from .js_reexports import extract_reexports
-from .js_module_scope import module_scope_names
+from .js_module_scope import module_scope_names, nested_function_scopes, rebound_import_scopes
+from .js_wails_functions import names_of_lists, wails_property_functions
 
 # --- Helpers to classify JS methods ---
 _GETTER_RE = re.compile(r"^\s*(?:static\s+)?get\b")
@@ -42,6 +43,18 @@ def _classify_method_kind(header: str) -> Optional[str]:
 
 JS_QUERIES = {
     "functions": """
+        (generator_function_declaration
+            name: (identifier) @name
+            parameters: (formal_parameters) @params
+        ) @function_node
+
+        (variable_declarator
+            name: (identifier) @name
+            value: (generator_function
+                parameters: (formal_parameters) @params
+            ) @function_node
+        )
+
         (function_declaration 
             name: (identifier) @name
             parameters: (formal_parameters) @params
@@ -173,7 +186,7 @@ class JavascriptTreeSitterParser:
                             return prop
         return class_node.child_by_field_name('name')
 
-    def _get_parent_context(self, node, types=('function_declaration', 'class_declaration', 'class', 'function_expression', 'method_definition', 'arrow_function')):
+    def _get_parent_context(self, node, types=('function_declaration', 'generator_function_declaration', 'generator_function', 'class_declaration', 'class', 'function_expression', 'method_definition', 'arrow_function')):
         # JS specific context types
         curr = node.parent
         while curr:
@@ -182,7 +195,7 @@ class JavascriptTreeSitterParser:
                     name_node = self._class_name_node(curr)
                 else:
                     name_node = curr.child_by_field_name('name')
-                if not name_node and curr.type in ('function_expression', 'arrow_function'):
+                if not name_node and curr.type in ('function_expression', 'arrow_function', 'generator_function'):
                     # Try to find name from variable declaration
                     if curr.parent and curr.parent.type == 'variable_declarator':
                         name_node = curr.parent.child_by_field_name('name')
@@ -281,6 +294,8 @@ class JavascriptTreeSitterParser:
                 "function_calls": function_calls,
                 **({"commonjs_exports": commonjs_exports} if commonjs_exports else {}),
                 "module_scope_names": module_scope_names(root_node),
+                "nested_function_scopes": nested_function_scopes(root_node),
+                "rebound_import_scopes": rebound_import_scopes(root_node, names_of_lists(root_node)),
                 "components": components,
                 "is_dependency": is_dependency,
                 "lang": self.language_name,
@@ -297,11 +312,11 @@ class JavascriptTreeSitterParser:
         def _fn_for_name(name_node):
             current = name_node.parent
             while current:
-                if current.type in ('function_declaration', 'function', 'arrow_function', 'method_definition', 'function_expression'):
+                if current.type in ('function_declaration', 'generator_function_declaration', 'generator_function', 'function', 'arrow_function', 'method_definition', 'function_expression'):
                     return current
                 elif current.type in ('variable_declarator', 'assignment_expression'):
                     for child in current.children:
-                        if child.type in ('function', 'arrow_function', 'function_expression'):
+                        if child.type in ('function', 'arrow_function', 'function_expression', 'generator_function'):
                             return child
                 current = current.parent
             return None
@@ -309,7 +324,7 @@ class JavascriptTreeSitterParser:
         def _fn_for_params(params_node):
             current = params_node.parent
             while current:
-                if current.type in ('function_declaration', 'function', 'arrow_function', 'method_definition', 'function_expression'):
+                if current.type in ('function_declaration', 'generator_function_declaration', 'generator_function', 'function', 'arrow_function', 'method_definition', 'function_expression'):
                     return current
                 current = current.parent
             return None
@@ -343,6 +358,11 @@ class JavascriptTreeSitterParser:
                 if fn:
                     b = _bucket_for(fn)
                     b['single_param'] = node
+
+        for name, node, within in wails_property_functions(root_node):
+            b = _bucket_for(node)
+            b['name'], b['params'], b['object'] = name, node.child_by_field_name('parameters'), within
+            b['single_param'] = node.child_by_field_name('parameter')
 
         # Build Function entries
         for _, data in captures_by_function.items():
@@ -395,6 +415,9 @@ class JavascriptTreeSitterParser:
                 "cyclomatic_complexity": self._calculate_complexity(func_node),
             }
 
+            if data.get('object') is not None:
+                func_data["object"] = data['object']  # which it is called through, `backend` in `backend.login()`
+
             if self.index_source:
                 func_data["source"] = self._get_node_text(func_node)
                 func_data["docstring"] = docstring
@@ -415,7 +438,7 @@ class JavascriptTreeSitterParser:
         """Find the function node that contains this name node."""
         current = name_node.parent
         while current:
-            if current.type in ('function_declaration', 'function', 'arrow_function', 'method_definition'):
+            if current.type in ('function_declaration', 'generator_function_declaration', 'generator_function', 'function', 'arrow_function', 'method_definition'):
                 return current
             elif current.type in ('variable_declarator', 'assignment_expression'):
                 # Check if this declarator/assignment contains a function
@@ -430,7 +453,7 @@ class JavascriptTreeSitterParser:
         """Find the function node that contains this parameters node."""
         current = params_node.parent
         while current:
-            if current.type in ('function_declaration', 'function', 'arrow_function', 'method_definition'):
+            if current.type in ('function_declaration', 'generator_function_declaration', 'generator_function', 'function', 'arrow_function', 'method_definition'):
                 return current
             current = current.parent
 
@@ -795,6 +818,8 @@ def pre_scan_javascript(files: list[Path], parser_wrapper) -> dict:
     query_str = """
         (class_declaration name: (identifier) @name)
         (function_declaration name: (identifier) @name)
+        (generator_function_declaration name: (identifier) @name)
+        (variable_declarator name: (identifier) @name value: (generator_function))
         (variable_declarator name: (identifier) @name value: (function_expression))
         (variable_declarator name: (identifier) @name value: (arrow_function))
         (variable_declarator name: (identifier) @name value: (class))
@@ -824,6 +849,8 @@ def pre_scan_javascript(files: list[Path], parser_wrapper) -> dict:
                 if name not in imports_map:
                     imports_map[name] = []
                 imports_map[name].append(path.resolve().as_posix())
+            for name, _, _ in wails_property_functions(tree.root_node):
+                imports_map.setdefault(name, []).append(path.resolve().as_posix())
         except Exception as e:
             warning_logger(f"Tree-sitter pre-scan failed for {path}: {e}")
     return imports_map

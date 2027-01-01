@@ -285,6 +285,46 @@ if (ready) {
     ])
 
 
+@pytest.mark.parametrize("language", ["javascript", "typescript"])
+def test_a_function_of_the_surrounding_scope_is_not_the_global(tmp_path, language):
+    extension = "js" if language == "javascript" else "ts"
+    source = """\
+export function useDialog() {
+    async function open() {}
+    const print = () => null;
+    onMounted(() => {
+        open();
+        print();
+    });
+}
+function follow(url) {
+    open(url);
+}
+"""
+    methods = """\
+export function useLinks() {
+    return {
+        open() {
+            open("https://example.com");
+        },
+        print: () => {
+            print();
+        },
+    };
+}
+"""
+    files = {f"dialog.{extension}": source, f"links.{extension}": methods}
+    edges, diagnostics = _resolve(*_index(tmp_path, files, language))
+    called = {
+        (e["caller_name"], e["called_name"], e["called_line_number"])
+        for e in edges
+        if e["called_name"] in ("open", "print")
+    }
+    assert called == {("useDialog", "open", 2), ("useDialog", "print", 3)}
+    reported = [d["line_number"] for d in diagnostics if d["reason"] == "js_runtime_global"]
+    assert reported == [10, 4, 7]
+
+
 def test_file_data_without_module_scope_names_falls_back_conservatively():
     # Another pipeline or an older cache: everything not placed in a named scope
     # counts as bound, so nothing the file might define is skipped as a global.

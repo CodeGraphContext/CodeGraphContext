@@ -20,6 +20,8 @@ if typing.TYPE_CHECKING:
 
 from .cgcignore import build_ignore_spec
 from ..tools.indexing.constants import DEFAULT_IGNORE_PATTERNS
+from ..tools.indexing.resolution.project_config import is_project_config, project_config_facts
+from ..tools.indexing.resolution.rpc_bridge import go_wire_facts
 from ..cli.config_manager import get_config_value
 from ..utils.debug_log import debug_log, info_logger, error_logger, warning_logger
 from ..utils.path_ignore import IndexPathFilter, is_in_python_env
@@ -27,6 +29,7 @@ from ..utils.path_ignore import IndexPathFilter, is_in_python_env
 
 POLLING_ENV_VAR = "CGC_WATCH_POLLING"
 TRUE_ENV_VALUES = {"1", "true", "yes", "on"}
+PROJECT_CONFIG_EVENT = "<project configuration>"
 
 
 def _resolution_facts(parsed: dict, source_digest=None) -> dict:
@@ -67,6 +70,11 @@ def should_use_polling_observer(use_polling: typing.Optional[bool] = None) -> bo
 
 
 class RepositoryEventHandler(FileSystemEventHandler):
+    # what the last linking of the whole repository read from go.mod and the like
+    _project_config: typing.Optional[dict] = None
+    # the paths of these files, known also when the repository was linked before this process
+    _project_config_paths: typing.Collection[str] = ()
+
     def __init__(
         self,
         graph_builder: "GraphBuilder",
@@ -171,7 +179,7 @@ class RepositoryEventHandler(FileSystemEventHandler):
     def _is_supported_code_file(self, path: str | Path) -> bool:
         return Path(path).is_file() and self._is_supported_code_path(path)
 
-    def _iter_supported_files(self) -> list[Path]:
+    def _iter_supported_files(self, subtree: typing.Optional[Path] = None) -> list[Path]:
         from ..tools.indexing.discovery import discover_files_to_index
 
         supported = self.graph_builder.parsers.keys()
@@ -184,12 +192,14 @@ class RepositoryEventHandler(FileSystemEventHandler):
             self.repo_path,
             cgcignore_path=getattr(self, "cgcignore_path", None),
             supported_extensions=set(supported),
+            subtree=subtree,
         )
         return [f for f in files if not self._should_ignore(f)]
 
     def _initial_scan(self):
         info_logger(f"Initial scan: {self.repo_path}")
         all_files = self._iter_supported_files()
+        self._project_config = project_config_facts(self.repo_path, all_files)
 
         self.imports_map = self.graph_builder.pre_scan_imports(all_files)
 
@@ -217,6 +227,7 @@ class RepositoryEventHandler(FileSystemEventHandler):
         info_logger(f"Syncing: {self.repo_path}")
 
         current_files = self._iter_supported_files()
+        self._project_config = project_config_facts(self.repo_path, current_files)
         current_paths = {p.resolve().as_posix() for p in current_files}
         # Normalize stored paths lexically only: older Windows indexes stored
         # backslash paths, but resolving a foreign-platform path against the
@@ -247,10 +258,22 @@ class RepositoryEventHandler(FileSystemEventHandler):
             # wipe the entire repo call graph like delete_relationship_links().
             self.graph_builder.delete_outgoing_calls_from_files(refreshed_paths)
             self.graph_builder.delete_inherits_for_files(refreshed_paths)
+            self.graph_builder.delete_model_links_for_files(refreshed_paths)
             self.graph_builder.link_function_calls(refreshed, self.imports_map)
             self.graph_builder.link_inheritance(refreshed, self.imports_map)
 
         info_logger("Sync complete")
+
+    def catch_up(self, since: float) -> None:
+        """Take over what was saved, added or deleted after the time *since*, when nobody watched yet."""
+        files = {path.resolve().as_posix(): path for path in self._iter_supported_files()}
+        indexed = {str(path).replace("\\", "/") for path in self.graph_builder.get_repo_file_paths(self.repo_path)}
+        # `mv` and `cp -p` keep the old time of a file
+        changed = {
+            name for name, path in files.items() if path.is_file() and (name not in indexed or path.stat().st_mtime >= since)
+        }
+        for name in sorted(changed | {name for name in indexed - files.keys() if self._is_supported_code_path(name)}):
+            self._debounce(name, lambda name=name: self._handle_modification(name))
 
     def _debounce(self, event_path, action):
         with self._debounce_condition:
@@ -378,6 +401,9 @@ class RepositoryEventHandler(FileSystemEventHandler):
             if isinstance(parsed, dict) and parsed.get('path') and 'error' not in parsed:
                 source_digest = hashlib.sha256()
                 facts = _resolution_facts(parsed, source_digest)
+                if parsed.get("lang") == "go":
+                    # RPC calls are linked by declared types, which the symbols do not spell out
+                    source_digest.update(go_wire_facts(parsed).encode("utf-8", errors="surrogatepass"))
                 current[key] = (signature, deepcopy(facts), source_digest.digest())
         self._resolution_context_changed = cache.keys() != current.keys() or any(
             cache[key][1:] != value[1:]
@@ -443,6 +469,7 @@ class RepositoryEventHandler(FileSystemEventHandler):
             self.graph_builder.delete_outgoing_calls_from_files(other_callers)
         if other_inheritors:
             self.graph_builder.delete_inherits_for_files(other_inheritors)
+            self.graph_builder.delete_model_links_for_files(other_inheritors)
 
         file_class_lookup = self.graph_builder.get_repo_class_lookup(self.repo_path)
 
@@ -451,6 +478,12 @@ class RepositoryEventHandler(FileSystemEventHandler):
             resolution_context, self.imports_map, file_class_lookup, emit_paths=affected_paths
         )
         self.graph_builder.link_inheritance(resolution_context, self.imports_map, emit_paths=affected_paths)
+        if self.graph_builder.parsers.get(changed_path.suffix) == "cpp":
+            self.graph_builder.link_cpp_methods(self.repo_path)
+        if self._project_config is not None and not (was_indexed and changed_path.exists()):
+            # the first source file of a directory makes its go.mod count
+            facts = project_config_facts(self.repo_path, self._iter_supported_files())
+            self._project_config = {**facts, **self._project_config}
 
         try:
             from codegraphcontext.cli.config_manager import get_config_value as _gcv
@@ -484,34 +517,85 @@ class RepositoryEventHandler(FileSystemEventHandler):
                     warning_logger(f"[EMBED] Incremental embedding failed: {_e}")
 
         if _inherit_enabled:
-            try:
-                from codegraphcontext.tools.indexing.resolution.post_resolution import run_inheritance_reresolve
-                _vector_resolver = None
-                if _vector_enabled:
-                    try:
-                        from codegraphcontext.tools.indexing.vector_resolver import VectorResolver
-                        _vector_resolver = VectorResolver(self.graph_builder.driver)
-                    except Exception as _ve:
-                        warning_logger(f"[VECTOR] Resolver unavailable for watcher: {_ve}")
-                n_improved = run_inheritance_reresolve(
-                    self.graph_builder.driver, str(self.repo_path), _vector_resolver
-                )
-                info_logger(f"[INHERIT-RESOLVE] Incremental: {n_improved} edges improved")
-            except Exception as _e:
-                warning_logger(f"[INHERIT-RESOLVE] Incremental failed: {_e}")
+            self._improve_inheritance(_vector_enabled)
 
         info_logger(f"[INCREMENTAL] Done. Graph refresh for {event_path_str} complete! ✅")
 
+    def _improve_inheritance(self, vector_enabled: bool) -> None:
+        try:
+            from codegraphcontext.tools.indexing.resolution.post_resolution import run_inheritance_reresolve
+            vector_resolver = None
+            if vector_enabled:
+                try:
+                    from codegraphcontext.tools.indexing.vector_resolver import VectorResolver
+                    vector_resolver = VectorResolver(self.graph_builder.driver)
+                except Exception as exc:
+                    warning_logger(f"[VECTOR] Resolver unavailable for watcher: {exc}")
+            n_improved = run_inheritance_reresolve(self.graph_builder.driver, str(self.repo_path), vector_resolver)
+            info_logger(f"[INHERIT-RESOLVE] Incremental: {n_improved} edges improved")
+        except Exception as exc:
+            warning_logger(f"[INHERIT-RESOLVE] Incremental failed: {exc}")
+
+    def _debounce_project_config(self, path_str) -> bool:
+        """Schedule one relinking for a burst of edits of project configuration; False for another file."""
+        known = is_project_config(path_str) or str(Path(path_str).resolve()) in (
+            self._project_config or self._project_config_paths
+        )
+        if not known or self._should_ignore(path_str):
+            return False
+        self._debounce(PROJECT_CONFIG_EVENT, self._handle_project_config_change)
+        return True
+
+    def _handle_project_config_change(self):
+        """Link the whole repository again when go.mod, tsconfig.json and the like map imports otherwise."""
+        with self._debounce_condition:
+            others_pending = bool(self.timers)
+        if others_pending:
+            # a checkout: an edge needs the current nodes of both files, so their updates go first
+            self._debounce(PROJECT_CONFIG_EVENT, self._handle_project_config_change)
+            return
+        with self._update_lock:
+            files = self._iter_supported_files()
+            facts = project_config_facts(self.repo_path, files)
+            if facts == self._project_config:
+                return
+            info_logger("[INCREMENTAL] Project configuration changed: resolving every file again")
+            self.graph_builder.forget_index_state(self.repo_path)
+            self.imports_map = self.graph_builder.pre_scan_imports(files)
+            before = self._resolution_cache
+            context = self._resolution_context(self.repo_path)
+            # A file saved meanwhile has its own event to come, and that event has to see the change.
+            self._resolution_cache = before
+            paths = {Path(data["path"]).resolve().as_posix() for data in context}
+            self.graph_builder.delete_outgoing_calls_from_files(list(paths))
+            self.graph_builder.delete_inherits_for_files(list(paths))
+            self.graph_builder.delete_model_links_for_files(list(paths))
+            file_class_lookup = self.graph_builder.get_repo_class_lookup(self.repo_path)
+            self.graph_builder.link_function_calls(context, self.imports_map, file_class_lookup, emit_paths=paths)
+            self.graph_builder.link_inheritance(context, self.imports_map, emit_paths=paths)
+            self._project_config = facts
+            if (get_config_value("ENABLE_INHERIT_RESOLVE") or "false").lower() == "true":
+                self._improve_inheritance((get_config_value("ENABLE_VECTOR_RESOLVE") or "false").lower() == "true")
+
     def on_created(self, event):
-        if not event.is_directory and self._is_supported_code_file(event.src_path):
+        if event.is_directory:
+            self._debounce_added_directory(event.src_path)
+            return
+        if self._debounce_project_config(event.src_path):
+            return
+        if self._is_supported_code_file(event.src_path):
             self._debounce(event.src_path, lambda: self._handle_modification(event.src_path))
 
     def on_modified(self, event):
+        if not event.is_directory and self._debounce_project_config(event.src_path):
+            return
         if not event.is_directory and self._is_supported_code_file(event.src_path):
             self._debounce(event.src_path, lambda: self._handle_modification(event.src_path))
 
     def on_deleted(self, event):
         path = event.src_path
+        if not event.is_directory and self._debounce_project_config(path):
+            return
         if not event.is_directory and self._is_supported_code_path(path):
             self._debounce(path, lambda: self._handle_path_deletion(path))
         elif not self._should_ignore(path):
@@ -531,27 +615,54 @@ class RepositoryEventHandler(FileSystemEventHandler):
         what tells a removed directory from a removed non-code file.
         """
         removed = Path(path_str)
-        if removed.absolute() == self.repo_path:
+        if removed.absolute() == self.repo_path or not self.repo_path.is_dir():
             # Losing the root (e.g. an unmounted drive) must not empty the graph.
             return
+        for config in self._project_config or self._project_config_paths:
+            if Path(config).is_relative_to(removed):
+                self._debounce_project_config(config)
         for indexed in self.graph_builder.get_repo_file_paths(removed):
             child = str(Path(indexed))
             if not os.path.exists(child):
                 self._debounce(child, lambda child=child: self._handle_modification(child))
 
+    def _debounce_added_directory(self, path_str: str):
+        if not path_str or not self._is_repository_subdirectory(path_str) or self._should_ignore(path_str):
+            return
+        self._debounce(path_str, lambda: self._queue_added_children(path_str))
+
+    def _is_repository_subdirectory(self, path_str: str) -> bool:
+        path = Path(path_str).absolute()
+        return path != self.repo_path and path.is_relative_to(self.repo_path)
+
+    def _queue_added_children(self, path_str: str):
+        """A directory move or creation can be the only event for its contents."""
+        files = self._iter_supported_files(Path(path_str).absolute())
+        if files:
+            self._debounce(PROJECT_CONFIG_EVENT, self._handle_project_config_change)
+        for file in files:
+            path = str(file)
+            self._debounce(path, lambda path=path: self._handle_modification(path))
+
     def on_moved(self, event):
-        if event.is_directory:
+        src_path = getattr(event, "src_path", None)
+        dest_path = event.dest_path
+        if event.is_directory or (dest_path and Path(dest_path).is_dir()):
+            if src_path and self._is_repository_subdirectory(src_path) and not self._should_ignore(src_path):
+                self._debounce(src_path, lambda: self._queue_removed_children(src_path))
+            self._debounce_added_directory(dest_path)
             return
         # Both endpoints matter. Only dest_path was handled, so the node for
         # the *old* path and all of its symbols stayed in the graph forever:
         # every rename duplicated every symbol in the file, and a normal
         # refactoring session or a `git checkout` between branches accumulated
         # them indefinitely until find_callers started returning dead paths.
-        src_path = getattr(event, "src_path", None)
+        for path in filter(None, (src_path, dest_path)):
+            self._debounce_project_config(path)
         if src_path and self._is_supported_code_path(src_path):
             self._debounce(src_path, lambda: self._handle_removal(src_path))
-        if self._is_supported_code_path(event.dest_path):
-            self._debounce(event.dest_path, lambda: self._handle_modification(event.dest_path))
+        if dest_path and self._is_supported_code_path(dest_path):
+            self._debounce(dest_path, lambda: self._handle_modification(dest_path))
 
     def _handle_removal(self, path_str):
         """Remove a renamed-away path and recompute consumers of its definitions."""
@@ -584,7 +695,9 @@ class CodeWatcher:
         perform_initial_scan: bool = True,
         cgcignore_path: str = None,
         sync_on_start: bool = False,
+        changed_since: typing.Optional[float] = None,
     ):
+        """*changed_since*: when an index began that this follows, as files may have been saved while it ran."""
         path_obj = Path(path).resolve()
         path_str = str(path_obj)
 
@@ -600,10 +713,15 @@ class CodeWatcher:
         )
 
         watch = self.observer.schedule(handler, path_str, recursive=True)
+        if handler._project_config is None:
+            # Only now: an edit made during this walk is already an event.
+            handler._project_config_paths = set(project_config_facts(path_obj, handler._iter_supported_files()))
 
         self.watches[path_str] = watch
         self.handlers[path_str] = handler
         self.watched_paths.add(path_str)
+        if changed_since is not None:
+            handler.catch_up(changed_since)
 
         return {"message": f"Watching {path_str}"}
 

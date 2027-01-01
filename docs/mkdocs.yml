@@ -45,6 +45,7 @@ nav:
     - Website Playground: guides/playground.md
     - Migrate Between Backends: guides/migrate-between-backends.md
     - Interactive Visualization: guides/visualization.md
+    - Wails, Go RPC, and cgo: guides/wails-rpc-cgo.md
     - Datasource Indexing: guides/datasource-indexing.md
     - Developer Onboarding: guides/onboarding-codebase.md
     - Repository Map: guides/repository-map.md
@@ -58,6 +59,7 @@ nav:
     - Configuration: reference/config.md
     - All Configuration Defaults: reference/config-defaults.md
     - Troubleshooting: reference/troubleshooting.md
+    - Workarounds and Their Reasons: reference/workarounds.md
   - Community:
     - Contributing: contributing.md
     - Contributing Languages: contributing_languages.md

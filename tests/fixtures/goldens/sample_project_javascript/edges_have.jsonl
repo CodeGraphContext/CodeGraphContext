@@ -335,3 +335,6 @@
 {"from": {"offset": 5, "table": 5}, "to": {"offset": 0, "table": 5}, "type": "INHERITS", "properties": {"confidence_label": "EXTRACTED"}}
 {"from": {"offset": 12, "table": 1}, "to": {"offset": 3, "table": 3}, "type": "IMPORTS", "properties": {"line_number": 15, "alias": "", "imported_name": "*", "lang": "javascript"}}
 {"from": {"offset": 14, "table": 1}, "to": {"offset": 4, "table": 3}, "type": "IMPORTS", "properties": {"line_number": 20, "alias": "", "imported_name": "*", "lang": "javascript"}}
+{"from": {"offset": 10, "table": 1}, "to": {"offset": 90, "table": 4}, "type": "CONTAINS", "properties": {}}
+{"from": {"offset": 90, "table": 4}, "to": {"offset": 74, "table": 17}, "type": "HAS_PARAMETER", "properties": {}}
+{"from": {"offset": 90, "table": 4}, "to": {"offset": 75, "table": 17}, "type": "HAS_PARAMETER", "properties": {}}

@@ -12,7 +12,7 @@ The Python engine's file-extension registry is in `tools/graph_builder.py`; lang
 | `go` | Go | `.go` |
 | `typescript` | TypeScript | `.ts`, `.mts`, `.cts`, `.d.ts` |
 | `tsx` | TSX | `.tsx` |
-| `cpp` | C++ | `.cpp`, `.h`, `.hpp`, `.hh` |
+| `cpp` | C++ | `.cpp`, `.cc`, `.cxx`, `.c++`, `.h`, `.hpp`, `.hh`, `.hxx`, `.h++`, `.inl`, `.ipp`, `.tcc` |
 | `rust` | Rust | `.rs` |
 | `c` | C | `.c` |
 | `java` | Java | `.java` |

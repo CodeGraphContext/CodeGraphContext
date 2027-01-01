@@ -262,7 +262,7 @@ def test_tree_sitter_summary_has_every_phase_in_order_within_the_total(tmp_path,
     ("write_decorated_by_links", "decorated_by"),
     ("write_embeds_links", "type_links"),
     ("write_cpp_class_function_links", "framework_links"),
-    ("add_file_to_graph", "write_nodes"),
+    ("add_files_to_graph", "write_nodes"),
 ])
 def test_a_slow_step_shows_in_its_own_phase(tmp_path, monkeypatch, slow, phase):
     summary, _, _, _ = _run_tree_sitter(tmp_path, monkeypatch, slow=slow)
@@ -394,11 +394,14 @@ def test_imports_writes_are_their_own_phase(tmp_path, monkeypatch, kuzu_builder)
 
     builder, jobs, loop = kuzu_builder
     real = writer_mod._run_node_then_rel
+    now = [0.0]  # only the IMPORTS writes take time, however loaded the machine is
 
     def slow_imports(session, node_query, node_rows, rel_query, *a, **k):
         if rel_query is writer_mod.IMPORTS_EDGE_QUERY:
-            time.sleep(SLOW)
+            now[0] += SLOW
         return real(session, node_query, node_rows, rel_query, *a, **k)
+
+    monkeypatch.setattr(pipeline, "PhaseTimings", lambda: PhaseTimings(clock=lambda: now[0]))
 
     monkeypatch.setattr(writer_mod, "_run_node_then_rel", slow_imports)
     repo = _repo(tmp_path)

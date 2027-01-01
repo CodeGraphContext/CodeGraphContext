@@ -39,11 +39,11 @@ DIRECT_MODULES = {
 
 #: (module, function) -> why a direct get_driver there is not a tool read.
 DIRECT_GET_DRIVER = {
+    ("core/embedded_recovery.py", "recover"): "opens the store it has recovered, which creates the schema of an empty one",
     ("core/backend_migration.py", "_run_worker"): "bundle migrate: empty-target check before an import (a write)",
     ("server.py", "__init__"): "connection probe at startup; opens no session",
     ("server.py", "_switch_context_locked"): "connection probe of the new context; opens no session",
     ("cli/cli_helpers.py", "_initialize_services"): "connection probes; open no session",
-    ("cli/cli_helpers.py", "index_helper"): "the index command (decides whether to re-index, then writes)",
     ("cli/cli_helpers.py", "clean_helper"): "deletes orphaned nodes (a write)",
     ("cli/main.py", "doctor"): "connection probe of each configured backend",
     ("cli/main.py", "_write_datasource_graph"): "writes datasource nodes (a write)",

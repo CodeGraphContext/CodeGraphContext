@@ -20,6 +20,7 @@ import asyncio
 import logging
 import json
 import os
+from contextlib import nullcontext
 from pathlib import Path
 from importlib.metadata import version as pkg_version, PackageNotFoundError
 
@@ -37,6 +38,7 @@ from .cli_helpers import (
     cypher_helper,
     cypher_helper_visual,
     visualize_helper,
+    recover_helper,
     reindex_helper,
     update_helper,
     clean_helper,
@@ -1467,7 +1469,11 @@ def registry_request(
 # ============================================================================
 
 @app.command()
-def doctor():
+def doctor(
+    recover: bool = typer.Option(
+        False, "--recover", help="Only open the database, and recover a KuzuDB or LadybugDB that an interruption has damaged"),
+    context: Optional[str] = typer.Option(None, "--context", "-c", help="Context whose database --recover opens"),
+):
     """
     Run diagnostics to check system health and configuration.
     
@@ -1478,6 +1484,13 @@ def doctor():
     - Required dependencies
     - File permissions
     """
+    if context and not recover:
+        raise typer.BadParameter("--context is only for --recover")
+    if recover:
+        _load_credentials(context)
+        recover_helper(context)
+        return
+
     console.print("[bold cyan]🏥 Running CodeGraphContext Diagnostics...[/bold cyan]\n")
     
     all_checks_passed = True
@@ -1769,24 +1782,35 @@ def index(
     context: Optional[str] = typer.Option(None, "--context", "-c", help="Specific context to use (overrides mode/default)"),
     summarize: bool = typer.Option(False, "--summarize", "-s", help="Show a summary of the indexed codebase after indexing"),
     no_progress: bool = typer.Option(False, "--no-progress", help="Disable live progress rendering during indexing."),
+    no_cache: bool = typer.Option(False, "--no-cache", help="Parse every file, neither using nor keeping results of parsing."),
+    clear_cache: bool = typer.Option(False, "--clear-cache", help="First delete the kept results of parsing of this path."),
 ):
     """
     Indexes a directory or file by adding it to the code graph.
     If no path is provided, it indexes the current directory.
 
+    An indexed directory is indexed again if its files changed since.
     Use --force to delete the existing index and rebuild from scratch.
     Use --summarize to display a summary after indexing.
+    Use --no-cache or --clear-cache with --force to parse every file again.
     """
     _load_credentials()
     if path is None:
         path = str(Path.cwd())
 
+    from ..tools.indexing.parse_cache import ParseCache, switched_off
+
+    if clear_cache:
+        target = Path(path).resolve()
+        ParseCache(target.parent if target.is_file() else target).clear()
+
     try:
-        if force:
-            console.print("[yellow]Force re-indexing (--force flag detected)[/yellow]")
-            reindex_helper(path, context, no_progress=no_progress)
-        else:
-            index_helper(path, context, no_progress=no_progress)
+        with switched_off() if no_cache else nullcontext():
+            if force:
+                console.print("[yellow]Force re-indexing (--force flag detected)[/yellow]")
+                reindex_helper(path, context, no_progress=no_progress)
+            else:
+                index_helper(path, context, no_progress=no_progress)
     except typer.Exit:
         # typer.Exit subclasses RuntimeError and str() is empty, so the handler
         # below caught it, printed nothing, and returned 0 — every helper that
@@ -1834,7 +1858,7 @@ def update(
     context: Optional[str] = typer.Option(None, "--context", "-c", help="Specific context to use (overrides mode/default)"),
 ):
     """
-    Refresh an existing repository index.
+    Refresh an existing repository index, if files changed since.
 
     This command is intentionally small and hook-friendly; Git hooks installed
     with `cgc hook install` call it after commits and checkouts.
@@ -3649,12 +3673,17 @@ def index_abbrev(
     force: bool = typer.Option(False, "--force", "-f", help="Force re-index (delete existing and rebuild)"),
     summarize: bool = typer.Option(False, "--summarize", "-s", help="Display a codebase summary after indexing"),
     context: Optional[str] = typer.Option(None, "--context", "-c", help="Specific context to use"),
-    no_progress: bool = typer.Option(False, "--no-progress", help="Disable live progress rendering during indexing.")
+    no_progress: bool = typer.Option(False, "--no-progress", help="Disable live progress rendering during indexing."),
+    no_cache: bool = typer.Option(False, "--no-cache", help="Parse every file, neither using nor keeping results of parsing."),
+    clear_cache: bool = typer.Option(False, "--clear-cache", help="First delete the kept results of parsing of this path."),
 ):
     """Shortcut for 'cgc index'"""
     # `summarize` must be passed explicitly: omitted, it keeps its OptionInfo
     # sentinel, which is truthy — so `cgc i` always printed the summary.
-    index(path, force=force, summarize=summarize, context=context, no_progress=no_progress)
+    index(
+        path, force=force, summarize=summarize, context=context, no_progress=no_progress, no_cache=no_cache,
+        clear_cache=clear_cache,
+    )
 
 @app.command("ls", rich_help_panel="Shortcuts")
 def list_abbrev(

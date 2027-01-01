@@ -121,7 +121,7 @@ TOOLS = {
                 },
                 "target": {
                     "type": "string",
-                    "description": "The primary query target (for example, a function name, class name, or 'start_func->end_func' for call chains). For find_functions_by_argument, use a parameter name or type. For find_importers and module_deps, use a module name or, for a local JS/TS file, its name or path."
+                    "description": "The primary query target (for example, a function name, class name, or 'start_func->end_func' for call chains). For find_functions_by_argument, use a parameter name or type. For implementations, use a method name or a Go interface name. Use overrides for a method whose name matches a Go interface. For find_importers and module_deps, use a module name or, for a local JS/TS file, its name or path."
                 },
                 "context": {
                     "type": "string",

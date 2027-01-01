@@ -6,9 +6,10 @@ from __future__ import annotations
 import json
 import os
 import time
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from ....utils.debug_log import debug_log, info_logger, warning_logger
 from ....utils.git_utils import get_repo_commit_hash
@@ -18,6 +19,7 @@ from ..sanitize import sanitize_props as sanitize_props
 from ..sanitize import sanitize_props_with_secrets
 from ..sanitize import MAX_STR_LEN
 from ..schema_contract import NODE_LABELS
+from .file_batches import Recorder, write_recorded
 from .utils import get_backend_type, execute_write_operation, execute_read_operation
 
 
@@ -212,9 +214,15 @@ def _run_node_then_rel(session, node_query: str, node_rows, rel_query: str, rel_
     """Node phase, then relationship phase. `node_rows` may be a callable reading them from the session. On any error
     the chunk is rerun through the old combined query, i.e. the wrapper's per-row path with its old skip / retry / drop
     semantics; every MERGE here is idempotent."""
+    if isinstance(session, Recorder):
+        # the callable asks which of the rows have their node: all, the same file wrote them just before
+        rows = _last_row_per_key(rel_rows, lambda r: (r["arg_name"], r["line_number"])) if callable(node_rows) else node_rows
+        session.run(node_query, batch=rows, **params)
+        session.run(rel_query, batch=rel_rows, **params)
+        return
     if not split:
         # Ladybug 0.19 can silently lose Parameter links on the split path.
-        # Keep its established per-row query until exact parity is reliable.
+        # Keep its established per-row query for a single file. What a Recorder takes is checked, see ladybug_batches.py.
         session.run(combined_query, batch=combined_rows, **params)
         return
     try:
@@ -383,13 +391,32 @@ class GraphWriter:
     """Persists repository/file/symbol nodes and relationships via the Neo4j-like driver API."""
 
     def __init__(self, driver: Any, db_manager: Any = None):
-        self.driver = driver
+        self._driver = driver
         self._db_manager = db_manager
         if db_manager is None:
             warning_logger(
                 "[GraphWriter] db_manager not provided; "
                 "backend detection will default to 'neo4j'"
             )
+
+    @property
+    def driver(self) -> Any:
+        """The driver; for the threads of a full index one that lets only the last index to begin write."""
+        from ..index_state import OWNERSHIP, OwnedDriver
+
+        ownership = OWNERSHIP.get()
+        return OwnedDriver(self._driver, ownership) if ownership and ownership.driver is self._driver else self._driver
+
+    @driver.setter
+    def driver(self, driver: Any) -> None:
+        self._driver = driver
+
+    def begin_run(self, path: Path, run: str, stop: Callable[[Exception], None]) -> None:
+        """From here on, what this task and its threads write is that of the full index *run* of *path*. *stop* is told
+        the error if another index takes over."""
+        from ..index_state import OWNERSHIP, Ownership
+
+        OWNERSHIP.set(Ownership(self._driver, path, run, stop))
 
     def _get_all_node_labels(self) -> list[str]:
         """Discover all node labels in the database, backend-aware.
@@ -467,9 +494,139 @@ class GraphWriter:
             "SpringDataRepository", "Mixin", "Extension", "Object",
         })
 
+    def forget_index_state(self, path, run: str = "", indexed_by: str = "", files: Iterable[str] = ()) -> None:
+        """Empty `index_state` before the graph changes at *path*, a repository or a file.
+
+        Repositories above it and inside it may be linked to the same nodes, then theirs is emptied too. *run* names the
+        full index of *files* that begins: only the last one to begin can leave its state, see `IndexState.record`.
+        *indexed_by* names the code and the settings if they write all nodes of the repository.
+        """
+        from ..index_state import OWNERSHIP
+
+        stored_path, files = _normalize_path(path), list(files)
+        if ownership := OWNERSHIP.get():
+            ownership.files, ownership.indexed_by = files, indexed_by
+        if run and Path(path).is_dir():
+            self._take(stored_path, run, files)
+        else:
+            self._forget(stored_path, files, is_repository=bool(run))
+
+    def _take(self, stored_path: str, run: str, files: Iterable[str] = (), spare: Optional[Sequence[str]] = None) -> None:
+        """Gives the repository *stored_path* to *run*, after the full indexes under way that write nodes of it have
+        stopped. *spare* tells that it is going to be deleted with all inside of it but for these."""
+        from ..index_state import claim, running_around, stop_run
+
+        others = set(self._sharing_repositories(stored_path, files, is_repository=True, all_inside=spare is not None))
+        others.update(running_around(self._driver, stored_path))
+        others -= {stored_path, *(spare or ())}
+        for path in sorted(others):
+            stop_run(self._driver, path)
+        self._empty(others)
+        claim(self._driver, stored_path, run)
+
+    def finish_run(self, run: str) -> None:
+        """The index *run* wrote what it could, but not a state that later ones can compare with."""
+
+        def _work(session):
+            session.run("MATCH (r:Repository) WHERE r.index_state = $run SET r.index_state = ''", run=run)
+
+        execute_write_operation(self.driver, get_backend_type(self.driver, self._db_manager), _work)
+
+    def interrupt_run(self, run: str) -> None:
+        """The index *run* failed. Without this, other processes take it for one that runs while this one lives."""
+        from ..index_state import FAILED
+
+        def _work(session):
+            session.run("MATCH (r:Repository) WHERE r.index_state = $run SET r.index_state = $failed", run=run, failed=FAILED)
+
+        execute_write_operation(self.driver, get_backend_type(self.driver, self._db_manager), _work)
+
+    def _sharing_repositories(
+        self, stored_path: str, files: Iterable[str] = (), is_repository: bool = False, all_inside: bool = False
+    ) -> Dict[str, Optional[str]]:
+        """The repositories with nodes of *stored_path*, a file or a repository: itself, those above it and those inside
+        of it, each with its `indexed_by`. One inside of another shares nothing with it if the index of the outer one
+        does not cover it, a package in `node_modules` for example: that index leaves a `Directory` with its path.
+        *files* are those that are going to be indexed. With *all_inside* those inside of it that share nothing as well."""
+        changed = stored_path.rstrip("/") + "/"
+
+        def _work(session):
+            rows = list(session.run(
+                "MATCH (r:Repository) WHERE $changed STARTS WITH (r.path + '/') OR r.path STARTS WITH $changed "
+                "RETURN r.path AS path, r.indexed_by AS writer",
+                changed=changed,
+            ))
+            inner = {row["path"].rstrip("/") for row in rows} | ({stored_path.rstrip("/")} if is_repository else set())
+            directories = list(session.run(
+                "MATCH (d:Directory) WHERE d.path IN $paths RETURN DISTINCT d.path AS path", paths=sorted(inner)
+            )) if len(inner) > 1 else []
+            return rows, inner - {row["path"] for row in directories}
+
+        rows, apart = execute_read_operation(self.driver, get_backend_type(self.driver, self._db_manager), _work)
+        covered = [str(file) for file in files] if apart else []
+        apart = {path for path in apart if path + "/" == changed or not any(f.startswith(path + "/") for f in covered)}
+
+        def is_shared(path: str) -> bool:
+            if all_inside and path.startswith(changed):
+                return True
+            outer, lower = sorted((path.rstrip("/") + "/", changed), key=len)
+            return not any(outer != p + "/" and p.startswith(outer) and lower.startswith(p + "/") for p in apart)
+
+        return {row["path"]: row["writer"] for row in rows if is_shared(row["path"])}
+
+    def _forget(self, stored_path: str, files: Iterable[str] = (), is_repository: bool = True) -> None:
+        self._empty(self._sharing_repositories(stored_path, files, is_repository))
+
+    def _empty(self, paths: Iterable[str]) -> None:
+        paths = sorted(paths)
+
+        def _work(session):
+            session.run("MATCH (r:Repository) WHERE r.path IN $paths SET r.index_state = ''", paths=paths)
+
+        if paths:
+            execute_write_operation(self.driver, get_backend_type(self.driver, self._db_manager), _work)
+
+    def has_files_of(self, repo_path: Path, files: Iterable[str] = ()) -> bool:
+        """Whether the graph has files of the repository, those of others inside of it aside that an index of *files*
+        does not cover."""
+        return bool(self.get_repo_file_paths(repo_path, files))
+
+    def is_written_by(self, repo_path: Path, writer: str, files: Iterable[str] = ()) -> bool:
+        """Whether the graph has no files of the repository, or only those that *writer* wrote as a part of others."""
+        if not self.has_files_of(repo_path, files):
+            return True
+        writers = self._sharing_repositories(_normalize_path(repo_path), files, is_repository=True).values()
+        return bool(writers) and all(other == writer for other in writers)
+
+    def repositories_inside(self, repo_path: Path) -> List[str]:
+        """The paths of the other repositories in the directory of this one."""
+
+        def _work(session):
+            query = "MATCH (r:Repository) WHERE r.path STARTS WITH $prefix RETURN r.path AS path ORDER BY path"
+            return [row["path"] for row in session.run(query, prefix=_normalize_prefix(repo_path))]
+
+        return execute_read_operation(self.driver, get_backend_type(self.driver, self._db_manager), _work)
+
+    def refresh_commit_hash(self, repo_path: Path) -> None:
+        commit_hash = get_repo_commit_hash(repo_path.resolve())
+        if not commit_hash:
+            return
+
+        def _work(session):
+            session.run(
+                "MATCH (r:Repository {path: $path}) SET r.commit_hash = $commit_hash",
+                path=_normalize_path(repo_path), commit_hash=commit_hash,
+            )
+
+        execute_write_operation(self.driver, get_backend_type(self.driver, self._db_manager), _work)
+
     def add_repository_to_graph(
         self, repo_path: Path, is_dependency: bool = False, *, preserve_existing: bool = False
     ) -> None:
+        from ..index_state import OWNERSHIP, claim
+
+        ownership = None if preserve_existing else OWNERSHIP.get()
+        is_whole = bool(ownership) and ownership.root == _normalize_path(repo_path)
         repo_name = repo_path.name
         # Use _normalize_path so the stored path always uses forward slashes,
         # making STARTS WITH queries work on Windows too.
@@ -501,14 +658,48 @@ class GraphWriter:
                     path=repo_path_str,
                     commit_hash=commit_hash,
                 )
+            if not preserve_existing:
+                if not is_whole:
+                    session.run("MATCH (r:Repository {path: $path}) SET r.index_state = ''", path=repo_path_str)
+                elif ownership.indexed_by:
+                    session.run(
+                        "MATCH (r:Repository {path: $path}) SET r.indexed_by = $writer",
+                        path=repo_path_str, writer=ownership.indexed_by,
+                    )
 
         execute_write_operation(self.driver, backend, _work)
+        if is_whole:
+            ownership.is_whole = True
+            claim(self._driver, repo_path_str, ownership.run)  # another index may have made the node since this one began
+            ownership.found_files = self.has_files_of(repo_path, ownership.files)
+            ownership.watch()
+
+    def add_files_to_graph(
+        self, files: List[Dict[str, Any]], repo_name: str, imports_map: dict, repo_path_str: str
+    ) -> None:
+        """As `add_file_to_graph` for each of *files*, with one run of each query for all of them."""
+        recorders = []
+        for file_data in files:
+            recorders.append(Recorder())
+            self.add_file_to_graph(file_data, repo_name, imports_map, repo_path_str, recorder=recorders[-1])
+
+        def phase(query):
+            imports = query in (IMPORTS_MODULE_QUERY, IMPORTS_EDGE_QUERY, IMPORTS_MERGE_QUERY)
+            return active_phase("write_imports") if imports else nullcontext()
+
+        execute_write_operation(
+            self.driver,
+            get_backend_type(self.driver, self._db_manager),
+            lambda session: write_recorded(session, recorders, {IMPORTS_MODULE_QUERY: _module_node_rows}, phase),
+        )
+
     def add_file_to_graph(
         self,
         file_data: Dict[str, Any],
         repo_name: str,
         imports_map: dict,
         repo_path_str: Optional[str] = None,
+        recorder: Optional[Recorder] = None,
     ) -> None:
         # Normalize: always store with forward slashes
         file_path_str = _normalize_path(file_data["path"])
@@ -953,7 +1144,16 @@ class GraphWriter:
                     file_path=file_path_str,
                 )
 
-        execute_write_operation(self.driver, backend, _work)
+        def _complete_work(session):
+            _work(session)
+            # these two warn about rows that they could not write, and raise nothing: the file would count as written
+            if backend in ("kuzudb", "ladybugdb") and getattr(session, "lost_rows", 0):
+                raise RuntimeError(f"{session.lost_rows} rows of {file_name} were not written")
+
+        if recorder is not None:
+            _work(recorder)
+        else:
+            execute_write_operation(self.driver, backend, _complete_work)
 
         if secret_findings:
             from ....cli.config_manager import get_config_value
@@ -1145,6 +1345,8 @@ class GraphWriter:
                         row["called_context"] = ""
                     if "line_number" not in row or row["line_number"] is None:
                         row["line_number"] = 0
+                    if not isinstance(row.get("resolution_method"), str):
+                        row["resolution_method"] = ""  # KuzuDB takes a batch only if all of its rows have the same keys
 
                     import json as _json
                     raw_args = row.get("args") or []
@@ -1232,6 +1434,7 @@ class GraphWriter:
                             SET call.confidence = row.confidence
                             SET call.resolution_tier = row.resolution_tier
                             SET call.confidence_label = row.confidence_label
+                            SET call.resolution_method = CASE WHEN row.resolution_method = '' THEN call.resolution_method ELSE row.resolution_method END
                         """
                     else:
                         q = f"""
@@ -1244,6 +1447,7 @@ class GraphWriter:
                             SET call.confidence = row.confidence
                             SET call.resolution_tier = row.resolution_tier
                             SET call.confidence_label = row.confidence_label
+                            SET call.resolution_method = CASE WHEN row.resolution_method = '' THEN call.resolution_method ELSE row.resolution_method END
                         """
 
                     t0 = time.time()
@@ -1504,28 +1708,29 @@ class GraphWriter:
 
         backend = get_backend_type(self.driver, self._db_manager)
 
+        # a label cannot be a parameter, and KuzuDB has a link only between the labels that its schema names
+        by_labels: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
+        for row in implements_batch:
+            labels = row.get("child_label", "Struct"), row.get("parent_label", "Interface")
+            by_labels.setdefault(labels, []).append({**row, "confidence_label": row.get("confidence_label", "INFERRED")})
+
         def _work(session):
-            for row in implements_batch:
-                child_label = _cypher_label(row.get("child_label", "Struct"), backend)
-                parent_label = _cypher_label(row.get("parent_label", "Interface"), backend)
-                try:
-                    session.run(
-                        f"""
-                        MATCH (child:{child_label} {{name: $child_name, path: $path}})
-                        MATCH (parent:{parent_label} {{name: $parent_name, path: $resolved_parent_file_path}})
-                        MERGE (child)-[r:IMPLEMENTS]->(parent)
-                        SET r.confidence_label = coalesce($confidence_label, 'INFERRED')
-                        """,
-                        child_name=row["child_name"],
-                        path=row["path"],
-                        parent_name=row["parent_name"],
-                        resolved_parent_file_path=row["resolved_parent_file_path"],
-                        confidence_label=row.get("confidence_label", "INFERRED"),
-                    )
-                except Exception as e:
-                    if _is_binder_exception(e):
-                        continue
-                    raise e
+            for (child_label, parent_label), rows in by_labels.items():
+                query = f"""
+                    UNWIND $batch AS row
+                    MATCH (child:{_cypher_label(child_label, backend)} {{name: row.child_name, path: row.path}})
+                    MATCH (parent:{_cypher_label(parent_label, backend)}
+                           {{name: row.parent_name, path: row.resolved_parent_file_path}})
+                    MERGE (child)-[r:IMPLEMENTS]->(parent)
+                    SET r.confidence_label = coalesce(row.confidence_label, 'INFERRED')
+                """
+                for start in range(0, len(rows), 500):
+                    try:
+                        session.run(query, batch=rows[start:start + 500])
+                    except Exception as e:
+                        if _is_binder_exception(e):
+                            break
+                        raise e
 
         execute_write_operation(self.driver, backend, _work)
         info_logger(f"[IMPLEMENTS] Complete: {len(implements_batch)} implementation links processed.")
@@ -1994,6 +2199,7 @@ class GraphWriter:
 
     def delete_file_from_graph(self, path: str) -> None:
         file_path_str = _normalize_path(path)
+        self.forget_index_state(path)
         backend = get_backend_type(self.driver, self._db_manager)
         def _work(session):
             parents_res = session.run(
@@ -2608,6 +2814,34 @@ class GraphWriter:
         execute_write_operation(self.driver, backend, _work)
         info_logger(f"[ORM] Written {len(class_table)} MAPS_TO edges")
 
+    def write_model_links(self, model_batch: List[Dict[str, Any]]) -> None:
+        """Write MAPS_TO edges from a generated frontend model to the Go struct it mirrors."""
+        if not model_batch:
+            return
+
+        batch_size = 500
+        backend = get_backend_type(self.driver, self._db_manager)
+
+        def _work(session):
+            for label in ("Class", "Interface"):
+                rows = [row for row in model_batch if row["label"] == label]
+                for i in range(0, len(rows), batch_size):
+                    session.run(
+                        f"""
+                        UNWIND $batch AS m
+                        MATCH (model:{label} {{name: m.name, path: m.path, line_number: m.line_number}})
+                        MATCH (struct:Struct {{
+                            name: m.struct_name, path: m.struct_path, line_number: m.struct_line_number
+                        }})
+                        MERGE (model)-[r:MAPS_TO]->(struct)
+                        SET r.line_number = m.line_number
+                        """,
+                        batch=rows[i : i + batch_size],
+                    )
+
+        execute_write_operation(self.driver, backend, _work)
+        info_logger(f"[MAPS_TO] Complete: {len(model_batch)} generated models linked to Go structs.")
+
     def write_query_links(self, query_batch: List[Dict[str, Any]]) -> None:
         """Write READS / WRITES edges from Function → DbTable."""
         method_queries = [r for r in query_batch if r.get("kind") == "method_query" and r.get("db_tables")]
@@ -2732,15 +2966,24 @@ class GraphWriter:
         written = execute_write_operation(self.driver, backend, _work)
         info_logger(f"[SPRING_DATA] Written {written} READS/WRITES derived-query edges")
 
-    def delete_repository_from_graph(self, repo_path: str) -> bool:
-        """Resolve an explicit user path before deleting its graph."""
-        return self._delete_repository(repo_path, resolve_path=True)
+    def delete_repository_from_graph(self, repo_path: str, spare: Sequence[str] = ()) -> bool:
+        """Resolve an explicit user path before deleting its graph, but for the repositories *spare* inside of it."""
+        return self._delete_repository(repo_path, resolve_path=True, spare=spare)
 
     def delete_indexed_repository_from_graph(self, stored_path: str) -> bool:
         """Delete the exact key returned by repository listing."""
         return self._delete_repository(stored_path, resolve_path=False)
 
-    def _delete_repository(self, repo_path: str, *, resolve_path: bool) -> bool:
+    def _delete_repository(self, repo_path: str, *, resolve_path: bool, spare: Sequence[str] = ()) -> bool:
+        from ..index_state import end_run, new_run  # which reads through this module
+
+        run = new_run()
+        try:
+            return self._delete(repo_path, run, resolve_path=resolve_path, spare=spare)
+        finally:
+            end_run(run)
+
+    def _delete(self, repo_path: str, run: str, *, resolve_path: bool, spare: Sequence[str] = ()) -> bool:
         if resolve_path:
             repo_path_str = _normalize_path(repo_path)
             path_prefix = _normalize_prefix(repo_path)
@@ -2784,6 +3027,15 @@ class GraphWriter:
         if not found:
             warning_logger(f"Attempted to delete non-existent repository: {repo_path}")
             return False
+        self._take(repo_path_str, run, spare=spare)  # an interrupted deletion leaves a part of the graph
+        spared = {f"spare{i}": path.rstrip("/") for i, path in enumerate(spare)}
+        spared.update({f"{name}_": path + "/" for name, path in spared.items()})
+
+        def but_spared(node: str, label: str = "") -> str:
+            names = [name for name in spared if not name.endswith("_")]
+            # a `Directory` with the path of the spared repository is of an earlier index that covered it
+            root = "false" if label == "Directory" else f"{node}.path = $%s"
+            return "".join(f" AND NOT ({root.replace('%s', name)} OR {node}.path STARTS WITH ${name}_)" for name in names)
 
         for rel_type in ("CALLS", "INHERITS", "IMPORTS", "INCLUDES"):
             while True:
@@ -2791,11 +3043,12 @@ class GraphWriter:
                 def _work(session):
                     result = session.run(
                         f"MATCH (a)-[r:{rel_type}]->(b) "
-                        "WHERE a.path STARTS WITH $prefix OR a.path = $path "
-                        "OR b.path STARTS WITH $prefix OR b.path = $path "
+                        "WHERE (a.path STARTS WITH $prefix OR a.path = $path "
+                        f"OR b.path STARTS WITH $prefix OR b.path = $path){but_spared('a')} "
                         "WITH r LIMIT 5000 DELETE r RETURN count(r) AS deleted",
                         prefix=path_prefix,
                         path=repo_path_str,
+                        **spared,
                     ).single()
                     return result["deleted"] if result else 0
                 deleted = execute_write_operation(self.driver, backend, _work)
@@ -2808,10 +3061,11 @@ class GraphWriter:
             def _work(session):
                 result = session.run(
                     "MATCH (a)-[r:CONTAINS]->(b) "
-                    "WHERE a.path STARTS WITH $prefix OR a.path = $path "
+                    f"WHERE (a.path STARTS WITH $prefix OR a.path = $path){but_spared('a')} "
                     "WITH r LIMIT 10000 DELETE r RETURN count(r) AS deleted",
                     prefix=path_prefix,
                     path=repo_path_str,
+                    **spared,
                 ).single()
                 return result["deleted"] if result else 0
             deleted = execute_write_operation(self.driver, backend, _work)
@@ -2826,10 +3080,11 @@ class GraphWriter:
                 backend = get_backend_type(self.driver, self._db_manager)
                 def _work(session):
                     result = session.run(
-                        f"MATCH (n:{label}) WHERE n.path STARTS WITH $prefix OR n.path = $path "
+                        f"MATCH (n:{label}) WHERE (n.path STARTS WITH $prefix OR n.path = $path){but_spared('n', label)} "
                         "WITH n LIMIT 10000 DETACH DELETE n RETURN count(n) AS deleted",
                         prefix=path_prefix,
                         path=repo_path_str,
+                        **spared,
                     ).single()
                     return result["deleted"] if result else 0
                 deleted = execute_write_operation(self.driver, backend, _work)
@@ -2898,10 +3153,12 @@ DETACH DELETE r, n
 
         return execute_read_operation(self.driver, backend, _work)
 
-    def get_repo_file_paths(self, repo_path: Path) -> set:
-        """Return every indexed File path below a repository root."""
+    def get_repo_file_paths(self, repo_path: Path, files: Iterable[str] = ()) -> set:
+        """Return every indexed File path below a repository root, but not those of a repository inside of it that is
+        indexed only by itself, see `_sharing_repositories`."""
         prefix = _normalize_prefix(repo_path)
         backend = get_backend_type(self.driver, self._db_manager)
+        inner = self.repositories_inside(repo_path)
 
         def _work(session):
             result = session.run(
@@ -2910,13 +3167,18 @@ DETACH DELETE r, n
             )
             return {record["p"] for record in result if record["p"]}
 
-        return execute_read_operation(self.driver, backend, _work)
+        found = execute_read_operation(self.driver, backend, _work)
+        if inner and found:
+            shared = self._sharing_repositories(_normalize_path(repo_path), files, is_repository=True)
+            apart = tuple(path.rstrip("/") + "/" for path in inner if path not in shared)
+            found = {path for path in found if not path.startswith(apart)}
+        return found
 
     def get_inheritance_neighbor_paths(self, file_path_str: str) -> set:
         backend = get_backend_type(self.driver, self._db_manager)
         def _work(session):
             result = session.run(
-                "MATCH (a)-[:INHERITS]->(b) "
+                "MATCH (a)-[:INHERITS|IMPLEMENTS|MAPS_TO]->(b) "
                 "WHERE a.path = $path OR b.path = $path "
                 "RETURN DISTINCT CASE WHEN a.path = $path THEN b.path ELSE a.path END AS p",
                 path=file_path_str,
@@ -2941,9 +3203,22 @@ DETACH DELETE r, n
                 "DELETE r RETURN count(r) AS cnt",
                 paths=file_paths,
             ).single()
+            session.run("MATCH (a)-[r:IMPLEMENTS]->(b) WHERE a.path IN $paths DELETE r", paths=file_paths)
             return result["cnt"] if result else 0
         cnt = execute_write_operation(self.driver, backend, _work)
         info_logger(f"[RELINK] Deleted {cnt} INHERITS for {len(file_paths)} affected files")
+
+    def delete_model_links_for_files(self, file_paths: List[str]) -> None:
+        """Remove the MAPS_TO links from the generated models in *file_paths* to their Go structs."""
+
+        def _work(session):
+            for label in ("Class", "Interface"):  # to a Struct only: Class -> DbTable is another matter
+                session.run(
+                    f"MATCH (a:{label})-[r:MAPS_TO]->(:Struct) WHERE a.path IN $paths DELETE r",
+                    paths=file_paths,
+                )
+
+        execute_write_operation(self.driver, get_backend_type(self.driver, self._db_manager), _work)
 
     def get_repo_class_lookup(self, repo_path: Path) -> Dict[str, set]:
         # Use _normalize_prefix so the STARTS WITH matches forward-slash stored paths

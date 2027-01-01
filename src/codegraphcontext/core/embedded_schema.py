@@ -6,8 +6,8 @@ Importing this module never loads a native database engine.
 import re
 
 NODE_TABLES = [
-    ("Repository", "path STRING, name STRING, is_dependency BOOLEAN, indexed_at STRING, commit_hash STRING, PRIMARY KEY (path)"),
-    ("File", "path STRING, name STRING, relative_path STRING, package_name STRING, language STRING, is_dependency BOOLEAN, PRIMARY KEY (path)"),
+    ("Repository", "path STRING, name STRING, is_dependency BOOLEAN, indexed_at STRING, commit_hash STRING, index_state STRING, indexed_by STRING, PRIMARY KEY (path)"),
+    ("File", "path STRING, name STRING, relative_path STRING, package_name STRING, language STRING, is_dependency BOOLEAN, content_hash STRING, PRIMARY KEY (path)"),
     ("Directory", "path STRING, name STRING, PRIMARY KEY (path)"),
     ("Module", "name STRING, lang STRING, full_import_name STRING, path STRING, line_number INT64, PRIMARY KEY (name)"),
     # For types with composite keys (name, path, line_number), we use a 'uid'
@@ -137,7 +137,7 @@ REL_TABLES = [
     ("INJECTS", "FROM Class TO Class, field_name STRING, inject_line INT64, confidence_label STRING", False),
     ("PROVIDES_BEAN", "FROM Function TO Class, bean_name STRING, confidence_label STRING", False),
     ("BINDS", "FROM Interface TO Class, FROM Class TO Class, FROM Interface TO Interface, line_number INT64, provider STRING, confidence_label STRING", True),
-    ("MAPS_TO", "FROM Class TO DbTable, datastore STRING, line_number INT64", False),
+    ("MAPS_TO", "FROM Class TO DbTable, FROM Class TO Struct, FROM Interface TO Struct, datastore STRING, line_number INT64", True),
     ("READS", "FROM Function TO DbTable, line_number INT64", False),
     ("WRITES", "FROM Function TO DbTable, line_number INT64", False),
     ("STORED_IN", "FROM DbTable TO Datasource, FROM RedisKeyPattern TO Datasource", True),

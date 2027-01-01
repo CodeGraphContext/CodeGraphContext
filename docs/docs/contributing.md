@@ -57,6 +57,9 @@ pytest tests/unit/core/test_database_kuzu_compat.py
 
 *Note: Integration tests for remote databases like Neo4j require a running local database instance (refer to docker-compose.yml).*
 
+### Workarounds
+Code that looks needlessly complicated may be there for a defect of a database engine or a grammar. [Workarounds and their reasons](reference/workarounds.md) lists such places. If you add one, say in a comment what happens without it, and add it to that page.
+
 ### Formatting & Linting
 We enforce formatting and static checks via `ruff`. Run linting checks before committing:
 

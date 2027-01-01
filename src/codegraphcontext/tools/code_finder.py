@@ -1,6 +1,7 @@
 # src/codegraphcontext/tools/code_finder.py
 from __future__ import annotations
 import logging
+import os
 import re
 from collections import Counter
 from contextvars import ContextVar
@@ -15,6 +16,7 @@ from ..core.read_timeout import ReadQueryTimeout, read_driver
 from ..utils.path_ignore import cypher_path_not_under_ignore_dirs
 from ..utils.repo_path import repository_directory_prefix
 from ..utils.tool_limits import get_tool_result_limit, resolve_relationship_result_limit
+from .languages.go_entry_points import GO_ENTRY_POINT_REASONS
 
 logger = logging.getLogger(__name__)
 
@@ -93,6 +95,11 @@ _TEST_HOOK_NAMES = {
 }
 
 
+def _go_entry_point_filter(alias: str) -> str:
+    markers = " OR ".join(f"'{marker}' IN {alias}.modifiers" for marker in GO_ENTRY_POINT_REASONS)
+    return f"({alias}.modifiers IS NOT NULL AND ({markers}))"
+
+
 def _classify_dead_code_confidence(row: dict) -> tuple:
     """(confidence, reason) for a zero-caller symbol (#1332).
 
@@ -105,6 +112,9 @@ def _classify_dead_code_confidence(row: dict) -> tuple:
     name = (row.get("function_name") or "")
     lname = name.lower()
     path = (row.get("path") or "")
+    for modifier in row.get("modifiers") or []:
+        if modifier in GO_ENTRY_POINT_REASONS:
+            return "low", GO_ENTRY_POINT_REASONS[modifier]
     if name.startswith("__") and name.endswith("__"):
         return "low", "dunder — called implicitly by the runtime"
     if lname in _TEST_HOOK_NAMES or name.startswith(("test_", "_test")):
@@ -1038,12 +1048,16 @@ class CodeFinder:
                 params["limit"] = limit
             result = session.run(f"""
                 MATCH (file:File)-[imp:IMPORTS]->(module:Module)
-                WHERE (module.name = $module_name OR module.full_import_name CONTAINS $module_name {local_filter}) {repo_filter}
+                WHERE (module.name = $module_name OR
+                       CASE WHEN COALESCE(imp.lang, module.lang) = 'go'
+                            THEN COALESCE(imp.full_import_name, module.full_import_name) = $module_name
+                            ELSE COALESCE(imp.full_import_name, module.full_import_name) CONTAINS $module_name
+                       END {local_filter}) {repo_filter}
                 OPTIONAL MATCH (repo:Repository)-[:CONTAINS]->(file)
                 WITH file, repo, COLLECT({{
                     imported_module: module.name,
                     import_alias: imp.alias,
-                    full_import_name: module.full_import_name
+                    full_import_name: COALESCE(imp.full_import_name, module.full_import_name)
                 }}) AS imports
                 RETURN
                     file.name AS file_name,
@@ -1163,27 +1177,32 @@ class CodeFinder:
             }
     
     def find_function_overrides(self, function_name: str, repo_path: Optional[str] = None, limit: Optional[int] = None) -> List[Dict]:
-        """Find all implementations of a function across different classes"""
+        """Find methods by name across classes and Go receiver types."""
         repo_path = self._repo_path_prefix(repo_path)
         with self.driver.session() as session:
-            repo_filter = "AND class.path STARTS WITH $repo_path" if repo_path else ""
+            repo_filter = "AND COALESCE(class.path, func.path) STARTS WITH $repo_path" if repo_path else ""
             limit_clause = "LIMIT $limit" if limit is not None else ""
             params = {"function_name": function_name, "repo_path": repo_path}
             if limit is not None:
                 params["limit"] = limit
+            # Go stores the receiver in class_context, including when the type
+            # is declared in another file and has no Class -> CONTAINS edge.
             result = session.run(f"""
-                MATCH (class:Class)-[:CONTAINS]->(func:Function {{name: $function_name}})
-                WHERE 1=1 {repo_filter}
+                MATCH (func:Function {{name: $function_name}})
+                OPTIONAL MATCH (class:Class)-[:CONTAINS]->(func)
+                WITH class, func
+                WHERE (class.name IS NOT NULL OR (func.lang = 'go' AND func.class_context <> '')) {repo_filter}
                 OPTIONAL MATCH (file:File)-[:CONTAINS]->(class)
+                OPTIONAL MATCH (method_file:File)-[:CONTAINS]->(func)
                 RETURN DISTINCT
-                    class.name as class_name,
-                    class.path as class_file_path,
+                    COALESCE(class.name, func.class_context) as class_name,
+                    COALESCE(class.path, func.path) as class_file_path,
                     func.name as function_name,
                     func.line_number as function_line_number,
                     func.args as function_args,
                     func.docstring as function_docstring,
                     func.is_dependency as is_dependency,
-                    file.name as file_name
+                    CASE WHEN class.name IS NULL THEN method_file.name ELSE file.name END as file_name
                 ORDER BY is_dependency ASC, class_name, class_file_path, function_line_number,
                          file_name, function_docstring
                 {limit_clause}
@@ -1191,6 +1210,42 @@ class CodeFinder:
             
             return result.data()
     
+    def _find_go_interface_implementors(
+        self, interface_name: str, repo_path: Optional[str], limit: Optional[int]
+    ) -> Optional[List[Dict]]:
+        """Return implementors, or None when no Go interface matches the target."""
+        repo_path = self._repo_path_prefix(repo_path)
+        interface_filter = "WHERE iface.path STARTS WITH $repo_path" if repo_path else ""
+        implementor_filter = "AND impl.path STARTS WITH $repo_path" if repo_path else ""
+        limit_clause = "LIMIT $limit" if limit is not None else ""
+        match_interface = f"MATCH (iface:Interface {{name: $interface_name, lang: 'go'}}) {interface_filter}"
+        params = {"interface_name": interface_name, "repo_path": repo_path}
+        with self.driver.session() as session:
+            exists = session.run(f"{match_interface} RETURN iface.name AS name LIMIT 1", **params).data()
+            if not exists:
+                return None
+
+            if limit is not None:
+                params["limit"] = limit
+            result = session.run(f"""
+                {match_interface}
+                MATCH (impl:Struct)-[rel:IMPLEMENTS]->(iface)
+                WHERE impl.lang = 'go' {implementor_filter}
+                RETURN DISTINCT
+                    impl.name AS implementor_name,
+                    impl.path AS implementor_path,
+                    impl.line_number AS implementor_line_number,
+                    impl.is_dependency AS is_dependency,
+                    iface.name AS interface_name,
+                    iface.path AS interface_path,
+                    iface.line_number AS interface_line_number,
+                    rel.confidence_label AS confidence_label
+                ORDER BY is_dependency ASC, implementor_name, implementor_path, implementor_line_number,
+                         interface_path, interface_line_number, confidence_label
+                {limit_clause}
+            """, **params)
+            return result.data()
+
     def find_dead_code(self, exclude_decorated_with: Optional[List[str]] = None, repo_path: Optional[str] = None, graph_name: str = None, limit: Optional[int] = None, include_low_confidence: bool = False) -> Dict[str, Any]:
         self._graph_context.set(graph_name)
         """Find potentially unused functions (not called by other functions in the project), optionally excluding those with specific decorators.
@@ -1238,6 +1293,7 @@ class CodeFinder:
                         func.modifiers IS NOT NULL
                         AND 'override' IN func.modifiers
                       )
+                  AND NOT {_go_entry_point_filter('func')}
                   AND func.name <> '<module>'
                   AND NOT (func.name STARTS WITH '__' AND func.name ENDS WITH '__')
                   AND NOT func.name STARTS WITH '_test'
@@ -1292,6 +1348,7 @@ class CodeFinder:
                             toLower(func.name) IN {_ENTRY_POINT_NAMES_CYPHER}
                             OR (func.lang IN {_JVM_LANGS_CYPHER}
                                 AND toLower(func.name) IN {_ANDROID_ENTRY_POINT_NAMES_CYPHER})
+                            OR {_go_entry_point_filter('func')}
                             OR (func.modifiers IS NOT NULL AND 'override' IN func.modifiers)
                             OR (func.name STARTS WITH '__' AND func.name ENDS WITH '__')
                             OR func.name STARTS WITH '_test'
@@ -1644,7 +1701,8 @@ class CodeFinder:
                     for r in results:
                         r.pop("target_file_path", None)
 
-                summary = f"Found {len(results)} functions that call '{target}'"
+                matches = "match" if len(results) == 1 else "matches"
+                summary = f"Found {len(results)} call-site {matches} for '{target}'"
                 if truncated:
                     summary += " (truncated — more exist)"
 
@@ -1740,17 +1798,27 @@ class CodeFinder:
                 }
             
             elif query_type in ["overrides", "implementations", "polymorphism"]:
-                raw_results = self.find_function_overrides(target, repo_path=repo_path, limit=req_limit + 1 if req_limit is not None else None)
+                fetch_limit = req_limit + 1 if req_limit is not None else None
+                raw_results = None
+                if query_type == "implementations":
+                    raw_results = self._find_go_interface_implementors(target, repo_path, fetch_limit)
+                interface_match = raw_results is not None
+                if not interface_match:
+                    raw_results = self.find_function_overrides(target, repo_path=repo_path, limit=fetch_limit)
+
                 truncated = bool(req_limit and len(raw_results) > req_limit)
                 results = raw_results[:req_limit] if truncated else raw_results
-
-                summary = f"Found {len(results)} implementations of function '{target}'"
+                if interface_match:
+                    summary = f"Found {len(results)} implementors of Go interface '{target}'"
+                else:
+                    summary = f"Found {len(results)} implementations of function '{target}'"
                 if truncated:
                     summary += " (truncated — more exist)"
 
                 return {
-                    "query_type": "overrides", "target": target, "results": results,
-                    "summary": summary, "truncated": truncated, "result_limit": req_limit, **limit_details,
+                    "query_type": "implementations" if interface_match else "overrides",
+                    "target": target, "results": results, "summary": summary,
+                    "truncated": truncated, "result_limit": req_limit, **limit_details,
                 }
             
             elif query_type in ["dead_code", "unused", "unreachable"]:
@@ -1948,15 +2016,31 @@ class CodeFinder:
             return result.data()
 
     def list_indexed_repositories(self, graph_name: str = None) -> List[Dict]:
+        """List all indexed repositories, with `outdated` for a graph that another version of the code or other
+        settings wrote, and `unfinished` for one whose index runs (`"running"`, as far as that is known) or was
+        interrupted (`"interrupted"`). `lost_links` is the number of those that KuzuDB dropped, the graph is `outdated` then."""
+        from .indexing.index_state import UNFINISHED, lost_links, was_interrupted, writer_of_index
+
         self._graph_context.set(graph_name)
-        """List all indexed repositories."""
         with self.driver.session() as session:
             result = session.run("""
                 MATCH (r:Repository)
-                RETURN r.name as name, r.path as path, r.is_dependency as is_dependency
+                RETURN r.name as name, r.path as path, r.is_dependency as is_dependency, r.indexed_by as indexed_by,
+                       r.index_state as index_state
                 ORDER BY r.name
             """)
             rows = result.data()
+            for row in rows:
+                state = row.pop("index_state", None)
+                if isinstance(state, str) and state.startswith(UNFINISHED):
+                    row["unfinished"] = "interrupted" if was_interrupted(state) else "running"
+                # the source of a loaded bundle is elsewhere: nothing here can index it again. And while an index runs,
+                # nobody else should.
+                is_other = row.pop("indexed_by", None) != writer_of_index() and os.path.isdir(row.get("path") or "")
+                if is_other and "unfinished" not in row:
+                    row["outdated"] = True
+                if lost := lost_links(session, row.get("path"), state if isinstance(state, str) else None):
+                    row["lost_links"], row["outdated"] = lost, True
             bad = [r for r in rows if r.get("path") in (None, "")]
             if bad:
                 logger.warning(

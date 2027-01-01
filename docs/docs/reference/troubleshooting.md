@@ -15,11 +15,15 @@ Start with `cgc version`, the actual backend, the failing command/tool arguments
 
 A running MCP server, gateway, or watcher can own the database. Stop the writer cleanly before opening a competing writer, or query through its interface. Pure-read Relate commands can open a snapshot beside its single writer; Kuzu/Ladybug stores require one owning process. Supported POSIX `list`/`stats` commands can delegate to a matching local gateway; other commands do not gain general write delegation.
 
+A process that is killed while it writes can leave a LadybugDB that does not open. A command then says that the database is damaged and, in a terminal, offers to recover it; `cgc doctor --recover` does it without a question. A copy of the files goes to `<database>.damaged-<date>` beside them, and the engine reads its log up to the damage. If that does not help, the database is opened without its log, and only if that fails too it is started empty. The command lists the projects the database still has: run `cgc index` in the one that was interrupted and in each that is missing. KuzuDB reads its log up to the damage by itself. Delete the copy when you no longer need it.
+
+KuzuDB 0.11 has a defect: when it deletes the last links of a table, it may also drop links of the other repositories in that database. So an index of one of several repositories, or its deletion, can damage the rest. CGC cannot prevent it, but it keeps the number of links with each index. If a repository has fewer, `cgc index` rebuilds it and says why, `cgc watch` rebuilds it before it starts to monitor, and `list_indexed_repositories` marks it as `outdated`, with the number of `lost_links`. To avoid it, give each repository a context of its own (`cgc context create`) or use another backend.
+
 `CGC_EMBEDDED_BUFFER_POOL_MB` defaults to `4096` MiB for Kuzu/Ladybug. It controls the native buffer pool, not total process memory. For memory failures, record the engine version, pool, repository shape, and failing query; bound traversal depth and avoid assuming an output limit bounds native memory. See [operating notes](mcp-operating-notes.md#memory-response-limits-and-ownership).
 
 ## Indexing and watchers
 
-- **“Already indexed … Skipping”:** the CLI's skip guard uses discovered/indexed file counts. Use `cgc update .` or `cgc index . --force` to rebuild changed source, or keep a watcher running.
+- **“Already indexed … Skipping”:** no file has changed since the repository was indexed. Use `cgc index . --force` to rebuild the index anyway. A repository inside another one shares its files with it, so if you index both in turn, each run rebuilds the index.
 - **Missing files or slow indexing:** inspect discovery exclusions, `.gitignore`, `.cgcignore`, `MAX_FILE_SIZE_MB`, hidden/test settings, and the reported phase timings.
 - **No watcher updates:** run it in the foreground, allow for debounce, and check the watched path and ignore rules. Use `--sync-on-start` for changes made while stopped and `--poll` for Docker/network mounts without native events. A separate `cgc unwatch` process cannot stop it; press Ctrl+C in its terminal.
 - **SCIP setup failures:** verify the external language indexer and build configuration. C/C++ require `compile_commands.json`; `cgc setup-scip` reports availability and installation hints.

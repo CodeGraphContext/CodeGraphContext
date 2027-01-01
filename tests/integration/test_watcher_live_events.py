@@ -121,3 +121,55 @@ def test_watcher_removes_files_of_a_directory_moved_out_of_the_repo(tmp_path: Pa
     finally:
         watcher.stop()
         manager.close_driver()
+
+
+def test_watcher_relinks_go_files_moved_into_a_new_parent(tmp_path: Path):
+    repo = tmp_path / "repo"
+    blue = repo / "blue"
+    (blue / "shades").mkdir(parents=True)
+    (repo / "go.mod").write_text("module palette.test\n", encoding="utf-8")
+    (blue / "hue.go").write_text("package hue\nfunc Shade() string { return \"blue\" }\n", encoding="utf-8")
+    (blue / "shades" / "other.go").write_text("package shades\nfunc More() string { return \"cyan\" }\n", encoding="utf-8")
+    caller = repo / "caller.go"
+    caller.write_text('package palette\nimport "palette.test/blue"\nfunc Sample() string { return hue.Shade() }\n',
+                      encoding="utf-8")
+
+    manager = KuzuDBManager(str(tmp_path / "db"))
+    driver = manager.get_driver()
+    gb = GraphBuilder(_DBM(driver), _JM(), asyncio.new_event_loop())
+    asyncio.new_event_loop().run_until_complete(gb.build_graph_from_path_async(repo, is_dependency=False))
+
+    def paths_and_targets():
+        with driver.session() as session:
+            files = session.run("MATCH (f:File) RETURN f.path AS p").data()
+            targets = session.run(
+                "MATCH (a:Function)-[:CALLS]->(b:Function) WHERE a.name = 'Sample' RETURN b.path AS p"
+            ).data()
+            return tuple({Path(row["p"]).relative_to(repo).as_posix() for row in rows} for rows in (files, targets))
+
+    assert paths_and_targets() == ({"caller.go", "blue/hue.go", "blue/shades/other.go"}, {"blue/hue.go"})
+
+    watcher = CodeWatcher(gb, use_polling=False)
+    watcher.watch_directory(str(repo), perform_initial_scan=False)
+    watcher.start()
+    try:
+        stacks = repo / "stacks"
+        stacks.mkdir()
+        indigo = stacks / "indigo"
+        blue.rename(indigo)
+        (indigo / "hue.go").write_text(
+            'package hue\nimport "strings"\nfunc Shade() string { return strings.TrimSpace(" indigo ") }\n',
+            encoding="utf-8",
+        )
+        caller.write_text(
+            'package palette\nimport "palette.test/stacks/indigo"\nfunc Sample() string { return hue.Shade() }\n',
+            encoding="utf-8",
+        )
+        expected = (
+            {"caller.go", "stacks/indigo/hue.go", "stacks/indigo/shades/other.go"},
+            {"stacks/indigo/hue.go"},
+        )
+        assert _wait_until(lambda: paths_and_targets() == expected), paths_and_targets()
+    finally:
+        watcher.stop()
+        manager.close_driver()

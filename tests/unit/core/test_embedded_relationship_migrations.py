@@ -47,6 +47,13 @@ legacy = {
 for table, schema in legacy.items():
     conn.execute(f"DROP TABLE {table}")
     conn.execute(f"CREATE REL TABLE GROUP {table}({schema})")
+# this one was not a group
+conn.execute("DROP TABLE MAPS_TO")
+conn.execute("CREATE REL TABLE MAPS_TO(FROM Class TO DbTable, datastore STRING, line_number INT64)")
+conn.execute("CREATE (:Class {uid: 'model', name: 'User', path: '/repo/models.ts', line_number: 5})")
+conn.execute("CREATE (:Struct {uid: 'struct', name: 'User', path: '/repo/user.go', line_number: 3})")
+conn.execute("CREATE (:DbTable {fqn: 'app.users', name: 'users'})")
+conn.execute("MATCH (c:Class), (t:DbTable) CREATE (c)-[:MAPS_TO {datastore: 'jpa', line_number: 5}]->(t)")
 for uid, name, line in [("caller", "caller", 1), ("callee", "callee", 2)]:
     conn.execute("CREATE (:Function {uid: $uid, name: $name, path: '/repo/a.py', line_number: $line})",
                  {"uid": uid, "name": name, "line": line})
@@ -77,7 +84,8 @@ for reopening in range(2):
                                ("HEURISTIC_CALLS", ("File", "Object")),
                                ("CONTAINS", ("Enum", "EnumMember")),
                                ("DECORATED_BY", ("Class", "Function")),
-                               ("IMPLEMENTS", ("Object", "Interface"))]:
+                               ("IMPLEMENTS", ("Object", "Interface")),
+                               ("MAPS_TO", ("Interface", "Struct"))]:
             pairs = {(r["source table name"], r["destination table name"])
                      for r in rows(session, f"CALL SHOW_CONNECTION('{table}') RETURN *")}
             assert binding in pairs, (table, binding, pairs)
@@ -94,7 +102,14 @@ for reopening in range(2):
     object_call = dict(call, called_name="Factory", called_line_number=3, line_number=12, full_call_name="Factory")
     writer.write_function_call_groups(file_to_object=[object_call])
     writer.write_function_call_groups(file_to_object=[dict(object_call, resolution_tier=8, line_number=13)])
+    model = {"label": "Class", "name": "User", "path": "/repo/models.ts", "line_number": 5,
+             "struct_name": "User", "struct_path": "/repo/user.go", "struct_line_number": 3}
+    writer.write_model_links([model, dict(model, line_number=50)])
+    writer.write_model_links([model])
+    assert writer.get_inheritance_neighbor_paths("/repo/user.go") == {"/repo/models.ts"}
     with driver.session() as session:
+        assert rows(session, "MATCH (:Class)-[r:MAPS_TO]->(:Struct) RETURN r.line_number AS line") == [{"line": 5}]
+        assert rows(session, "MATCH (:Class)-[r:MAPS_TO]->(:DbTable) RETURN r.datastore AS name") == [{"name": "jpa"}]
         for table in ("CALLS", "HEURISTIC_CALLS"):
             assert rows(session, f"MATCH (:Function)-[r:{table}]->(:Function) WHERE r.args_key = '[\"new\"]' RETURN count(*) AS n") == [{"n": 1}], table
             assert rows(session, f"MATCH (:File)-[:{table}]->(:Object) RETURN count(*) AS n") == [{"n": 1}], table

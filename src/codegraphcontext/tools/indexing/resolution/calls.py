@@ -4,7 +4,7 @@
 from collections import defaultdict
 from pathlib import Path
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 from ....cli.config_manager import get_config_value
 from ...type_utils import strip_type_modifiers
@@ -12,7 +12,13 @@ from ...languages.js_reexports import binding_imports
 from ....utils.debug_log import info_logger
 from .commonjs_targets import CommonjsTargets
 from .java_targets import JavaTargets
-from .js_runtime_globals import JS_RUNTIME_GLOBALS, js_module_bound_names
+from .cgo import C_FAMILY, Cgo
+from .cpp_types import CppTypes
+from .go_calls import GoCalls
+from .javascript_import_targets import JS_FAMILY, JavascriptImportTargets
+from .js_runtime_globals import JS_RUNTIME_GLOBALS, js_import_rebound, js_module_bound_names, js_nested_function_visible
+from .rpc_bridge import rpc_bridge_calls
+from .wails_bridge import wails_bridge_calls
 # the path helpers live in the Python import-target layer (standard library only)
 from .python_import_targets import (
     UNBOUND,
@@ -82,7 +88,8 @@ _SUFFIX_TO_LANG = {
     ".ts": "typescript", ".tsx": "typescript", ".mts": "typescript", ".cts": "typescript",
     ".go": "go",
     ".rs": "rust",
-    ".cpp": "cpp", ".hpp": "cpp", ".hh": "cpp",
+    ".cpp": "cpp", ".cc": "cpp", ".cxx": "cpp", ".hpp": "cpp", ".hh": "cpp",
+    ".hxx": "cpp", ".h++": "cpp", ".c++": "cpp", ".inl": "cpp", ".ipp": "cpp", ".tcc": "cpp",
     ".c": "c", ".h": "c",
     ".cs": "c_sharp",
     ".kt": "kotlin",
@@ -153,6 +160,7 @@ def resolve_function_call(
     repo_root: Optional[str] = None,
     python_import_target: Any = None,
     python_member: Optional[Member] = None,
+    js_import_target: Any = None,
 ) -> Optional[Dict[str, Any]]:
     """Resolve a single function call to its target. Returns call params dict or None if skipped.
 
@@ -167,10 +175,21 @@ def resolve_function_call(
 
     *python_member*: the method a Python ``receiver.method()`` call reaches, when the
     receiver's type is known (``python_receiver_types``).
+
+    *js_import_target*: the function a JavaScript / TypeScript call reaches
+    through a named import (``_js_import_call_target``), if any.
+
     """
     caller_lang = detect_lang_from_path(caller_file_path)
     called_name = call["name"]
-    if called_name in __builtins__ and python_member is None:
+    full_name = call.get("full_name", called_name)
+    if called_name in __builtins__ and python_member is None and not (
+        caller_lang in JS_FAMILY
+        and (js_import_target is not None or called_name in local_names and _js_bare_callee(full_name, called_name))
+    ):
+        # A bare JavaScript call `list(...)` names a binding in scope, not Python's builtin. It has to be
+        # known, though: `next()` calls a parameter more often than some function of the repository.
+        # A member call `map.set(...)` stays filtered, unless an import tells its target: only its name could be matched.
         return None
 
     resolved_called_name = called_name
@@ -282,6 +301,12 @@ def resolve_function_call(
                 imported_name=getattr(python_import_target, "name", called_name),
             )
             return None
+
+    if js_import_target is not None:
+        resolved_path = js_import_target.path
+        resolved_called_name = js_import_target.name
+        resolved_called_line_number = js_import_target.line
+        resolution_tier = 6
 
     def canonical_type(type_name: Optional[str]) -> Optional[str]:
         if not type_name:
@@ -1425,6 +1450,13 @@ def resolve_function_call(
         )
         return None
 
+    if not resolved_path and imported_call_name == "default" and caller_lang in JS_FAMILY:
+        # `import request from "supertest"`: what a module exports by default is not called so, and a method
+        # `default` somewhere else is no guess
+        if called_name not in local_names and _js_bare_callee(call.get("full_name"), called_name):
+            record_skip("default_import_unresolved")
+            return None
+        imported_call_name = None
     if not resolved_path and imported_call_name and imported_call_name in imports_map:
         possible_paths = imports_map[imported_call_name]
         if possible_paths:
@@ -1729,7 +1761,130 @@ def resolve_function_call(
     }
 
 
-_JS_CALLEE = re.compile(r"\s*(?:new\s+)?([A-Za-z_$][\w$]*)\s*(?:<|\(|\?\.\(|`|$)")
+_JS_CALLEE = re.compile(r"\s*(?:new\s+)?((?:[^\W\d]|\$)[\w$]*)\s*(?:<|\(|\?\.\(|`|$)")
+_JS_MEMBER_CALLEE = re.compile(
+    r"\s*(?:(?:await|new)\s+)?((?:[^\W\d]|\$)[\w$]*(?:\s*\??\.\s*(?:[^\W\d]|\$)[\w$]*)+)\s*(?:<|\(|\?\.\(|$)"
+)
+
+
+class _JsCallers:
+    """The caller of an edge from JS/TS code that the graph has a node for.
+
+    The parser names the function around a call by the property that holds it, `{ render: () => h() }`, and by the
+    class for a decorator or a field, but only functions that are declared, assigned to a variable or methods get a
+    node. The edge of such a call found no caller and was lost when it was written. It is the call of the function
+    around it, or of the file, as for the callback of `it("…", () => …)`."""
+
+    def __init__(self, all_file_data: List[Dict[str, Any]]):
+        self._files = {_resolved_posix(data["path"]): data for data in all_file_data}
+        self._functions: Dict[str, Dict[Tuple[str, int], int]] = {}  # path -> (name, line) -> last line
+        self._around: Dict[Tuple[str, int], Optional[Tuple[str, int]]] = {}  # (path, line) -> (name, line)
+
+    def __call__(self, edge: Dict[str, Any]) -> Dict[str, Any]:
+        path, name, line = edge["caller_file_path"], edge.get("caller_name"), edge.get("caller_line_number")
+        if path not in self._functions:
+            functions = self._files.get(path, {}).get("functions", ())
+            self._functions[path] = {(f["name"], f["line_number"]): f.get("end_line") or f["line_number"] for f in functions}
+        functions = self._functions[path]
+        if (name, line) in functions or line is None:
+            return edge
+        if (path, line) not in self._around:
+            # a function that starts or ends on this line may as well be a neighbour, in minified code above all
+            around = [(first, -last, outer) for (outer, first), last in functions.items() if first < line < last]
+            self._around[(path, line)] = (max(around)[2], max(around)[0]) if around else None
+        if found := self._around[(path, line)]:
+            return {**edge, "caller_name": found[0], "caller_line_number": found[1]}
+        edge = {key: value for key, value in edge.items() if key not in ("caller_name", "caller_line_number")}
+        return {**edge, "type": "file"}
+
+
+def _js_import_call_target(
+    targets: "JavascriptImportTargets",
+    file_data: Dict[str, Any],
+    call: Dict[str, Any],
+    function_index: Dict[Tuple[str, str], List[Dict[str, Any]]],
+) -> Optional[Union[Found, External]]:
+    """The top-level function or class a JS/TS call ``name(…)`` or ``new name(…)`` reaches through
+    an ES import of *name* from an indexed module, which may export it from another one, or a call
+    ``ns.name(…)`` through a namespace: ``import * as ns``, or an export that stands for one. Also
+    ``Class.name(…)``, and ``object.name(…)`` where the graph has the functions of the object.
+    ``External`` if the import leads out of the graph: to a package from outside of the repository,
+    or an export that is no function, ``export const load = create(…)``; and where a parameter or a
+    variable has the name of such an object.
+    None keeps the general resolution: a member of anything else, a CommonJS binding, a module that
+    is not found, or a name that it does not export."""
+    name = call.get("name")
+    if not name or call.get("inferred_obj_type"):
+        return None
+    names = [name] if _js_bare_callee(call.get("full_name"), name) else _js_member_names(call["full_name"])
+    if not names or names[-1] != name:
+        return None
+
+    def functions(path: str, function: str, of: str = "") -> List[Dict[str, Any]]:
+        """Those at the top level, or the ones *of* an object or a class."""
+        found = function_index.get((path, function), [])
+        if of:
+            return [fn for fn in found if fn.get("object") == of or fn.get("class_context") == of]
+        return [fn for fn in found if not fn.get("class_context") and not fn.get("context") and "object" not in fn]
+
+    own_path = _resolved_posix(file_data["path"])
+    of_object = functions(own_path, name, ".".join(names[:-1])) if len(names) > 1 else []
+    hidden = js_import_rebound(file_data, names[0], call.get("line_number"))
+    binds = [hidden[3]] if hidden and hidden[3] else [] if hidden else [
+        (imp["source"], imp.get("name")) for imp in binding_imports(file_data)
+        if (imp.get("alias") or imp.get("name")) == names[0] and imp.get("source")
+    ]
+    if len(binds) != 1:  # not imported: a constant of this file maybe
+        if len(of_object) != 1 or "object" not in of_object[0]:
+            return None
+        return External(name) if hidden else Found(own_path, name, "Function", of_object[0].get("line_number"))
+    source, original = binds[0]
+    if not original or original == source or original == "*" and len(names) == 1:
+        return None
+    module = targets.module(file_data["path"], source)
+    if not module:
+        # a member of a single name from outside may be anything, one of a namespace is what the package exports
+        outside = len(names) == 1 or original == "*" and len(names) == 2
+        return External(name) if outside and targets.packages.is_external(file_data["path"], source) else None
+    if len(names) > 1 and original != "*" and not _js_calls_the_result(call):
+        # `User.of(…)` of a class, `backend.auth.login(…)` of an object
+        key = module, original, *names[1:]
+        if key not in targets.members:
+            targets.members[key] = None
+            class_ = targets.exported(module, original)[0] if len(names) == 2 else None
+            holder = targets.function(
+                module, original, lambda path, held: bool(functions(path, name, ".".join([held, *names[1:-1]])))
+            )
+            if original == "default" and not isinstance(holder, tuple):
+                holder = module, "default"
+            owner = (class_.path, class_.name) if class_ and class_.label == "Class" else holder
+            members = functions(owner[0], name, ".".join([owner[1], *names[1:-1]])) if isinstance(owner, tuple) else []
+            if len(members) == 1:
+                targets.members[key] = Found(owner[0], name, "Function", members[0].get("line_number"))
+        if targets.members[key]:
+            return targets.members[key]
+    for member in names[1:]:
+        module = module if original == "*" else targets.namespace(module, original)
+        if not module:
+            return None
+        original = member
+    if len(names) > 1 and _js_calls_the_result(call):
+        return None
+
+    target = targets.function(module, original, lambda path, function: len(functions(path, function)) == 1)
+    if isinstance(target, tuple):
+        return Found(*target, "Function", functions(*target)[0].get("line_number"))
+    if isinstance(target, External):
+        return target
+    class_, declaring = targets.exported(module, original)
+    if class_ and class_.label == "Class":
+        return class_
+    # `export default trace(mover)` under the name that the import gives it, or several definitions of one name
+    local = names[-1] if original == "default" else original
+    if original == "default" and local in targets.default_expressions.get(module, ()) and len(functions(module, local)) == 1:
+        return Found(module, local, "Function", functions(module, local)[0].get("line_number"))
+    is_value = declaring and not any(function_index.get(place) for place in declaring)
+    return External(name) if is_value and len(names) == 1 else None
 
 
 def _js_bare_callee(full_name: Optional[str], name: str) -> bool:
@@ -1743,6 +1898,30 @@ def _js_bare_callee(full_name: Optional[str], name: str) -> bool:
         return True
     match = _JS_CALLEE.match(full_name)
     return bool(match) and match.group(1) == name
+
+
+def _js_member_names(full_name: str) -> List[str]:
+    """[ns, name] of the call expression ``ns.name(…)``; empty if anything but names is before the call."""
+    match = _JS_MEMBER_CALLEE.match(full_name)
+    return re.split(r"\s*\??\.\s*", match.group(1)) if match else []
+
+
+def _js_calls_the_result(call: Dict[str, Any]) -> bool:
+    """True for ``ns.name(…).name(…)``, a method of what the function returns."""
+    text = call["full_name"].rstrip()
+    if not text.endswith(")"):
+        return False
+    text = text[:-1].rstrip(" \n\r\t,")
+    for argument in reversed(call.get("args") or []):  # what is left without them is the callee
+        text = text.removesuffix(argument).rstrip(" \n\r\t,")
+    rest = text.removesuffix("(").rstrip()[_JS_MEMBER_CALLEE.match(text).end(1) :].strip()
+    types = rest.removeprefix("?.").replace("=>", "")
+    depth = 0
+    for i, char in enumerate(types):
+        depth += (char == "<") - (char == ">")
+        if not depth:  # one list of type arguments may follow the name, and nothing else
+            return i + 1 < len(types)
+    return bool(types)
 
 
 def _calls_the_name_itself(full_name: Optional[str], name: str) -> bool:
@@ -1853,6 +2032,10 @@ def build_function_call_groups(
     # Covers every non-Function node type so we can emit label-specific MATCH queries.
     # Symbols absent from this map are assumed to be Function nodes.
     file_symbol_labels: Dict[str, Dict[str, str]] = {}
+    # (path, name, line) of the functions that share their name with such a symbol of the file, as a
+    # constructor does with its class. An edge with `exact_target` means the one on its line; the others
+    # are told by the name alone and mean the symbol.
+    namesake_functions: set = set()
     for fd in all_file_data:
         fp = _resolved_posix(fd["path"])
         sym_labels: Dict[str, str] = {}
@@ -1871,6 +2054,16 @@ def build_function_call_groups(
             for item in fd.get(label, []):
                 sym_labels[item["name"]] = neo4j_label
                 targets.add(item["name"])
+        labelled = {
+            (item["name"], item.get("line_number"))
+            for key in ("classes", "interfaces", "traits", "structs", "enums", "records", "unions", "objects")
+            for item in fd.get(key, [])
+        }
+        namesake_functions.update(
+            (fp, fn["name"], fn.get("line_number"))
+            for fn in fd.get("functions", [])
+            if fn["name"] in sym_labels and (fn["name"], fn.get("line_number")) not in labelled
+        )
         file_symbol_labels[fp] = sym_labels
         file_class_lookup[fp] = targets
 
@@ -2260,7 +2453,7 @@ def build_function_call_groups(
                 "typescript": {".ts", ".tsx"},
                 "go":         {".go"},
                 "rust":       {".rs"},
-                "cpp":        {".cpp", ".h", ".hpp", ".hh"},
+                "cpp":        {".cpp", ".cc", ".cxx", ".h", ".hpp", ".hh", ".hxx", ".h++", ".c++", ".inl", ".ipp", ".tcc"},
                 "c":          {".c", ".h"},
                 "c_sharp":    {".cs"},
                 # Kotlin/JVM projects routinely call Java classes directly; keep
@@ -2300,9 +2493,11 @@ def build_function_call_groups(
                 _lang_imports_cache[caller_lang] = filtered
         return _lang_imports_cache[caller_lang]
 
+    # A dict for its keys: every call site that passes the same callback names the same
+    # target, and each target makes an edge per call of the parameter.
     callback_arg_targets: Dict[
-        Tuple[str, str, str], List[Tuple[str, str, Optional[int]]]
-    ] = defaultdict(list)
+        Tuple[str, str, str], Dict[Tuple[str, str, Optional[int]], None]
+    ] = defaultdict(dict)
 
     # Precompute name -> [(file_path, func)] once (O(F)). Previously functions_named
     # scanned the entire function_index per call, making the callback-argument
@@ -2331,23 +2526,116 @@ def build_function_call_groups(
             lang = _path_lang[path] = detect_lang_from_path(path)
         return languages_are_compatible(caller_lang, lang)
 
+    # The targets of a parameter are read only where its own function calls it, so a
+    # parameter no call in the file names needs none. Without this, short names shared
+    # by thousands of functions (`f(a, b)`) pair up into gigabytes on a large repository.
+    called_names = {
+        (_resolved_posix(fd["path"]), call.get("name"))
+        for fd in all_file_data
+        for call in fd.get("function_calls", [])
+    }
+
+    js_targets: Optional[JavascriptImportTargets] = None
+    commonjs_targets: Optional[CommonjsTargets] = None
+
+    def required_js_edge(fd, call):
+        nonlocal commonjs_targets
+        if commonjs_targets is None:
+            commonjs_targets = CommonjsTargets(all_file_data)
+        return commonjs_targets.edge(fd, call)
+
+    def js_imported_callee(fd, call):
+        nonlocal js_targets
+        if js_targets is None:
+            js_targets = JavascriptImportTargets(all_file_data)
+        return _js_import_call_target(js_targets, fd, call, function_index)
+
+    def js_argument(fd, path, name, call):
+        """Resolve the value passed to a callback parameter in the caller's scope."""
+        line = call.get("line_number")
+        imported = js_imported_callee(fd, {"name": name, "line_number": line})
+        if isinstance(imported, Found):
+            return imported.path, imported.name, imported.line
+        if imported or js_import_rebound(fd, name, line):
+            return None
+        # A constructor parameter can receive a class, even one without an
+        # explicit constructor. A same-named export in another module is
+        # unrelated unless there is an import that reaches it.
+        if file_symbol_labels[path].get(name) == "Class":
+            candidates = class_index.get((path, name), [])
+        else:
+            candidates = function_index.get((path, name), [])
+        local = [
+            fn for fn in candidates
+            if not fn.get("class_context") and "object" not in fn
+            and (not fn.get("context") or js_nested_function_visible(fd, name, line))
+        ]
+        if len(local) != 1:
+            return None
+        context = call.get("context")
+        if isinstance(context, (tuple, list)) and context and context[0]:
+            scope = context[0]
+            scope_line = context[2] if len(context) > 2 else None
+            if any(
+                (scope_line is None or fn.get("line_number") == scope_line) and name in (fn.get("args") or [])
+                for fn in function_index.get((path, scope), [])
+            ) or any(v.get("context") == scope and v.get("name") == name for v in (fd.get("variables") or [])):
+                return None
+        return path, name, local[0].get("line_number")
+
     for fd in all_file_data:
         caller_fp = _resolved_posix(fd["path"])
         caller_site_lang = detect_lang_from_path(caller_fp)
+        if caller_site_lang == "go":  # see GoCalls
+            continue
         for call in fd.get("function_calls", []):
             callee_name = call.get("name")
             if not callee_name:
                 continue
             call_args = call.get("args") or []
-            for callee_fp, callee_fn in functions_named(callee_name):
+            if not call_args:
+                continue
+            callees = functions_named(callee_name)
+            if caller_site_lang in JS_FAMILY:
+                if not any(re.fullmatch(r"[A-Za-z_]\w*", str(arg).strip()) for arg in call_args):
+                    continue
+                if "require_target" in call:
+                    edge = required_js_edge(fd, call)
+                    if edge is None:
+                        continue
+                    imported = Found(
+                        edge["called_file_path"], edge["called_name"], edge["target_label"], edge["called_line_number"]
+                    )
+                else:
+                    imported = js_imported_callee(fd, call)
+                if isinstance(imported, Found):
+                    callees = [
+                        (imported.path, fn) for fn in function_index.get((imported.path, imported.name), [])
+                        if fn.get("line_number") == imported.line
+                    ] if imported.label == "Function" else []
+                elif imported or js_import_rebound(fd, callee_name, call.get("line_number")):
+                    continue
+                elif _js_bare_callee(call.get("full_name"), callee_name):
+                    callees = [callee for callee in callees if callee[0] == caller_fp]
+            elif caller_site_lang in ("c", "cpp") and _calls_the_name_itself(call.get("full_name"), callee_name):
+                # A function the file defines, maybe as `static`, is not the one of another file.
+                callees = [callee for callee in callees if callee[0] == caller_fp] or callees
+            for callee_fp, callee_fn in callees:
                 if not same_language(caller_site_lang, callee_fp):
                     continue
                 params = callee_fn.get("args") or callee_fn.get("parameters") or []
                 for param_index, param in enumerate(params):
                     if param_index >= len(call_args):
                         break
+                    if (callee_fp, param) not in called_names:
+                        continue
                     arg_text = str(call_args[param_index]).strip()
                     if not re.fullmatch(r"[A-Za-z_]\w*", arg_text):
+                        continue
+                    if caller_site_lang in JS_FAMILY:
+                        target = js_argument(fd, caller_fp, arg_text, call)
+                        if target:
+                            callback_arg_targets[(callee_fp, callee_fn["name"], param)][target] = None
                         continue
                     callback_matches = [
                         match for match in functions_named(arg_text)
@@ -2360,16 +2648,22 @@ def build_function_call_groups(
                         if same_file:
                             callback_matches = same_file
                     for target_fp, target_fn in callback_matches:
-                        callback_arg_targets[(callee_fp, callee_name, param)].append(
+                        callback_arg_targets[(callee_fp, callee_name, param)][
                             (target_fp, arg_text, target_fn.get("line_number"))
-                        )
+                        ] = None
 
     # Python from-import bindings resolve through the imported module's file; built
     # on the first Python file, over every file of the run.
     py_targets: Optional[PythonImportTargets] = None
     py_receivers: Optional[PythonReceiverTypes] = None
     java_targets = JavaTargets(all_file_data)
-    commonjs_targets: Optional[CommonjsTargets] = None
+    go_calls: Optional[GoCalls] = None
+    cgo = Cgo(all_file_data) if any(data.get("cgo") for data in all_file_data) else None
+    cpp_types: Optional[CppTypes] = None
+    if cgo:
+        go_calls = GoCalls(all_file_data, cgo)
+        for parameter, passed in go_calls.passed_to_c().items():
+            callback_arg_targets[parameter].update(passed)
 
     for idx, file_data in enumerate(all_file_data):
         caller_file_path = _resolved_posix(file_data["path"])
@@ -2387,6 +2681,9 @@ def build_function_call_groups(
             class_names.update({i["name"] for i in file_data.get(label, [])})
             
         local_names = func_names | class_names
+        # `save` of `const api = { save: … }` is no name by itself
+        only_members = {f["name"] for f in file_data.get("functions", []) if "object" in f} - class_names
+        only_members -= {f["name"] for f in file_data.get("functions", []) if "object" not in f}
         local_class_bases = {
             c["name"]: c.get("bases", []) for c in file_data.get("classes", [])
         }
@@ -2929,6 +3226,18 @@ def build_function_call_groups(
                 ]
             return matches[0] if len(matches) == 1 else None
 
+        if caller_lang == "go":
+            if go_calls is None:
+                go_calls = GoCalls(all_file_data, cgo)
+            for call in file_data.get("function_calls", []):
+                for edge in go_calls.edges(file_data, call, diagnostics):
+                    tier = edge["resolution_tier"]
+                    edge["confidence"] = _TIER_CONFIDENCE[tier]
+                    edge["confidence_label"] = _confidence_label(tier, False)
+                    edge["exact_target"] = True
+                    resolved_calls.append(edge)
+            continue
+
         for call in file_data.get("function_calls", []):
             if caller_lang == "java" and "java_scopes" in file_data and "java_call" in call:
                 java_edges = java_targets.edges(file_data["path"], call, diagnostics)
@@ -2936,9 +3245,7 @@ def build_function_call_groups(
                     resolved_calls.extend(java_edges)
                     continue
             if "require_target" in call:
-                if commonjs_targets is None:
-                    commonjs_targets = CommonjsTargets(all_file_data)
-                required_edge = commonjs_targets.edge(file_data, call)
+                required_edge = required_js_edge(file_data, call)
                 if required_edge is not None:
                     resolved_calls.append(required_edge)
                     continue
@@ -3004,7 +3311,7 @@ def build_function_call_groups(
                         continue
                     callback_targets = callback_arg_targets.get(
                         (caller_file_path, enclosing_fn["name"], called_name),
-                        [],
+                        {},
                     )
                     if callback_targets:
                         for target_fp, target_name, target_line in callback_targets:
@@ -3045,6 +3352,55 @@ def build_function_call_groups(
                         "resolution_tier": 2,
                     })
                     continue
+            by_type = None
+            if caller_lang == "cpp" and call.get("cpp_call") is None and call.get("call_kind") == "constructor":
+                continue  # `new X` where the types do not follow
+            if caller_lang == "cpp" and call.get("cpp_call") is not None:
+                if cpp_types is None:
+                    cpp_types = CppTypes(all_file_data, cgo and cgo.compiled_one)
+                typed_target, reason = cpp_types.target(caller_file_path, call["cpp_call"])
+                if typed_target:
+                    same_file = typed_target[0] == caller_file_path
+                    by_type = [typed_target], 3 if call.get("inferred_obj_type") else 2 if same_file else 5
+                elif (
+                    reason in ("external", "ambiguous")
+                    or call.get("call_kind") == "constructor"
+                    or (reason == "undefined" and call.get("inferred_obj_type"))
+                ):
+                    continue  # its code is not in the index, or it is one of several overloads
+                elif cpp_types.is_variable(caller_file_path, call["cpp_call"]):
+                    around = enclosing_fn or {"line_number": 1, "end_line": call["line_number"]}
+                    lambdas = [
+                        fn["line_number"]
+                        for fn in file_data.get("functions") or ()
+                        if fn["name"] == call["name"] and around["line_number"] <= fn["line_number"] <= call["line_number"]
+                    ]
+                    if not lambdas:
+                        continue  # what it holds is not known
+                    by_type = [(caller_file_path, call["name"], max(lambdas))], 2
+            if not by_type and cgo and caller_lang in C_FAMILY and not call.get("inferred_obj_type"):
+                by_type = cgo.targets_from_c(caller_file_path, call["name"])
+            if by_type and enclosing_fn:
+                targets, tier = by_type
+                for target_fp, target_name, target_line in targets:
+                    resolved_calls.append({
+                        "type": "function",
+                        "caller_name": enclosing_fn["name"],
+                        "caller_file_path": caller_file_path,
+                        "caller_line_number": enclosing_fn["line_number"],
+                        "called_name": target_name,
+                        "called_file_path": target_fp,
+                        "called_line_number": target_line,
+                        "called_context": None,
+                        "line_number": call.get("line_number"),
+                        "args": call.get("args", []),
+                        "full_call_name": call.get("full_name", call["name"]),
+                        "confidence": _TIER_CONFIDENCE[tier],
+                        "confidence_label": _confidence_label(tier, False),
+                        "resolution_tier": tier,
+                        "exact_target": True,
+                    })
+                continue
             context = call.get("context")
             context_name = context[0] if context and len(context) == 3 else None
             current_call_scope = call_scope(call)
@@ -3231,9 +3587,10 @@ def build_function_call_groups(
                     global_name in JS_RUNTIME_GLOBALS
                     and global_name not in js_bound_names
                     and _js_bare_callee(call_to_resolve.get("full_name"), global_name)
+                    and not js_nested_function_visible(file_data, global_name, call_line)
                 ):
                     # `new Promise(...)`, `setTimeout(...)`, `parseInt(...)` with no
-                    # import or module-level declaration of the name in this file: the
+                    # import or declaration of the name that this line sees: the
                     # runtime global. A function nested in another file's (or this
                     # file's) IIFE, or a method that shares the name, is not it (#1940).
                     if diagnostics is not None:
@@ -3260,6 +3617,48 @@ def build_function_call_groups(
                         "call_kind": call_to_resolve.get("call_kind", "call"),
                     })
                 continue
+            js_import_target = None
+            call_imports = local_imports
+            js_bare = caller_lang in JS_FAMILY and _js_bare_callee(
+                call_to_resolve.get("full_name"), call_to_resolve.get("name")
+            )
+            if caller_lang in JS_FAMILY:
+                called = call_to_resolve.get("name")
+                if js_targets is None:
+                    js_targets = JavascriptImportTargets(all_file_data)
+                js_import_target = _js_import_call_target(js_targets, file_data, call_to_resolve, function_index)
+                if isinstance(js_import_target, External):
+                    # `import { describe } from "vitest"`: a method `describe` of the repository is not meant,
+                    # and neither is a function `load` that shares its name with `export const load = create(…)`
+                    if diagnostics is not None:
+                        diagnostics.append({
+                            "reason": "js_external_import",
+                            "caller_name": context_name,
+                            "caller_file_path": caller_file_path,
+                            "line_number": call_line,
+                            "full_call_name": call_to_resolve.get("full_name", called),
+                            "call_kind": call_to_resolve.get("call_kind", "call"),
+                        })
+                    continue
+                if called in local_imports and js_import_rebound(file_data, called, call_line):
+                    call_imports = {name: source for name, source in local_imports.items() if name != called}
+                    if (
+                        js_import_target is None
+                        and _js_bare_callee(call_to_resolve.get("full_name"), called)
+                        and not js_nested_function_visible(file_data, called, call_line)
+                        and called not in local_class_bases
+                    ):
+                        # `function f({ load }) { load() }`: whatever it holds, no function elsewhere is meant
+                        if diagnostics is not None:
+                            diagnostics.append({
+                                "reason": "js_hidden_import",
+                                "caller_name": context_name,
+                                "caller_file_path": caller_file_path,
+                                "line_number": call_line,
+                                "full_call_name": call_to_resolve.get("full_name", called),
+                                "call_kind": call_to_resolve.get("call_kind", "call"),
+                            })
+                        continue
 
             python_import_target = None
             if caller_lang == "python":
@@ -3270,8 +3669,8 @@ def build_function_call_groups(
             resolved = resolve_function_call(
                 call_to_resolve,
                 caller_file_path,
-                local_names,
-                local_imports,
+                local_names - only_members if js_bare and only_members else local_names,
+                call_imports,
                 effective_imports_map,
                 skip_external,
                 local_class_bases=local_class_bases,
@@ -3289,9 +3688,32 @@ def build_function_call_groups(
                 repo_root=file_data.get("repo_path"),
                 python_import_target=python_import_target,
                 python_member=python_member,
+                js_import_target=js_import_target,
             )
             if not resolved:
                 continue
+            if js_import_target is not None:
+                resolved["exact_target"] = True
+            elif js_bare:
+                target_path, target_name = resolved.get("called_file_path"), resolved.get("called_name")
+                targets_there = function_index.get((_resolved_posix(target_path), target_name)) if target_path else None
+                if targets_there and all("object" in fn for fn in targets_there):
+                    continue
+                source = next(
+                    (i["source"] for i in binding_imports(file_data) if (i.get("alias") or i.get("name")) == called and i.get("source")),
+                    None,
+                )
+                # what the import means is not known, `import { load } from "~lib/x"`: a function of that name is a guess
+                # unless it is in a file of that path: `$lib/server/x` of SvelteKit in `src/lib/server/x.ts`
+                named = re.sub(r"\.[cm]?[jt]sx?$", "", (source or "").lstrip("@$~#./"))
+                if source and target_path != caller_file_path and not (
+                    named and named in _repo_relative_posix(target_path or "", file_data.get("repo_path"))
+                ) and resolved.get("resolution_tier", 9) < 8:
+                    resolved.update(
+                        resolution_tier=8,
+                        confidence=_TIER_CONFIDENCE[8],
+                        confidence_label=_confidence_label(8, False),
+                    )
             if call_to_resolve.get('call_kind') == 'generic_or_conversion':
                 target_path = resolved.get('called_file_path')
                 definitions = function_index.get((_resolved_posix(target_path), resolved.get('called_name')), []) if target_path else []
@@ -3308,7 +3730,7 @@ def build_function_call_groups(
             # Non-C++ languages (Java, Python, etc.) are intentionally excluded —
             # they work correctly with the existing generic query and have no
             # performance issue there.
-            _CPP_EXTS = ('.cpp', '.cc', '.cxx', '.c++', '.C', '.h', '.hpp', '.hxx', '.h++')
+            _CPP_EXTS = ('.cpp', '.cc', '.cxx', '.c++', '.C', '.h', '.hpp', '.hh', '.hxx', '.h++', '.inl', '.ipp', '.tcc')
             if resolved["type"] == "function":
                 caller_fp_raw = resolved["caller_file_path"]
                 if caller_fp_raw.endswith(_CPP_EXTS):
@@ -3367,6 +3789,17 @@ def build_function_call_groups(
         if (idx + 1) % 1000 == 0:
             info_logger(f"[CALLS] Resolved {idx + 1}/{len(all_file_data)} files... ({len(resolved_calls)} calls)")
 
+    emitted = {_resolved_posix(path) for path in emit_paths} if emit_paths is not None else None
+    for edge in (
+        wails_bridge_calls(all_file_data, emitted, diagnostics, go_calls.types if go_calls else None)
+        + rpc_bridge_calls(all_file_data, emitted, diagnostics, go_calls)
+        + (cgo.calls_in_macros(emitted) if cgo else [])
+    ):
+        edge["confidence"] = _TIER_CONFIDENCE[edge["resolution_tier"]]
+        edge["confidence_label"] = _confidence_label(edge["resolution_tier"], False)
+        edge["exact_target"] = True
+        resolved_calls.append(edge)
+
     info_logger(f"[CALLS] Resolution complete: {len(resolved_calls)} total CALLS edges identified.")
 
     fn_to_fn: List[Dict[str, Any]] = []
@@ -3380,7 +3813,7 @@ def build_function_call_groups(
     file_to_interface: List[Dict[str, Any]] = []
     file_to_object: List[Dict[str, Any]] = []
 
-    emitted = {_resolved_posix(path) for path in emit_paths} if emit_paths is not None else None
+    js_caller = _JsCallers(all_file_data)
     for edge in resolved_calls:
         # Normalize paths for DB consistency (Windows: backslash → forward slash)
         caller_fp = edge.get("caller_file_path")
@@ -3388,12 +3821,19 @@ def build_function_call_groups(
             edge["caller_file_path"] = _resolved_posix(caller_fp)
         if emitted is not None and edge.get("caller_file_path") not in emitted:
             continue
+        if edge.get("type") == "function" and detect_lang_from_path(edge["caller_file_path"]) in ("javascript", "typescript"):
+            edge = js_caller(edge)
+            if edge["type"] == "file" and edge.get("target_label") == "File":
+                continue  # `{ component: () => import("./page") }` outside of any function: File to File is no call
         called_fp = edge.get("called_file_path")
         if called_fp:
             edge["called_file_path"] = _resolved_posix(called_fp)
         called_path = _resolved_posix(edge.get("called_file_path", ""))
         called_name = edge.get("called_name")
         target_label = edge.get("target_label") or file_symbol_labels.get(called_path, {}).get(called_name)
+        is_exact = edge.pop("exact_target", False)
+        if target_label and is_exact and (called_path, called_name, edge.get("called_line_number")) in namesake_functions:
+            target_label = None
 
         if edge.get("type") == "parameter":
             fn_to_param.append(edge)

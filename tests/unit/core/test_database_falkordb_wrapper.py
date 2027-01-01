@@ -117,3 +117,15 @@ def test_factory_retries_falkordb_for_a_different_database_path(monkeypatch):
 
     assert isinstance(core.get_database_manager("/repo/failed/falkordb"), FallbackKuzuManager)
     assert isinstance(core.get_database_manager("/repo/working/falkordb"), PathScopedFalkorManager)
+
+
+@pytest.mark.parametrize("read_only, method", [(False, "query"), (True, "ro_query")])
+def test_run_sends_no_nul_characters(read_only, method):
+    graph = MagicMock()
+    rows = [{"name": 'bar("\0")', "args": ["\0a", 1, None], "path": "a.py", "line": 3}]
+    FalkorDBSessionWrapper(graph, read_only=read_only).run("UNWIND $batch AS row RETURN row", batch=rows, other="\0")
+    getattr(graph, method).assert_called_once_with(
+        "UNWIND $batch AS row RETURN row",
+        {"batch": [{"name": 'bar("")', "args": ["a", 1, None], "path": "a.py", "line": 3}], "other": ""},
+    )
+    assert rows[0]["name"] == 'bar("\0")'

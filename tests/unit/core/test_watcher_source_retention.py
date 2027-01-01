@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from codegraphcontext.core.watcher import RepositoryEventHandler
+from codegraphcontext.tools.tree_sitter_parser import TreeSitterParser
 
 
 class _Source(str):
@@ -97,3 +98,28 @@ def test_failed_scan_drops_partial_context(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="write failed"):
         handler._initial_scan()
     assert handler.all_file_data == []
+
+
+@pytest.mark.parametrize(
+    "before, after, changed",
+    [
+        ("type Name string", "type Name int", True),
+        ("func List(req A) {}", "func List(req B) {}", True),
+        ("func Serve() { s := &V1{}; rpc.Register(s) }", "func Serve() { s := &V2{}; rpc.Register(s) }", True),
+        ("type Name string", "type Name string // a comment", False),
+    ],
+)
+def test_go_types_that_link_rpc_calls_are_facts(tmp_path, monkeypatch, before, after, changed):
+    # neither a type declaration nor a parameter type is part of the parsed symbols without INDEX_SOURCE
+    path = tmp_path / "contract.go"
+    handler = RepositoryEventHandler(MagicMock(), tmp_path, perform_initial_scan=False)
+    monkeypatch.setattr(handler, "_iter_supported_files", lambda: [path])
+
+    def save(declaration):
+        path.write_text(f"package contract\n\n{declaration}\n", encoding="utf-8")
+        parsed = TreeSitterParser("go").parse(path, False, index_source=False)
+        handler._resolution_context(path, parsed)
+        return handler._resolution_context_changed
+
+    save(before)
+    assert save(after) is changed

@@ -115,7 +115,7 @@ cgc config set ALLOW_DB_DELETION false
 | **`DEFAULT_DATABASE`** | Windows or Python 3.10/3.11: `relate`; Linux/macOS with Python 3.12+: `falkordb` | Active database engine. Options: `relate`, `kuzudb`, `ladybugdb`, `falkordb`, `falkordb-remote`, `neo4j`, `nornic`. Saved choices take precedence. |
 | **`ENABLE_AUTO_WATCH`** | `false` | Starts a foreground watcher after successful CLI indexing; the terminal remains occupied until Ctrl+C. |
 | **`PARALLEL_WORKERS`** | `4` | Max thread pool size for parsing code files concurrently. Shared by full indexing and the file watcher. Values above 32 are clamped. An empty or invalid value falls back to 10 for a full index and 4 for the watcher. |
-| **`CACHE_ENABLED`** | `true` | Compatibility setting; current indexing does not consume this flag. Watcher parse reuse is in memory; persistent parsing cache is tracked in [#1288](https://github.com/CodeGraphContext/CodeGraphContext/issues/1288). |
+| **`CACHE_ENABLED`** | `true` | Keeps the results of parsing in `~/.codegraphcontext/cache/parse` and uses them again for files whose content is the same. Set to `false` to parse every file. |
 
 ### Indexing Scope Configurations
 

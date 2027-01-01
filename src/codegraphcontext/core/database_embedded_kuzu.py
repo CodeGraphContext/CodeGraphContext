@@ -21,8 +21,10 @@ from pathlib import Path
 from typing import Optional, Tuple, Dict, Any, List, ClassVar
 
 from codegraphcontext.core.graph_query import GraphQueryInterface
+from .embedded_recovery import DamagedDatabaseError, is_damage
 from .embedded_schema import (NODE_TABLES, REL_TABLES, NODE_PRIMARY_KEYS, NODE_PROPERTIES,
                               NODE_LIST_PROPERTIES, REL_LIST_PROPERTIES)
+from .ladybug_batches import changes_nodes, is_checked, rows_to_repeat
 from ..utils.cypher_ddl import is_schema_ddl
 from codegraphcontext.utils.debug_log import debug_log, info_logger, error_logger, warning_logger
 
@@ -186,6 +188,7 @@ class EmbeddedCompatState:
         self.lock = threading.Lock()
         self.disabled_query_types = set()
         self.logged_disabled_query_types = set()
+        self.node_changes = 0  # how many queries of all sessions changed nodes, see `ladybug_batches`
 
 
 class EmbeddedGraphManager(GraphQueryInterface):
@@ -254,6 +257,7 @@ class EmbeddedGraphManager(GraphQueryInterface):
                 if self._db is None:
                     backend = importlib.import_module(spec.python_module)
                     max_retries = 5
+                    is_new = not Path(self.db_path).exists()
                     for attempt in range(max_retries):
                         try:
                             buffer_pool_size = resolve_embedded_buffer_pool_size()
@@ -286,6 +290,10 @@ class EmbeddedGraphManager(GraphQueryInterface):
                             try:
                                 self._conn = temp_conn # Temporary assignment for _initialize_schema
                                 self._initialize_schema()
+                                if is_new:
+                                    # LadybugDB cannot read the log behind the creation of the tables again,
+                                    # and would lose all that is written before the first checkpoint.
+                                    temp_conn.execute("CHECKPOINT")
                             except Exception:
                                 # Do not retain a driver whose schema could not
                                 # be upgraded. Otherwise the next get_driver()
@@ -317,6 +325,10 @@ class EmbeddedGraphManager(GraphQueryInterface):
                             error_logger(f"{spec.display_name} is not installed. {spec.install_hint}")
                             raise ValueError(f"{spec.display_name} core missing.")
                         except Exception as e:
+                            if is_damage(e):
+                                self._db = self._pool = None
+                                error_logger(f"Failed to initialize {spec.display_name}: {e}")
+                                raise DamagedDatabaseError(spec.display_name, self.db_path, e) from e
                             if "lock" in str(e).lower() and attempt < max_retries - 1:
                                 wait = 0.5 * (2 ** attempt)
                                 warning_logger(
@@ -422,6 +434,9 @@ class EmbeddedGraphManager(GraphQueryInterface):
             ("Object", "occurrence_index", "INT64"),
             ("Repository", "indexed_at", "STRING"),
             ("Repository", "commit_hash", "STRING"),
+            ("Repository", "index_state", "STRING"),
+            ("Repository", "indexed_by", "STRING"),
+            ("File", "content_hash", "STRING"),
             # Spring endpoint / transactional properties on Function
             ("Function", "is_composable", "BOOLEAN"),
             ("Function", "http_method", "STRING"),
@@ -685,8 +700,11 @@ class EmbeddedDriverWrapper:
 class EmbeddedSessionWrapper:
     def __init__(self, pool_or_conn, write_lock=None, compat_state=None, display_name: str = "Embedded",
                  backend_id: str = "embedded"):
+        self._known_nodes: Dict[tuple, Any] = {}  # see `ladybug_batches`
+        self._known_since = 0  # the number of changes of nodes at that time
         self._write_lock = write_lock or threading.Lock()
         self._query_lock = self._write_lock
+        self.lost_rows = 0  # rows of batches that this session could not write and only warned about
         self._display_name = display_name
         self._backend_id = backend_id
         # Disabled-query-type state is shared via the manager's compat_state so
@@ -913,6 +931,12 @@ class EmbeddedSessionWrapper:
         return False
 
     def _execute_bound(self, query, parameters):
+        result = self._execute_as_bound(query, parameters)
+        if self._backend_id == "ladybugdb" and changes_nodes(query):
+            self._compat_state.node_changes += 1
+        return result
+
+    def _execute_as_bound(self, query, parameters):
         """Avoid Ladybug 0.19's implicit cache for multi-row numeric parameters.
 
         The driver's list-of-struct cache signature examines only its first
@@ -988,15 +1012,16 @@ class EmbeddedSessionWrapper:
                 # Struct-CONTAINS batch wrote 12; #1710). Locally an immediate
                 # identical re-run bound the stragglers, but on CI the drop
                 # survives re-execution, so after the batched pass every row
-                # is replayed as a single-row batch through the SAME translated
-                # query. MERGE is idempotent, so the union is safe; only
-                # ladybug pays the cost. The generic per-row rewrite path is
+                # that `rows_to_repeat` cannot show to be written is replayed
+                # as a single-row batch through the SAME translated query.
+                # MERGE is idempotent, so the union is safe; only ladybug pays
+                # the cost. The generic per-row rewrite path is
                 # deliberately NOT used here — its query surgery loses ~51
                 # CONTAINS edges (the #1612 signature).
                 if (
                     getattr(self, "_backend_id", "") == "ladybugdb"
                     and "MERGE" in query
-                    and ("-[" in query or "]->" in query)
+                    and is_checked(translated_query)
                     and "RETURN" not in query.upper()
                 ):
                     _u = re.search(r"UNWIND\s+\$(\w+)\s+AS\s+\w+", translated_query)
@@ -1010,6 +1035,12 @@ class EmbeddedSessionWrapper:
                         # union of idempotent MERGEs cannot otherwise shrink).
                         _single_failures = 0
                         _first_single_error = None
+                        if self._known_since != self._compat_state.node_changes:
+                            self._known_since = self._compat_state.node_changes
+                            self._known_nodes.clear()
+                        _rows = rows_to_repeat(
+                            self._execute_bound, translated_query, translated_params, _u.group(1), self._known_nodes
+                        )
                         for _row in _rows:
                             single = dict(translated_params)
                             single[_u.group(1)] = [_row]
@@ -1019,6 +1050,7 @@ class EmbeddedSessionWrapper:
                                 _single_failures += 1
                                 if _first_single_error is None:
                                     _first_single_error = str(_se)[:160]
+                        self.lost_rows += _single_failures
                         if _single_failures:
                             # warning, not debug: this is the only trace of a
                             # silently short ladybug write, and parity CI
@@ -1091,6 +1123,7 @@ class EmbeddedSessionWrapper:
                                 if "binder" in nested_err_str or "cannot find a valid label" in nested_err_str:
                                     # Expected: label-pair probing legitimately
                                     # misses on schemaless shapes.
+                                    self.lost_rows += 1
                                     continue
                                 # Transient failure (lock contention, buffer
                                 # pressure): retry the ROW once before dropping
@@ -1103,6 +1136,7 @@ class EmbeddedSessionWrapper:
                                     dropped += 1
                                     if first_drop_error is None:
                                         first_drop_error = str(retry_e)[:160]
+                        self.lost_rows += dropped
                         if dropped:
                             if dropped == len(batch_data) and dropped > 0:
                                 # Every row failing is systematic breakage, not

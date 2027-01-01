@@ -7,8 +7,8 @@ from typing import Any, FrozenSet, List, Optional, Set, Tuple
 
 from ...core.cgcignore import build_ignore_spec
 from ...utils.debug_log import debug_log, warning_logger
-from ...utils.path_ignore import IndexPathFilter, is_python_env
-from ...utils.path_sandbox import is_index_path_allowed
+from ...utils.path_ignore import IndexPathFilter, is_in_python_env, is_python_env
+from ...utils.path_sandbox import is_index_path_allowed, is_path_under_root
 from .constants import DEFAULT_IGNORE_PATTERNS
 
 # Generic file types that are added as minimal File nodes (no source parsing).
@@ -99,9 +99,12 @@ def discover_files_to_index(
     path: Path,
     cgcignore_path: Optional[str] = None,
     supported_extensions: Optional[Set[str]] = None,
+    *,
+    subtree: Optional[Path] = None,
 ) -> Tuple[List[Path], Path]:
     """
-    Returns (files, ignore_root). *ignore_root* is used for .cgcignore relative matching.
+    Returns (files, ignore_root). A *subtree* narrows the walk while preserving
+    the repository root for ignore rules and depth limits.
 
     ``supported_extensions`` should be the set of extensions the active parsers
     handle (e.g. ``set(parsers.keys())``).  When provided, only files whose
@@ -133,12 +136,32 @@ def discover_files_to_index(
 
     scope = IndexPathFilter.from_config()
 
+    max_depth = scope.max_depth
+    if subtree is not None:
+        if subtree.is_symlink() or not subtree.is_dir() or not subtree.is_relative_to(ignore_root):
+            return [], ignore_root
+        if not is_path_under_root(subtree, ignore_root):
+            return [], ignore_root
+        relative = subtree.relative_to(ignore_root)
+        if max_depth is not None:
+            max_depth -= len(relative.parts)
+            if max_depth <= 0:
+                return [], ignore_root
+        if scope.ignore_hidden and any(part.startswith(".") for part in relative.parts):
+            return [], ignore_root
+        if ignore_dirs.intersection(part.lower() for part in relative.parts):
+            return [], ignore_root
+        if is_python_env(subtree) or is_in_python_env(subtree, ignore_root):
+            return [], ignore_root
+        if spec and any(spec.match_file(parent.as_posix() + "/") for parent in (relative, *relative.parents)):
+            return [], ignore_root
+
     all_files = safe_walk(
-        path,
+        subtree if subtree is not None else path,
         spec=spec,
         ignore_dirs=ignore_dirs,
         ignore_root=ignore_root,
-        max_depth=scope.max_depth,
+        max_depth=max_depth,
         ignore_hidden=scope.ignore_hidden,
     )
 
@@ -177,6 +200,8 @@ def discover_files_to_index(
     for file in files:
         if is_index_path_allowed(file, admitted_root):
             resolved = file.resolve()
+            if subtree is not None and not resolved.is_relative_to(ignore_root):
+                continue
             # A visible symlink can point back into a pruned subtree.
             if scope.active and resolved != file and resolved.is_relative_to(ignore_root):
                 if scope.excludes(resolved.relative_to(ignore_root)):

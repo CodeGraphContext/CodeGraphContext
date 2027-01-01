@@ -31,7 +31,7 @@ def _ladybug_native_unavailable_reason():
 def _database_script(backend, path, code):
     env = os.environ.copy()
     env["CGC_RUNTIME_DB_TYPE"] = backend
-    env["CGC_EMBEDDED_BUFFER_POOL_MB"] = "64"
+    env["CGC_EMBEDDED_BUFFER_POOL_MB"] = "256"
     script = "\n".join([
         "from codegraphcontext.core import get_database_manager",
         "import json",
@@ -95,7 +95,7 @@ def test_migrates_graph_both_directions_without_loading_natives_in_parent(
         reason = _ladybug_native_unavailable_reason()
         if reason:
             pytest.skip(reason)
-    monkeypatch.setenv("CGC_EMBEDDED_BUFFER_POOL_MB", "64")
+    monkeypatch.setenv("CGC_EMBEDDED_BUFFER_POOL_MB", "256")
     source, target = tmp_path / "source", tmp_path / "target"
     _seed(source_backend, source)
     before = _snapshot(source_backend, source)
@@ -120,7 +120,7 @@ def test_populated_target_refused_before_export(tmp_path, monkeypatch):
     reason = _ladybug_native_unavailable_reason()
     if reason:
         pytest.skip(reason)
-    monkeypatch.setenv("CGC_EMBEDDED_BUFFER_POOL_MB", "64")
+    monkeypatch.setenv("CGC_EMBEDDED_BUFFER_POOL_MB", "256")
     source, target = tmp_path / "source", tmp_path / "target"
     _seed("ladybugdb", source)
     _seed("ladybugdb", target)
@@ -139,7 +139,7 @@ def test_target_populated_during_export_is_preserved(tmp_path, monkeypatch):
         pytest.skip("kuzu is not installed")
     from codegraphcontext.core import backend_migration
 
-    monkeypatch.setenv("CGC_EMBEDDED_BUFFER_POOL_MB", "64")
+    monkeypatch.setenv("CGC_EMBEDDED_BUFFER_POOL_MB", "256")
     source, target = tmp_path / "source", tmp_path / "target"
     checkpoint = tmp_path / "graph.cgc"
     _seed("kuzudb", source)
