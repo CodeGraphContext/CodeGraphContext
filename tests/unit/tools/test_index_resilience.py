@@ -80,6 +80,11 @@ async def test_pipeline_write_loop_catches_per_file_failures(tmp_path, monkeypat
             raise OSError("first file is unwritable")
         successful_writes.append(data["path"])
 
+    def write_files(batch, *args, **kwargs):
+        for data in batch:
+            write_file(data)
+
+    writer.add_files_to_graph.side_effect = write_files
     writer.add_file_to_graph.side_effect = write_file
     writer.add_minimal_file_node.side_effect = OSError("minimal node is unwritable")
 
@@ -102,11 +107,14 @@ async def test_pipeline_write_loop_catches_per_file_failures(tmp_path, monkeypat
     assert summary["failed_file_details"][0]["path"] == str(first)
     assert jobs.get_job(job_id).status == JobStatus.COMPLETED
     if failed_write == "file":
-        assert writer.add_file_to_graph.call_count == 3  # first attempt, retry, then second file
+        # Together they fail, so one by one: first attempt, retry, then the second file.
+        writer.add_files_to_graph.assert_called_once()
+        assert writer.add_file_to_graph.call_count == 3
         writer.add_minimal_file_node.assert_not_called()
     else:
         writer.add_minimal_file_node.assert_called_once()
-        writer.add_file_to_graph.assert_called_once()
+        writer.add_files_to_graph.assert_called_once()
+        writer.add_file_to_graph.assert_not_called()
 
 
 def test_relative_to_raises_for_a_path_outside_the_root():

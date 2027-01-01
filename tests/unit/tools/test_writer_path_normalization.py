@@ -236,11 +236,10 @@ class TestAddFileToGraph:
         }
         writer.add_file_to_graph(file_data, repo_name="myrepo", imports_map={}, repo_path_str=str(tmp_path))
 
-        all_kwargs = {}
-        for c in session.run.call_args_list:
-            all_kwargs.update(c.kwargs)
-
-        rel_path = all_kwargs.get("relative_path", "")
+        rel_path = next(
+            row["relative_path"] for c in session.run.call_args_list
+            for row in c.kwargs.get("batch", []) if "relative_path" in row
+        )
         assert "\\" not in rel_path, f"relative_path contains backslashes: {rel_path}"
         assert rel_path == "src/utils/helper.py"
 

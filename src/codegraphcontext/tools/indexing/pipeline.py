@@ -14,7 +14,7 @@ import os
 from ...core.jobs import JobManager, JobStatus
 from ...utils.debug_log import debug_log, error_logger, info_logger, warning_logger
 from .discovery import discover_files_to_index
-from .persistence.writer import GraphWriter
+from .persistence.writer import GraphWriter, file_write_batches
 from .pre_scan import pre_scan_for_imports
 from .operation import IndexingOperation
 from .phase_timings import SECONDS_DECIMALS, PhaseTimings, recording
@@ -328,8 +328,26 @@ async def _run_tree_sitter_phases(
     # IMPORTS edges are written inside add_file_to_graph and timed there as their
     # own phase (write_imports), which write_nodes excludes.
     with timings.phase("write_nodes"):
-        for file_data in sorted(all_file_data, key=lambda data: str(data.get("path") or "")):
+        ordered = sorted(all_file_data, key=lambda data: str(data.get("path") or ""))
+        written: set = set()
+        for batch in file_write_batches(data for data in ordered if "error" not in data):
+            try:
+                await _operation.run_in_thread(
+                    writer.add_files_to_graph,
+                    batch,
+                    repo_name,
+                    imports_map,
+                    repo_path_str=resolved_repo_path_str,
+                )
+                written.update(id(data) for data in batch)
+            except Exception as exc:  # noqa: BLE001 - the loop below writes these files one by one
+                _operation.check_cancelled(exc)
+                warning_logger(f"Writing {len(batch)} files together failed, writing them one by one: {exc}")
+
+        for file_data in ordered:
             repo_path = Path(file_data.pop("_index_repo_path"))
+            if id(file_data) in written:
+                continue
             try:
                 if "error" not in file_data:
                     await _operation.run_in_thread(

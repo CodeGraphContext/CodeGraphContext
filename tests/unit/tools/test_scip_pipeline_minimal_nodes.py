@@ -48,6 +48,13 @@ class _FakeParser:
         }
 
 
+def _written(writer) -> list:
+    """The files written with their symbols: SCIP documents in groups, supplements singly."""
+    files = [data for call in writer.add_files_to_graph.call_args_list for data in call.args[0]]
+    files += [call.args[0] for call in writer.add_file_to_graph.call_args_list]
+    return [Path(data["path"]) for data in files]
+
+
 async def _run(
     repo: Path, writer: MagicMock, supported: set[str], scip_files: tuple[Path, ...] = ()
 ) -> None:
@@ -88,8 +95,7 @@ async def test_generic_files_get_minimal_nodes(tmp_path: Path):
     await _run(repo, writer, supported={".cs"})
 
     parsed = {
-        Path(call.args[0]["path"]).name
-        for call in writer.add_file_to_graph.call_args_list
+        path.name for path in _written(writer)
     }
     minimal = {
         Path(call.args[0]).name
@@ -114,7 +120,7 @@ async def test_ignore_test_files_applies_to_scip_documents_and_supplements(tmp_p
     writer = MagicMock()
     await _run(tmp_path, writer, supported={".cs"}, scip_files=(program, scip_test))
 
-    assert {Path(call.args[0]["path"]) for call in writer.add_file_to_graph.call_args_list} == {
+    assert set(_written(writer)) == {
         program, supplement,
     }
 
@@ -146,7 +152,7 @@ async def test_graph_file_count_matches_discovery(tmp_path: Path):
     await _run(repo, writer, supported={".cs"})
 
     written = (
-        writer.add_file_to_graph.call_count + writer.add_minimal_file_node.call_count
+        len(_written(writer)) + writer.add_minimal_file_node.call_count
     )
     assert written == len(discovered), (
         f"graph would hold {written} File nodes but discovery expects "
@@ -169,7 +175,7 @@ async def test_scip_documents_and_supplements_follow_index_scope(tmp_path: Path,
 
     writer = MagicMock()
     await _run(tmp_path, writer, supported={".cs"}, scip_files=tuple(tmp_path / f for f in documents))
-    assert {Path(call.args[0]["path"]) for call in writer.add_file_to_graph.call_args_list} == {
+    assert set(_written(writer)) == {
         tmp_path / "src/Program.cs", tmp_path / "Support.cs",
     }
     writer.add_minimal_file_node.assert_not_called()
