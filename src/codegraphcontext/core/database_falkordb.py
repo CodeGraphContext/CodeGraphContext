@@ -292,7 +292,15 @@ class FalkorDBManager:
                 "CodeGraphContext uses redislite/FalkorDB, which does not support Windows.\n"
                 "Please run the project using WSL or Docker."
             )
-        
+
+        # Too long a path cannot be bound; without this the worker is waited for until the timeout.
+        longest = 103 if platform.system() == "Darwin" else 107
+        length = len(os.fsencode(self.socket_path))
+        if length > longest:
+            raise FalkorDBUnavailableError(
+                f"the path of its socket has {length} bytes and this system allows {longest}: {self.socket_path}"
+            )
+
         # 1. Try to connect first (maybe running from previous session or other process)
         if os.path.exists(self.socket_path):
             try:

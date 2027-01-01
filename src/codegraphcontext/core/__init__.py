@@ -53,6 +53,14 @@ def _fallback_db_path_for(db_path: Optional[str], target_backend: str) -> Option
     return db_path
 
 
+_fallback_reason: Optional[str] = None
+
+
+def database_fallback_reason() -> Optional[str]:
+    """Why the last get_database_manager() call returned another backend than asked for, or None."""
+    return _fallback_reason
+
+
 def _try_fallback_backends(db_path: Optional[str], candidates, *, reason: str):
     """
     Return the first available backend from ``candidates``, naming it in the log.
@@ -68,6 +76,8 @@ def _try_fallback_backends(db_path: Optional[str], candidates, *, reason: str):
     """
     from codegraphcontext.utils.debug_log import warning_logger
 
+    global _fallback_reason
+    _fallback_reason = reason
     for name in candidates:
         if name == 'kuzudb' and _is_kuzudb_available():
             from .database_kuzu import KuzuDBManager
@@ -212,6 +222,8 @@ def get_database_manager(db_path: Optional[str] = None) -> Union['DatabaseManage
     """
     from codegraphcontext.utils.debug_log import info_logger
 
+    global _fallback_reason
+    _fallback_reason = None
     db_type = os.getenv("CGC_RUNTIME_DB_TYPE") or os.getenv("DEFAULT_DATABASE")
 
     if db_type:
@@ -321,37 +333,13 @@ def get_database_manager(db_path: Optional[str] = None) -> Union['DatabaseManage
             return mgr
         except FalkorDBUnavailableError as falkor_err:
             mark_falkordb_unavailable()
-            info_logger(
-                f"FalkorDB Lite not functional in this environment ({falkor_err}). "
-                "Falling back to KùzuDB."
-            )
-            # fall through to KùzuDB below
+            reason = f"FalkorDB Lite is not functional here ({falkor_err})."
+    else:
+        reason = "FalkorDB Lite is not supported or not installed here."
 
-    # Implicit: KùzuDB (Unix fallback when Falkor Lite is unavailable)
-    if _is_kuzudb_available():
-        from .database_kuzu import KuzuDBManager
-        kuzu_path = _fallback_db_path_for(db_path, 'kuzudb')
-        info_logger(f"Using KùzuDB (default) at {kuzu_path or 'default path'}")
-        return KuzuDBManager(db_path=kuzu_path)
-
-    # Implicit: LadybugDB when available
-    if _is_ladybugdb_available():
-        from .database_ladybug import LadybugDBManager
-        ladybug_path = _fallback_db_path_for(db_path, 'ladybugdb')
-        info_logger(f"Using LadybugDB (default) at {ladybug_path or 'default path'}")
-        return LadybugDBManager(db_path=ladybug_path)
-
-    # Implicit: Neo4j when configured
-    if _is_neo4j_configured():
-        from .database import DatabaseManager
-        info_logger("Using Neo4j Server (auto-detected)")
-        return DatabaseManager()
-
-    # Implicit: Nornic when configured
-    if _is_nornic_configured():
-        from .database_nornic import NornicDBManager
-        info_logger("Using Nornic DB (auto-detected)")
-        return NornicDBManager()
+    mgr = _try_fallback_backends(db_path, ('kuzudb', 'ladybugdb', 'neo4j', 'nornic'), reason=reason)
+    if mgr is not None:
+        return mgr
 
     error_msg = "No database backend available.\n"
     error_msg += "Recommended: Install KùzuDB for zero-config ('pip install kuzu')\n"

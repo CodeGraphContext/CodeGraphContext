@@ -19,7 +19,7 @@ from .utils.gcf_encoder import encode_response
 from .utils.tool_limits import bound_tool_response
 
 from .prompts import LLM_SYSTEM_PROMPT, build_system_prompt
-from .core import get_database_manager
+from .core import database_fallback_reason, get_database_manager
 from .core.jobs import JobManager, JobStatus
 from .core.read_timeout import ReadQueryTimeout, timeout_error, tool_call_scope
 from .core.watcher import CodeWatcher
@@ -53,6 +53,17 @@ DEFAULT_EDIT_DISTANCE = 2
 DEFAULT_FUZZY_SEARCH = False
 
 WORKSPACE_PREFIX = "/workspace/"
+
+
+def _database_in_use(db_manager, requested: str, db_path: Optional[str]) -> Dict[str, Any]:
+    """The database a context reports: the requested one, or the one that had to replace it and why."""
+    reason = database_fallback_reason()
+    if not reason:
+        return {"database": requested, "db_path": db_path}
+    in_use = db_manager.get_backend_type()
+    warning = f"{reason} Using {in_use} instead."
+    print(f"[CGC WARNING] {warning}", file=sys.stderr, flush=True)
+    return {"database": in_use, "db_path": getattr(db_manager, "db_path", None), "warning": warning}
 
 
 def _teardown_db_manager(db_manager) -> None:
@@ -281,6 +292,7 @@ class MCPServer:
 
             self.db_manager = get_database_manager(db_path=ctx.db_path)
             self.db_manager.get_driver()
+            _database_in_use(self.db_manager, ctx.database, ctx.db_path)
 
             if not ctx.is_local:
                 try:
@@ -718,8 +730,7 @@ class MCPServer:
                 return {
                     "status": "ok",
                     "message": f"Switched back to global context at {global_db_path}.",
-                    "database": db,
-                    "db_path": global_db_path,
+                    **_database_in_use(new_manager, db, global_db_path),
                 }
             except Exception as e:
                 return {"error": f"Failed to switch to global context: {e}"}
@@ -797,8 +808,7 @@ class MCPServer:
             return {
                 "status": "ok",
                 "message": f"Switched to context at {cgc_dir}.",
-                "database": local_db,
-                "db_path": new_db_path,
+                **_database_in_use(new_manager, local_db, new_db_path),
                 "saved": should_save,
             }
         except Exception as e:
