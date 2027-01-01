@@ -1,8 +1,9 @@
 import copy
+from unittest.mock import MagicMock
 
 import pytest
 
-from codegraphcontext.core.simulator import CodeGraphTwin
+from codegraphcontext.core.simulator import CodeGraphTwin, resolve_node_id
 from codegraphcontext.server import MCPServer
 
 
@@ -13,6 +14,40 @@ def twin():
         "uid-2": {"name": "helper", "path": "/repo/helpers.py"},
     }
     return value
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_simulation_preserves_uidless_nodes_in_one_file(reverse):
+    path = "/repo/pair.go"
+    file = dict(label="File", name="pair.go", path=path)
+    alpha = dict(label="Function", name="Alpha", path=path, line_number=2)
+    beta = dict(label="Function", name="Beta", path=path, line_number=3)
+    nodes = [file, alpha, beta]
+    if reverse:
+        nodes.reverse()
+    edge = {"rel_type": "CALLS", **{"source_" + k: v for k, v in alpha.items()},
+            **{"target_" + k: v for k, v in beta.items()}}
+    manager = MagicMock()
+    session = manager.get_driver.return_value.session.return_value.__enter__.return_value
+    session.run.return_value.data.side_effect = [nodes, [edge]]
+    model = CodeGraphTwin("/repo").load_from_db(manager)
+
+    assert len(model.nodes) == 3
+    assert model.find_strongly_connected_components() == []
+    assert model.edges == [{"source": resolve_node_id(alpha), "target": resolve_node_id(beta), "type": "CALLS"}]
+    for removed, kept in (("Alpha", "Beta"), ("Beta", "Alpha")):
+        changed = copy.deepcopy(model)
+        assert changed.remove_node(removed) == 1
+        assert {n["name"] for n in changed.nodes.values()} == {"pair.go", kept}
+        assert not changed.edges
+
+
+def test_symbol_identity_keeps_overloads_and_repeated_declarations_apart():
+    symbol = dict(label="Function", path="/repo/f.ts", name="load", line_number=4)
+    ids = {resolve_node_id({**symbol, **change}) for change in (
+        {}, {"line_number": 5}, {"occurrence_index": 1}, {"label": "Class"},
+    )}
+    assert len(ids) == 4
 
 
 @pytest.mark.parametrize("source,target", [("entry", "helper"), ("uid-1", "uid-2"), ("/repo/app.py", "/repo/helpers.py")])

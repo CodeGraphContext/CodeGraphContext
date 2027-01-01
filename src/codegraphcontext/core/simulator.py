@@ -1,4 +1,5 @@
 # src/codegraphcontext/core/simulator.py
+import json
 import re
 import subprocess
 from pathlib import Path
@@ -7,15 +8,23 @@ from codegraphcontext.core.read_timeout import read_driver
 from codegraphcontext.utils.debug_log import info_logger, error_logger, warning_logger
 
 
-def resolve_node_id(row: Dict[str, Any]) -> str:
-    """Helper to get a unique identifier for a node based on its properties."""
-    uid = row.get("uid")
+def resolve_node_id(row: Dict[str, Any], prefix: str = "") -> str:
+    """Use the same key for a node and for either endpoint in an edge row."""
+    uid = row.get(prefix + "uid")
     if uid:
         return str(uid)
-    path = row.get("path")
+    label = row.get(prefix + "label")
+    path = row.get(prefix + "path")
+    name = row.get(prefix + "name")
+    if label and label not in ("Repository", "Directory", "File") and (path or name):
+        # Server backends need not set uid. Paths alone identify files, not
+        # their declarations. Parameters use their owning function's line.
+        return json.dumps([
+            label, path, name, row.get(prefix + "line_number"),
+            row.get(prefix + "function_line_number"), row.get(prefix + "occurrence_index") or 0,
+        ], ensure_ascii=False, separators=(",", ":"))
     if path:
         return str(path)
-    name = row.get("name")
     if name:
         return str(name)
     return "unknown"
@@ -45,6 +54,9 @@ class CodeGraphTwin:
           n.uid as uid,
           n.name as name,
           n.path as path,
+          n.line_number as line_number,
+          n.function_line_number as function_line_number,
+          n.occurrence_index as occurrence_index,
           n.cyclomatic_complexity as complexity
         """
         
@@ -60,11 +72,17 @@ class CodeGraphTwin:
           n1.uid as source_uid,
           n1.path as source_path,
           n1.name as source_name,
+          n1.line_number as source_line_number,
+          n1.function_line_number as source_function_line_number,
+          n1.occurrence_index as source_occurrence_index,
           type(rel) as rel_type,
           labels(n2)[0] as target_label,
           n2.uid as target_uid,
           n2.path as target_path,
-          n2.name as target_name
+          n2.name as target_name,
+          n2.line_number as target_line_number,
+          n2.function_line_number as target_function_line_number,
+          n2.occurrence_index as target_occurrence_index
         """
         
         with read_driver(db_manager).session() as session:
@@ -92,18 +110,16 @@ class CodeGraphTwin:
 
         # Build edges
         for row in rel_rows:
-            s_uid = row.get("source_uid")
             s_path = row.get("source_path")
             s_name = row.get("source_name")
             s_label = row.get("source_label")
             
-            t_uid = row.get("target_uid")
             t_path = row.get("target_path")
             t_name = row.get("target_name")
             t_label = row.get("target_label")
             
-            source_id = resolve_node_id({"uid": s_uid, "path": s_path, "name": s_name})
-            target_id = resolve_node_id({"uid": t_uid, "path": t_path, "name": t_name})
+            source_id = resolve_node_id(row, "source_")
+            target_id = resolve_node_id(row, "target_")
             rel_type = row.get("rel_type")
             
             # Ensure source and target nodes exist (target might be external)
