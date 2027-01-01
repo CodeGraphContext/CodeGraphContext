@@ -20,7 +20,7 @@ import {
   Search,
   X,
 } from "lucide-react";
-import { fetchRepositoryFiles } from "../lib/repo-fetcher";
+import { fetchRepositoryFiles, SOURCE_FILE_PATTERN } from "../lib/repo-fetcher";
 import { parseFilesIntoGraph } from "../lib/parser";
 import {
   type RepoRef,
@@ -98,9 +98,6 @@ const IGNORED_DIRS = new Set([
   ".dart_tool",
   ".vscode",
 ]);
-
-const SOURCE_FILE_PATTERN =
-  /\.(js|ts|jsx|tsx|py|c|h|cpp|hpp|cc|cs|go|rs|rb|php|swift|kt|kts|dart)$/;
 
 const NODE_COLORS: Record<string, string> = {
   Repository: "#a855f7",

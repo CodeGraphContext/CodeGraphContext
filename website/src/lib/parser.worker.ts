@@ -1,5 +1,7 @@
 import { Parser, Language, Query } from "web-tree-sitter";
 import { PRLinker } from "./pr-linker";
+import { collectJavaScopes, type JavaScopes } from "./java-scopes";
+import { JavaTargets } from "./java-targets";
 // Leverage Vite's asset pipeline to guarantee we receive the exact .wasm file that matches our NPM package version
 import treeSitterWasmUrl from "web-tree-sitter/tree-sitter.wasm?url";
 
@@ -566,7 +568,7 @@ function getPythonDocstring(node: any): string | null {
 
 function valForLabel(label: string): number {
   switch (label) {
-    case 'Class': case 'Interface': case 'Trait': case 'Struct': return 8;
+    case 'Class': case 'Interface': case 'Trait': case 'Struct': case 'Record': return 8;
     case 'Enum': return 7;
     case 'Module': return 9;
     case 'Variable': return 4;
@@ -611,6 +613,9 @@ const filePathToNodeId = new Map<string, number>();
 const folderNodes = new Map<string, number>(); // relative folder path → node id
 const fileCalls = new Map<number, Set<string>>();
 const inheritances = new Map<number, string[]>();
+// Java is linked by type, from what its files declare, and not by name.
+const javaFiles = new Map<string, JavaScopes>();
+const javaTargets = new JavaTargets();
 let nodeIdSequence = 1;
 let repoId = -1;
 let repoRootPrefix = ''; // common path prefix stripped before building folder hierarchy
@@ -733,6 +738,8 @@ const addNode = (name: string, type: string, file: string, val: number, extraPro
   }
   const id = nodeIdSequence++;
   nodes.push({ id, name, type, file, val, ...extraProps });
+  // A name alone must not link another language to a Java declaration.
+  if (/\.java$/i.test(file)) return id;
   const symbolKey = `${type}:${name}`;
   if (!nodeSymbolIndex.has(symbolKey)) nodeSymbolIndex.set(symbolKey, []);
   nodeSymbolIndex.get(symbolKey)!.push(id);
@@ -754,6 +761,49 @@ function resolveSymbol(key: string, callerFile?: string): number | undefined {
     if (sameFile !== undefined) return sameFile;
   }
   return candidates[0];
+}
+
+/** Add the types, methods and constructors of a Java file. Anonymous classes get no node. */
+function addJavaFile(path: string, fileId: number, scopes: JavaScopes) {
+  const define = (name: string, label: string, line: number) => {
+    const id = addNode(name, label, path, valForLabel(label), { line_number: line });
+    if (id === -1) return undefined;
+    links.push({ source: fileId, target: id, type: 'CONTAINS' });
+    return id;
+  };
+  for (const type of scopes.types) {
+    if (type.name) type.nodeId = define(type.name, type.label, type.line);
+  }
+  for (const method of scopes.functions) method.nodeId = define(method.name, 'Function', method.line);
+  javaFiles.set(path, scopes);
+  javaTargets.addFile(path, scopes);
+}
+
+/** Link Java calls and supertypes. Returns the number of CALLS links, at most `maxCalls`. */
+function linkJava(maxCalls: number): number {
+  const exact = new Map<string, [number, number]>();
+  const possible = new Map<string, [number, number]>();
+  for (const [path, scopes] of javaFiles) {
+    for (const [key, call] of scopes.calls) {
+      const source = call.caller?.nodeId ?? filePathToNodeId.get(path)!;
+      const targets = javaTargets.targets(path, key);
+      if (targets.exact?.nodeId) exact.set(`${source}:${targets.exact.nodeId}`, [source, targets.exact.nodeId]);
+      for (const { nodeId } of targets.possible) {
+        if (nodeId) possible.set(`${source}:${nodeId}`, [source, nodeId]);
+      }
+    }
+    for (const type of scopes.types) {
+      if (!type.nodeId) continue;
+      for (const base of javaTargets.bases(path, type)) {
+        if (base.nodeId) links.push({ source: type.nodeId, target: base.nodeId, type: 'INHERITS' });
+      }
+    }
+  }
+  // Certain links first, so that a limit drops the possible ones.
+  const calls = [...new Map([...exact, ...possible]).values()].slice(0, Math.max(maxCalls, 0));
+  for (const [source, target] of calls) links.push({ source, target, type: 'CALLS' });
+  if (calls.length === maxCalls) console.warn(`[Diagnostic] [Warning] Reached the limit of call relationships in Java.`);
+  return calls.length;
 }
 
 async function processNextBatch() {
@@ -803,6 +853,8 @@ async function processNextBatch() {
       }
     }
     
+    callsAdded += linkJava(MAX_CALL_EDGES - callsAdded);
+
     let inheritsAdded = 0;
     for (const [classId, bases] of inheritances.entries()) {
       const classFile = nodes[classId - 1]?.file;
@@ -929,7 +981,9 @@ async function processNextBatch() {
       const queries = getCompiledQueries(lang, queryKey);
 
       // 1. DEFINITIONS
-      if (queries.definitions) {
+      if (queryKey === 'java') {
+        addJavaFile(f.path, fileId, collectJavaScopes(root));
+      } else if (queries.definitions) {
         const defCaptures = queries.definitions.captures(root);
         const nodeToName = new Map<number, string>();
         const nodeToMeta = new Map<number, any>();
@@ -1014,6 +1068,8 @@ async function processNextBatch() {
           }
         }
       }
+
+      if (queryKey === 'java') continue; // linked by type once every file is parsed
 
       // 3. CALLS
       if (queries.calls) {

@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { FolderUp, FileArchive, Github, Loader2, Settings, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { parseFilesIntoGraph } from "@/lib/parser";
+import { SOURCE_FILE_PATTERN } from "@/lib/repo-fetcher";
 
 import JSZip from "jszip";
 import { motion, AnimatePresence } from "framer-motion";
@@ -256,7 +257,7 @@ export default function LocalUploader({ onComplete, plain }: { onComplete: (data
       const files: any[] = [];
       async function readDir(handle: any, prefix = "") {
         for await (const entry of handle.values()) {
-          if (entry.kind === 'file' && entry.name.match(/\.(js|ts|jsx|tsx|py|c|h|cpp|hpp|cc|cs|go|rs|rb|php|swift|kt|kts|dart)$/)) {
+          if (entry.kind === 'file' && SOURCE_FILE_PATTERN.test(entry.name)) {
             const file = await entry.getFile();
             files.push({ path: `${prefix}/${entry.name}`, content: await file.text() });
           } else if (entry.kind === 'directory' && !isDirIgnored(entry.name)) {
@@ -286,7 +287,7 @@ export default function LocalUploader({ onComplete, plain }: { onComplete: (data
       const promises: Promise<void>[] = [];
 
       jszip.forEach((path, entry) => {
-        if (!entry.dir && path.match(/\.(js|ts|jsx|tsx|py|c|h|cpp|hpp|cc|cs|go|rs|rb|php|swift|kt|kts|dart)$/) && !isPathIgnored(path, config.skipTests)) {
+        if (!entry.dir && SOURCE_FILE_PATTERN.test(path) && !isPathIgnored(path, config.skipTests)) {
           promises.push(entry.async("text").then(content => { files.push({ path, content }); }));
         }
       });
