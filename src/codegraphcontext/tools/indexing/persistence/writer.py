@@ -1345,6 +1345,8 @@ class GraphWriter:
                         row["called_context"] = ""
                     if "line_number" not in row or row["line_number"] is None:
                         row["line_number"] = 0
+                    if not isinstance(row.get("resolution_method"), str):
+                        row["resolution_method"] = ""  # KuzuDB takes a batch only if all of its rows have the same keys
 
                     import json as _json
                     raw_args = row.get("args") or []
@@ -1432,6 +1434,7 @@ class GraphWriter:
                             SET call.confidence = row.confidence
                             SET call.resolution_tier = row.resolution_tier
                             SET call.confidence_label = row.confidence_label
+                            SET call.resolution_method = CASE WHEN row.resolution_method = '' THEN call.resolution_method ELSE row.resolution_method END
                         """
                     else:
                         q = f"""
@@ -1444,6 +1447,7 @@ class GraphWriter:
                             SET call.confidence = row.confidence
                             SET call.resolution_tier = row.resolution_tier
                             SET call.confidence_label = row.confidence_label
+                            SET call.resolution_method = CASE WHEN row.resolution_method = '' THEN call.resolution_method ELSE row.resolution_method END
                         """
 
                     t0 = time.time()

@@ -1,8 +1,26 @@
 # src/codegraphcontext/tools/indexing/resolution/go_interfaces.py
-"""The method sets and matching signatures of Go types in the index.
+"""Which methods a Go call through an interface may run.
+
+`s.store.Save(u)`, where `store` is a `Store interface{ Save(User) error }`, runs the method of the value
+that the field holds at run time. The source tells which values are possible: those of the types that have
+every method of the interface with the same signature, their own or promoted ones, as the Go compiler
+checks it. Only interfaces that are declared in the index count. `error` or `io.Reader` have implementations
+all over a repository and nothing in the call to choose by.
+
+A repository may hold several programs, and a type of one never meets the call in another. If a `main`
+package of the index has the call, only the types count that share a program or a test with it, and one that is
+the only one in these programs is what runs: the others are there for tests, like a fake that several tests
+share. The program of an example does not tell what other users of a library run, and neither do its tests. A
+library may meet every type of its module, and those of others that know the interface or share a package with it.
 
 Signatures are compared by what their types are called, not by what `go_types.py` can tell of them, so a
 parameter of a package that is not indexed (`*sql.Tx`) still has to be the same type on both sides.
+
+A type may embed one that is not indexed, `struct{ *sql.DB }`, and have methods from there, or have a signature
+that cannot be told. If it has the called method itself, it is possible then, and no other type is known to be the only
+one. If that method comes from there too, nothing tells of the type. This is rare: 8 of 3752 calls that seemed to have
+one implementation in etcd, hugo, traefik, minio, prometheus, syncthing and ollama. To count every type with another
+method of the interface would make guesses of 1900 right answers there.
 
 What is compared are keys of types: ("named", package, name, arguments), ("basic", name), ("extern", import path, name,
 arguments) for a type that is not indexed, and the rest like the types of `go_types.py`. None is a type that cannot be told,
@@ -16,12 +34,17 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
 
+from .go_build import GoBuild
 from .go_types import _ANY, _BASIC, _ERROR, GoTypes, _File, _Function, _Package, _Type, source_of
 
 _SAME = {"byte": "uint8", "rune": "int32"}
 _ERROR_METHOD = ("func", (), (("name", None, "string"),), False)
 _COMPARABLE = ("basic", "comparable")
 _MAX_DEPTH = 40  # `type T interface { Next() T }` never ends
+# A call that may run any of more methods than this, `node.Name()`, tells nothing by having an edge to each.
+_MAX_IMPLEMENTATIONS = 50
+
+_Target = Tuple[str, str, int]  # path, name, line
 _Part = Tuple[_Package, bool]  # a package without its tests, or the tests of it
 _ALL, _MAIN = range(2)  # kinds of programs: all packages and tests, and what the go command links
 # a `main` package below such a directory shows or tests how a library is used
@@ -39,6 +62,9 @@ class GoInterfaces:
         self._partial: Set[_Type] = set()  # the types with one that is not known embedded in them, at any depth
         self._open: Set[_Type] = set()  # those, and the ones with an interface of which not all methods are known
         self._with: Dict[str, Dict[Optional[str], List[_Type]]] = {}
+        self._known: Dict[tuple, List[Tuple[_Target, bool, _Part]]] = {}
+        self._witnesses: Dict[_Part, Tuple[FrozenSet[str], ...]] = {}
+        self._answers: Dict[tuple, Dict[_Target, bool]] = {}
         self._importers: Optional[Dict[_Part, Set[_Part]]] = None
         self._programs: Dict[_Part, Tuple[FrozenSet[_Part], ...]] = {}
         self._deciding: Dict[_Part, FrozenSet[_Part]] = {}
@@ -46,6 +72,105 @@ class GoInterfaces:
         self._root: Optional[str] = None  # the directory above all packages
         self._aliases: Set[_Type] = set()  # that are being spelled
         self._literals: Set[int] = set()  # the ids of the recorded interfaces without a name that are being told
+
+    def implementations(self, path: str, callee: Optional[tuple]) -> Dict[_Target, bool]:
+        """(path, name, line) of the methods that a call of *callee*, a method of an interface, may run -> whether
+        it is the only one, in the index or at least in its programs."""
+        found = self.types._told(path, callee)
+        if not found or found[0] != "interface" or len(found) < 3 or not found[2][2].path:
+            return {}
+        name, interface, caller = callee[-1], found[2], self.types.files[path]
+        _, recorded, file, env = interface  # the interface is declared in *file*
+        arguments = tuple(self._key(env[key]) for key in sorted(env, key=lambda key: (key[0].path, key[1])))
+        part = caller.package, caller.is_test
+        build = caller.build
+        constraints = build.tags, build.named, tuple(build.tokens)
+        asked = recorded, file, arguments, name, constraints, caller.directory if caller.is_test else None
+        if (asked, part) not in self._answers:
+            candidates: List[Tuple[_Target, bool, _Part]] = []
+            for tests_of in (None, caller.directory) if caller.is_test else (None,):
+                key = (*asked[:-1], tests_of)
+                if key not in self._known:
+                    self._known[key] = self._implementations(name, interface, caller, tests_of)
+                candidates.extend(self._known[key])
+            self._answers[asked, part] = self._that_may_run(candidates, part, file.package)
+        return self._answers[asked, part]
+
+    def _that_may_run(
+        self, candidates: List[Tuple[_Target, bool, _Part]], part: _Part, declared_in: _Package
+    ) -> Dict[_Target, bool]:
+        """Those of the *candidates* that a call in *part* may meet -> whether it is the only one."""
+        programs = self._programs_that_decide(part)
+        if len(candidates) > 1:
+            users = () if programs or part[1] else (part[0], declared_in)
+            candidates = self._linked(part, candidates, users) or candidates
+        known = {target for target, is_known, _ in candidates if is_known}
+        targets = sorted({target for target, _, _ in candidates})
+        if len(targets) > _MAX_IMPLEMENTATIONS:
+            targets = sorted(known)
+        if len(targets) > _MAX_IMPLEMENTATIONS:
+            return {}
+        in_programs = {target for target, _, of in candidates if not programs.isdisjoint(self._programs_with(of)[_MAIN])}
+        # a program with the call and none of the types gets the value from elsewhere
+        only = in_programs if programs else {target for target, _, _ in candidates}
+        # a method of the standard library has no node, but one that is promoted from there may run as well
+        return {target: target in known and only == {target} for target in targets if target[0]}
+
+    def _implementations(
+        self, name: str, interface: tuple, caller: _File, tests_of: Optional[str]
+    ) -> List[Tuple[_Target, bool, _Part]]:
+        """[(method, whether its type is known to have all methods, where the type is)] of the types outside of
+        tests, or of those in the tests of the directory *tests_of*."""
+        methods, called = self._methods(interface, set(), of_constraint=True), _name_in(name, caller.package)
+        if not methods or called not in methods:
+            return []
+        wanted = {
+            method: (self._spelled(signature, file, env), file.package) for method, (signature, file, env) in methods.items()
+        }
+        # a type has the method that the fewest have, or what is embedded in it may have it
+        rarest = set(min((self._types_with(_plain(method)).get(tests_of, ()) for method in methods), key=len))
+        types = [type_ for type_ in self._types_with(name).get(tests_of, ()) if type_ in rarest or type_ in self._open]
+        found, default_receivers = [], set()
+        alternatives: Dict[_Part, Tuple[GoBuild, ...]] = {}
+        base = self.types._caller
+        try:
+            for type_ in types:
+                function, is_known = self._in_build(type_, called, wanted, interface, caller.build)
+                if function:
+                    part = type_.file.package, type_.file.is_test
+                    found.append(((function.file.path, function.name, function.line), is_known, part))
+                    default_receivers.add((type_.file.package, type_.name))
+            for type_ in types:
+                part = type_.file.package, type_.file.is_test
+                if (part[0], type_.name) in default_receivers:
+                    continue  # a project tag may replace a working implementation with an opt-out stub
+                if part not in alternatives:
+                    alternatives[part] = self._alternatives(part, caller.build)
+                for build in alternatives[part]:
+                    function, _ = self._in_build(type_, called, wanted, interface, build)
+                    if function:
+                        found.append(((function.file.path, function.name, function.line), False, part))
+        finally:
+            self.types._caller = base
+        return list(dict.fromkeys(found))
+
+    def _alternatives(self, part: _Part, caller: GoBuild) -> Tuple[GoBuild, ...]:
+        if part not in self._witnesses:
+            package, is_test = part
+            self._witnesses[part] = tuple(dict.fromkeys(file.build.tags for file in package.files if file.is_test == is_test))
+        profiles = dict.fromkeys(
+            tags for witness in self._witnesses[part] if (tags := caller.alternative(witness)) is not None
+        )
+        return tuple(GoBuild.for_tags(tags) for tags in profiles)
+
+    def _in_build(self, type_, name, wanted, interface, build: GoBuild) -> Tuple[Optional[_Function], bool]:
+        if not type_.file.build.included(build.tags) or not interface[2].build.included(build.tags):
+            return None, False
+        self.types._caller = build
+        try:
+            return self._implemented(type_, name, wanted, build.tags, interface)
+        except RecursionError:  # types without an end, which no compiler takes
+            return None, False
 
     def implementers(self) -> List[Tuple[_Type, _Type, bool]]:
         """(type, interface, whether that is sure) for the interfaces declared in the index and the types known to have
@@ -80,7 +205,7 @@ class GoInterfaces:
                 if not file.build.included(type_.file.build.tags) or unknown and type_.file.package is not file.package:
                     continue
                 try:
-                    _, is_known = self._implemented(type_, None, wanted, type_.file, None if unknown else whole)
+                    _, is_known = self._implemented(type_, None, wanted, type_.file.build.tags, None if unknown else whole)
                 except RecursionError:  # types without an end, which no compiler takes
                     continue
                 if is_known:
@@ -94,7 +219,7 @@ class GoInterfaces:
         type_: _Type,
         wanted: Any,
         methods: Dict[Any, Tuple[Optional[tuple], _Package]],
-        caller: _File,
+        tags: FrozenSet[str],
         interface: Optional[tuple] = None,
     ) -> Tuple[Optional[_Function], bool]:
         """(the method *wanted* of *type_* if it has all of *methods*, whether it is known to have them). The types that
@@ -112,7 +237,7 @@ class GoInterfaces:
                 _, function, own, by_pointer = found
                 is_of_value = is_of_value and (by_pointer or not function.by_pointer)
                 receiver = function.file.package.types.get(function.receiver)
-                if not function.file.build.included(caller.build.tags) or (
+                if not function.file.build.included(tags) or (
                     receiver and len(function.tparams) > len(receiver[0].tparams)
                 ):
                     return None, False  # for another platform, or with type parameters of its own

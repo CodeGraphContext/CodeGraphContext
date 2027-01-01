@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import Any, Dict, List, Optional, Tuple
 
+from .go_interfaces import GoInterfaces
 from .go_types import GoTypes
 from .python_import_targets import _resolved_posix
 
@@ -20,6 +21,7 @@ Target = Tuple[str, str, int]  # (path, name, line)
 class GoCalls:
     def __init__(self, all_file_data: List[Dict[str, Any]]):
         self.types = GoTypes(all_file_data)
+        self.interfaces = GoInterfaces(self.types)
         self.files = [data for data in all_file_data if data.get("lang") == "go"]
         self._passed: Optional[Dict[Tuple[str, int, str], Dict[Target, None]]] = None
 
@@ -135,6 +137,19 @@ class GoCalls:
                     "called_line_number": line,
                     "resolution_tier": 2,
                 },
+            ]
+        if not found and reason == "go_interface_method":
+            targets = self.interfaces.implementations(path, self._callee(path, call))
+            found = [
+                {
+                    **edge,
+                    "called_name": name,
+                    "called_file_path": declared_in,
+                    "called_line_number": line,
+                    "resolution_tier": 4 if is_the_only_one else 8,  # of several each one may run
+                    "resolution_method": "go_interface",
+                }
+                for (declared_in, name, line), is_the_only_one in targets.items()
             ]
         if not found and diagnostics is not None:
             diagnostics.append(

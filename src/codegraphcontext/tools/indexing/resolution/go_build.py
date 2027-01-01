@@ -78,6 +78,18 @@ _TINYGO_TARGETS = {
 _TINYGO_TARGET_TAGS = frozenset(_TINYGO_TARGETS)
 
 
+_NON_PROJECT = _SYSTEMS | _MACHINES | {
+    "unix", "gc", "gccgo", "cgo", "ignore", "race", "msan", "asan",
+} | _TINYGO_COMMON | _TINYGO_TARGET_TAGS
+
+
+def _project_tags(tags: FrozenSet[str]) -> FrozenSet[str]:
+    return frozenset(
+        tag for tag in tags - _NON_PROJECT
+        if not tag.startswith(("go1.", "goexperiment.", "tinygo.", "gc.", "scheduler.", "serial.")) and tag.partition(".")[0] not in _MACHINES
+    )
+
+
 def _holds(tokens: List[str], tags: FrozenSet[str]) -> bool:
     """The value of a //go:build expression; consumes *tokens*, which are in reverse order."""
 
@@ -132,6 +144,23 @@ class GoBuild:
     def preference(self, caller: "GoBuild", is_same_file: bool) -> Tuple[bool, bool, bool]:
         """Orders the twins of a declaration by how well they suit a file with the build *caller*."""
         return is_same_file, self.included(caller.tags), self.for_unix
+
+    @classmethod
+    def for_tags(cls, tags: FrozenSet[str]) -> GoBuild:
+        """A build context whose full tag set is already known."""
+        build = cls("", None)
+        build._tags = tags
+        return build
+
+    def alternative(self, witness: FrozenSet[str]) -> Optional[FrozenSet[str]]:
+        """Use project tags witnessed by another file in this platform's build."""
+        if "ignore" in witness or "ignore" in self.tags:
+            return None
+        if "tinygo" in witness:
+            tags = witness | _project_tags(self.tags)
+        else:
+            tags = self.tags | _project_tags(witness)
+        return tags if tags != self.tags and self.included(tags) else None
 
     def _builds(self) -> Iterator[FrozenSet[str]]:
         """The builds that have this file, first those with few of the tags a project defines itself."""
