@@ -6,8 +6,8 @@ Importing this module never loads a native database engine.
 import re
 
 NODE_TABLES = [
-    ("Repository", "path STRING, name STRING, is_dependency BOOLEAN, indexed_at STRING, commit_hash STRING, PRIMARY KEY (path)"),
-    ("File", "path STRING, name STRING, relative_path STRING, package_name STRING, language STRING, is_dependency BOOLEAN, PRIMARY KEY (path)"),
+    ("Repository", "path STRING, name STRING, is_dependency BOOLEAN, indexed_at STRING, commit_hash STRING, index_state STRING, indexed_by STRING, PRIMARY KEY (path)"),
+    ("File", "path STRING, name STRING, relative_path STRING, package_name STRING, language STRING, is_dependency BOOLEAN, content_hash STRING, PRIMARY KEY (path)"),
     ("Directory", "path STRING, name STRING, PRIMARY KEY (path)"),
     ("Module", "name STRING, lang STRING, full_import_name STRING, path STRING, line_number INT64, PRIMARY KEY (name)"),
     # For types with composite keys (name, path, line_number), we use a 'uid'

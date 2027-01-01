@@ -79,6 +79,7 @@ class FalkorDBManager:
     """
     _instance = None
     _process = None
+    before_shutdown: list = []  # what has to end before the server of this process does
     _driver = None
     _graphs = {}
     _lock = threading.Lock()
@@ -499,6 +500,11 @@ class FalkorDBManager:
         """Persist and stop the embedded server before terminating its worker."""
         if self._process:
             if self._process.poll() is None:
+                while self.before_shutdown:
+                    try:
+                        self.before_shutdown.pop()()
+                    except Exception as exc:  # noqa: BLE001 - the server ends in any case
+                        info_logger(f"FalkorDB does not wait any longer: {exc}")
                 info_logger("Stopping FalkorDB subprocess...")
                 try:
                     from redis import Redis

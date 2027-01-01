@@ -6,19 +6,14 @@ the deeper discussion.
 ## Indexing
 
 ### `cgc index .` says "already indexed … Skipping" — how do I re-index?
-Use `cgc index . --force`. The skip guard compares the graph's file count
-against what discovery expects; a complete graph is skipped to save time.
+Use `cgc index . --force`. The guard compares the content of the files, the
+settings, and the version of CGC with what the graph was written from; a graph
+that is up to date is skipped to save time.
 
-### It keeps saying "only N of M files indexed. Continuing." on every run
-Fixed in 0.6.8 (#1673): every discovered file now gets at least a minimal
-File node, so the census converges. If you still see it, the message now
-lists the missing files — that list is exactly what to include in a bug
-report.
-
-Once after an upgrade the message is right: a version that reads more file
-types, such as `.cc` and `.cxx`, finds the files the graph lacks and adds them.
-Links that the earlier version drew stay beside the new ones; `cgc index .
---force` builds the graph anew.
+### It says "Not known whether … changed since it was indexed. Indexing it again."
+The graph was written by another version, the last index was interrupted, or a
+watcher updated single files since. The index is built anew, which is right
+once after an upgrade. `cgc watch` does the same before it starts to monitor.
 
 ### Indexing finishes but reports nothing (SCIP)
 Also 0.6.8: SCIP-driven runs (e.g. `scip-dotnet`) previously skipped the

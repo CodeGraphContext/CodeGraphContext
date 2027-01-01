@@ -15,9 +15,17 @@ def list_indexed_repositories(code_finder: CodeFinder, **args) -> Dict[str, Any]
     try:
         debug_log("Listing indexed repositories.")
         results = code_finder.list_indexed_repositories(graph_name=graph_name)
+        outdated = [
+            repo.get("path") for repo in results if repo.get("outdated") or repo.get("unfinished") == "interrupted"
+        ]
+        warning = (
+            "Another version of CodeGraphContext, or one with other settings, wrote the graph of these repositories, "
+            f"or their index was interrupted. Answers about them may be wrong until `cgc index` runs: {outdated}"
+        )
         return {
             "success": True,
-            "repositories": results
+            "repositories": results,
+            **({"warning": warning} if outdated else {}),
         }
     except Exception as e:
         debug_log(f"Error listing indexed repositories: {str(e)}")

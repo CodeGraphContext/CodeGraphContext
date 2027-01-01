@@ -43,7 +43,6 @@ DIRECT_GET_DRIVER = {
     ("server.py", "__init__"): "connection probe at startup; opens no session",
     ("server.py", "_switch_context_locked"): "connection probe of the new context; opens no session",
     ("cli/cli_helpers.py", "_initialize_services"): "connection probes; open no session",
-    ("cli/cli_helpers.py", "index_helper"): "the index command (decides whether to re-index, then writes)",
     ("cli/cli_helpers.py", "clean_helper"): "deletes orphaned nodes (a write)",
     ("cli/main.py", "doctor"): "connection probe of each configured backend",
     ("cli/main.py", "_write_datasource_graph"): "writes datasource nodes (a write)",

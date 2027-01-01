@@ -1774,6 +1774,7 @@ def index(
     Indexes a directory or file by adding it to the code graph.
     If no path is provided, it indexes the current directory.
 
+    An indexed directory is indexed again if its files changed since.
     Use --force to delete the existing index and rebuild from scratch.
     Use --summarize to display a summary after indexing.
     """
@@ -1834,7 +1835,7 @@ def update(
     context: Optional[str] = typer.Option(None, "--context", "-c", help="Specific context to use (overrides mode/default)"),
 ):
     """
-    Refresh an existing repository index.
+    Refresh an existing repository index, if files changed since.
 
     This command is intentionally small and hook-friendly; Git hooks installed
     with `cgc hook install` call it after commits and checkouts.
