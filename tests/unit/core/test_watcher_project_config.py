@@ -21,6 +21,7 @@ def handler(tmp_path, monkeypatch):
         "go.mod": GO_MOD,
         "web/tsconfig.json": json.dumps(TSCONFIG),
         "web/package.json": json.dumps({"main": "src/app.ts", "dependencies": {"vue": "2"}}),
+        "web/wails.json": '{"name": "app"}',
     }.items():
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -62,6 +63,9 @@ def _run_pending(handler):
         ("web/package.json", json.dumps({"main": "src/app.ts", "dependencies": {"vue": "2", "dep": "1"}}), True),
         ("web/package.json", json.dumps({"main": "src/app.ts", "name": "web"}), True),
         ("web/package.json", json.dumps({"main": "src/app.ts", "exports": "./src/app.ts"}), True),
+        ("wails.json", "{}", True),
+        ("web/wails.json", '{"name": "renamed"}', False),
+        ("web/wails.json", '{"bindings": {"ts_generation": {"suffix": "Dto"}}}', True),
     ],
 )
 def test_a_change_the_resolvers_see_relinks_every_file(handler, name, text, relinked):
@@ -77,6 +81,7 @@ def test_a_change_the_resolvers_see_relinks_every_file(handler, name, text, reli
     everything = {(handler.repo_path / f).as_posix() for f in ("main.go", "web/src/app.ts")}
     assert set(builder.delete_outgoing_calls_from_files.call_args.args[0]) == everything
     assert set(builder.delete_inherits_for_files.call_args.args[0]) == everything
+    assert set(builder.delete_model_links_for_files.call_args.args[0]) == everything
     assert builder.link_function_calls.call_args.kwargs["emit_paths"] == everything
     assert builder.link_inheritance.call_args.kwargs["emit_paths"] == everything
     builder.update_file_in_graph.assert_not_called()

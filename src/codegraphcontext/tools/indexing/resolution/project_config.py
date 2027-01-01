@@ -11,8 +11,9 @@ from typing import Dict, Iterable
 
 from .go_packages import GoPackages
 from .javascript_import_targets import TsPathAliases, package_facts
+from .wails_bridge import model_affixes
 
-_NAME = re.compile(r"go\.mod|package\.json|[tj]sconfig(?:\..+)?\.json")
+_NAME = re.compile(r"go\.mod|wails\.json|package\.json|[tj]sconfig(?:\..+)?\.json")
 
 
 def is_project_config(path) -> bool:
@@ -37,6 +38,7 @@ def project_config_facts(root: Path, files: Iterable[Path]) -> Dict[str, str]:
         "tsconfig.json": lambda path: repr(aliases.rules(path)),
         "jsconfig.json": lambda path: repr(aliases.rules(path)),
         "package.json": lambda path: repr(manifests[path]),
+        "wails.json": lambda path: repr(model_affixes(path)),
     }
     facts = {
         str(directory / name): read(directory / name)

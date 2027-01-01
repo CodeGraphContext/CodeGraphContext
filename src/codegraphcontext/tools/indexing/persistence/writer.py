@@ -2814,6 +2814,34 @@ class GraphWriter:
         execute_write_operation(self.driver, backend, _work)
         info_logger(f"[ORM] Written {len(class_table)} MAPS_TO edges")
 
+    def write_model_links(self, model_batch: List[Dict[str, Any]]) -> None:
+        """Write MAPS_TO edges from a generated frontend model to the Go struct it mirrors."""
+        if not model_batch:
+            return
+
+        batch_size = 500
+        backend = get_backend_type(self.driver, self._db_manager)
+
+        def _work(session):
+            for label in ("Class", "Interface"):
+                rows = [row for row in model_batch if row["label"] == label]
+                for i in range(0, len(rows), batch_size):
+                    session.run(
+                        f"""
+                        UNWIND $batch AS m
+                        MATCH (model:{label} {{name: m.name, path: m.path, line_number: m.line_number}})
+                        MATCH (struct:Struct {{
+                            name: m.struct_name, path: m.struct_path, line_number: m.struct_line_number
+                        }})
+                        MERGE (model)-[r:MAPS_TO]->(struct)
+                        SET r.line_number = m.line_number
+                        """,
+                        batch=rows[i : i + batch_size],
+                    )
+
+        execute_write_operation(self.driver, backend, _work)
+        info_logger(f"[MAPS_TO] Complete: {len(model_batch)} generated models linked to Go structs.")
+
     def write_query_links(self, query_batch: List[Dict[str, Any]]) -> None:
         """Write READS / WRITES edges from Function → DbTable."""
         method_queries = [r for r in query_batch if r.get("kind") == "method_query" and r.get("db_tables")]
@@ -3150,7 +3178,7 @@ DETACH DELETE r, n
         backend = get_backend_type(self.driver, self._db_manager)
         def _work(session):
             result = session.run(
-                "MATCH (a)-[:INHERITS|IMPLEMENTS]->(b) "
+                "MATCH (a)-[:INHERITS|IMPLEMENTS|MAPS_TO]->(b) "
                 "WHERE a.path = $path OR b.path = $path "
                 "RETURN DISTINCT CASE WHEN a.path = $path THEN b.path ELSE a.path END AS p",
                 path=file_path_str,
@@ -3179,6 +3207,18 @@ DETACH DELETE r, n
             return result["cnt"] if result else 0
         cnt = execute_write_operation(self.driver, backend, _work)
         info_logger(f"[RELINK] Deleted {cnt} INHERITS for {len(file_paths)} affected files")
+
+    def delete_model_links_for_files(self, file_paths: List[str]) -> None:
+        """Remove the MAPS_TO links from the generated models in *file_paths* to their Go structs."""
+
+        def _work(session):
+            for label in ("Class", "Interface"):  # to a Struct only: Class -> DbTable is another matter
+                session.run(
+                    f"MATCH (a:{label})-[r:MAPS_TO]->(:Struct) WHERE a.path IN $paths DELETE r",
+                    paths=file_paths,
+                )
+
+        execute_write_operation(self.driver, get_backend_type(self.driver, self._db_manager), _work)
 
     def get_repo_class_lookup(self, repo_path: Path) -> Dict[str, set]:
         # Use _normalize_prefix so the STARTS WITH matches forward-slash stored paths
