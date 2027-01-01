@@ -9,14 +9,16 @@ from typing import Any, Dict, List, Optional, Tuple
 from ....cli.config_manager import get_config_value
 from ...type_utils import strip_type_modifiers
 from ...languages.js_reexports import binding_imports
+from ...languages.js_scopes import BUILTIN_METHODS as JS_BUILTIN_METHODS
+from ...languages.python_scopes import BUILTIN_METHODS as PYTHON_BUILTIN_METHODS
 from ....utils.debug_log import info_logger
 from .commonjs_targets import CommonjsTargets
 from .java_targets import JavaTargets
+from .js_targets import JsTargets
 from .js_runtime_globals import JS_RUNTIME_GLOBALS, js_module_bound_names
 # the path helpers live in the Python import-target layer (standard library only)
 from .python_import_targets import (
     UNBOUND,
-    External,
     Found,
     Module,
     PythonImportTargets,
@@ -50,6 +52,10 @@ def import_path_in_candidate(import_name: str, candidate_path: str, repo_root: O
     needle = import_name.replace(".", "/")
     return needle in _repo_relative_posix(candidate_path, repo_root)
 
+
+_BUILTIN_METHODS = {
+    "python": PYTHON_BUILTIN_METHODS, "javascript": JS_BUILTIN_METHODS, "typescript": JS_BUILTIN_METHODS,
+}
 
 # Confidence score for each resolution tier.
 # Higher = more certain the edge points to the correct target.
@@ -1619,6 +1625,11 @@ def resolve_function_call(
             else:
                 pass
     if not resolved_path:
+        # From here on the name is all there is to go by.
+        if called_name in _BUILTIN_METHODS.get(caller_lang, ()) \
+                and not _calls_the_name_itself(full_call, called_name):
+            record_skip("builtin_method_name")
+            return None
         if called_name in local_names:
             resolved_path = caller_file_path
             is_unresolved_external = False
@@ -1794,8 +1805,8 @@ def _python_import_call_target(
     *name* in scope (``Found`` / ``Unresolved``; a ``name = deco(name)`` rebind there
     reaches the def / class it wraps), or the def / class the file's ``from m import *``
     imports supply (``Found``), else None: not a bare call, no import binds the name
-    there, the file rebinds it, or the module is outside the repository — those keep
-    the general resolution."""
+    there, or the file rebinds it — those keep the general resolution. A name imported
+    from outside the repository (``External``) is no function of it."""
     name = call.get("name")
     if not name or (call.get("full_name") or name) != name or call.get("inferred_obj_type"):
         return None
@@ -1817,9 +1828,7 @@ def _python_import_call_target(
     if _python_name_rebound(file_data, name, line):
         return None
     got = targets.resolve(file_data, name, line)
-    if got is UNBOUND or isinstance(got, (External, Module)):
-        return None
-    return got
+    return None if got is UNBOUND or isinstance(got, Module) else got
 
 
 def build_function_call_groups(
@@ -2369,6 +2378,7 @@ def build_function_call_groups(
     py_targets: Optional[PythonImportTargets] = None
     py_receivers: Optional[PythonReceiverTypes] = None
     java_targets = JavaTargets(all_file_data)
+    js_targets = JsTargets(all_file_data)
     commonjs_targets: Optional[CommonjsTargets] = None
 
     for idx, file_data in enumerate(all_file_data):
@@ -2935,6 +2945,11 @@ def build_function_call_groups(
                 if java_edges is not None:
                     resolved_calls.extend(java_edges)
                     continue
+            if "js_call" in call and "js_scopes" in file_data:
+                js_edges = js_targets.edges(file_data, call)
+                if js_edges is not None:
+                    resolved_calls.extend(js_edges)
+                    continue
             if "require_target" in call:
                 if commonjs_targets is None:
                     commonjs_targets = CommonjsTargets(all_file_data)
@@ -2959,7 +2974,7 @@ def build_function_call_groups(
                     "enclosing_class": class_context[0],
                 }
             python_member = None
-            if caller_lang == "python" and call.get("receiver"):
+            if caller_lang == "python" and (call.get("receiver") or "name_scope" in call):
                 if py_targets is None:
                     py_targets = PythonImportTargets(all_file_data)
                 if py_receivers is None:
@@ -3247,7 +3262,7 @@ def build_function_call_groups(
                         })
                     continue
 
-            if call_to_resolve.get("calls_local_value"):
+            if call_to_resolve.get("calls_local_value") and python_member is None:
                 # `run = fn; run()`: whatever the local holds, it is not the import or the
                 # function elsewhere that shares its name (#2061).
                 if diagnostics is not None:

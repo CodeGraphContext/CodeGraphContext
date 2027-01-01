@@ -7,61 +7,18 @@ from .js_dynamic_imports import extract_dynamic_import_call, extract_dynamic_imp
 from .js_reexports import extract_reexports
 from .js_module_scope import module_scope_names
 from .js_scip import SCIP_OMITS_FUNCTIONS, scip_function_name  # noqa: F401 - read by the SCIP importer
+from .js_scopes import collect_scopes, function_name
 
 TS_QUERIES = {
     "functions": """
-        (function_declaration
-            name: (identifier) @name
-            parameters: (formal_parameters) @params
-        ) @function_node
-
-        (variable_declarator
-            name: (identifier) @name
-            value: (function_expression
-                parameters: (formal_parameters) @params
-            ) @function_node
-        )
-
-        (variable_declarator
-            name: (identifier) @name
-            value: (arrow_function
-                parameters: (formal_parameters) @params
-            ) @function_node
-        )
-
-        (variable_declarator
-            name: (identifier) @name
-            value: (arrow_function
-                parameter: (identifier) @single_param
-            ) @function_node
-        )
-
-        (method_definition
-            name: (property_identifier) @name
-            parameters: (formal_parameters) @params
-        ) @function_node
-        (abstract_method_signature
-            name: (property_identifier) @name
-            parameters: (formal_parameters) @params
-        ) @function_node
-
-        (assignment_expression
-            left: (member_expression
-                property: (property_identifier) @name
-            )
-            right: (function_expression
-                parameters: (formal_parameters) @params
-            ) @function_node
-        )
-
-        (assignment_expression
-            left: (member_expression
-                property: (property_identifier) @name
-            )
-            right: (arrow_function
-                parameters: (formal_parameters) @params
-            ) @function_node
-        )
+        (function_declaration) @function
+        (generator_function_declaration) @function
+        (function_expression) @function
+        (generator_function) @function
+        (arrow_function) @function
+        (method_definition) @function
+        (abstract_method_signature) @function
+        (method_signature) @function
     """,
     "classes": """
         (class_declaration) @class
@@ -88,7 +45,8 @@ TS_QUERIES = {
     "calls": """
         (call_expression function: (import)) @dynamic_import
         (call_expression function: (identifier) @name)
-        (call_expression function: (member_expression property: (property_identifier) @name))
+        (call_expression function: (member_expression
+            property: [(property_identifier) (private_property_identifier)] @name))
         (new_expression constructor: (identifier) @name)
         (new_expression constructor: (member_expression property: (property_identifier) @name))
     """,
@@ -99,6 +57,7 @@ TS_QUERIES = {
         (comment) @docstring_comment
     """,
 }
+
 
 def is_typescript_file(path: Path) -> bool:
     return path.suffix in {".ts", ".tsx", ".d.ts"}
@@ -115,12 +74,12 @@ class TypescriptTreeSitterParser:
     def _get_node_text(self, node) -> str:
         return node.text.decode('utf-8')
 
-    def _get_parent_context(self, node, types=('function_declaration', 'class_declaration', 'abstract_class_declaration', 'method_definition', 'abstract_method_signature', 'function_expression', 'arrow_function')):
+    def _get_parent_context(self, node, types=('function_declaration', 'class_declaration', 'abstract_class_declaration', 'interface_declaration', 'method_definition', 'abstract_method_signature', 'function_expression', 'arrow_function', 'generator_function_declaration', 'generator_function')):
         curr = node.parent
         while curr:
             if curr.type in types:
                 name_node = curr.child_by_field_name('name')
-                if not name_node and curr.type in ('function_expression', 'arrow_function'):
+                if not name_node and curr.type in ('function_expression', 'arrow_function', 'generator_function'):
                     # Try to find name from variable declaration
                     if curr.parent and curr.parent.type == 'variable_declarator':
                         name_node = curr.parent.child_by_field_name('name')
@@ -226,6 +185,7 @@ class TypescriptTreeSitterParser:
                 "imports": imports,
                 "function_calls": function_calls,
                 "module_scope_names": module_scope_names(root_node),
+                "js_scopes": collect_scopes(root_node),
                 "is_dependency": is_dependency,
                 "lang": self.language_name,
             }
@@ -236,67 +196,17 @@ class TypescriptTreeSitterParser:
 
     def _find_functions(self, root_node):
         functions = []
-        query_str = TS_QUERIES['functions']
-        def _fn_for_name(name_node):
-            current = name_node.parent
-            while current:
-                if current.type in ('function_declaration', 'function', 'arrow_function', 'method_definition', 'abstract_method_signature', 'function_expression'):
-                    return current
-                elif current.type in ('variable_declarator', 'assignment_expression'):
-                    for child in current.children:
-                        if child.type in ('function', 'arrow_function', 'function_expression'):
-                            return child
-                current = current.parent
-            return None
-        def _fn_for_params(params_node):
-            current = params_node.parent
-            while current:
-                if current.type in ('function_declaration', 'function', 'arrow_function', 'method_definition', 'abstract_method_signature', 'function_expression'):
-                    return current
-                current = current.parent
-            return None
-        def _key(n):
-            return (n.start_byte, n.end_byte, n.type)
-        captures_by_function = {}
-        def _bucket_for(node):
-            fid = _key(node)
-            return captures_by_function.setdefault(fid, {
-                'node': node, 'name': None, 'params': None, 'single_param': None
-            })
-        for node, capture_name in execute_query(self.language, query_str, root_node):
-            if capture_name == 'function_node':
-                _bucket_for(node)
-            elif capture_name == 'name':
-                fn = _fn_for_name(node)
-                if fn:
-                    b = _bucket_for(fn)
-                    b['name'] = self._get_node_text(node)
-            elif capture_name == 'params':
-                fn = _fn_for_params(node)
-                if fn:
-                    b = _bucket_for(fn)
-                    b['params'] = node
-            elif capture_name == 'single_param':
-                fn = _fn_for_params(node)
-                if fn:
-                    b = _bucket_for(fn)
-                    b['single_param'] = node
-        for _, data in captures_by_function.items():
-            func_node = data['node']
-            name = data.get('name')
-            if not name and func_node.type in ('method_definition', 'abstract_method_signature'):
-                nm = func_node.child_by_field_name('name')
-                if nm:
-                    name = self._get_node_text(nm)
-            if not name:
+        for func_node, _ in execute_query(self.language, TS_QUERIES['functions'], root_node):
+            name_node = function_name(func_node)
+            if name_node is None:
                 continue
-            args = []
-            if data.get('params'):
-                args = self._extract_parameters(data['params'])
-            elif data.get('single_param'):
-                args = [self._get_node_text(data['single_param'])]
+            name = self._get_node_text(name_node)
+            params, single_param = (func_node.child_by_field_name(field) for field in ('parameters', 'parameter'))
+            args = self._extract_parameters(params) if params else \
+                [self._get_node_text(single_param)] if single_param else []
+
             context, context_type, _ = self._get_parent_context(func_node)
-            class_context = context if context_type in ('class_declaration', 'abstract_class_declaration') else None
+            class_context = context if context_type in ('class_declaration', 'abstract_class_declaration', 'interface_declaration') else None
             docstring = None
             decorators = self._collect_preceding_decorators(func_node)
             func_data = {
@@ -557,6 +467,7 @@ class TypescriptTreeSitterParser:
                     "line_number": node.start_point[0] + 1,
                     "args": args,
                     "inferred_obj_type": None,
+                    "js_call": node.start_byte,
                     "context": self._get_parent_context(node),
                     "class_context": self._get_parent_context(node, types=('class_declaration', 'abstract_class_declaration')),
                     "lang": self.language_name,

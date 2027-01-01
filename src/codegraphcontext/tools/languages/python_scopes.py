@@ -12,7 +12,13 @@ is plain dicts, lists and tuples, so the facts can cross a process boundary.
 
 An *expression* keeps only what can carry a type::
 
-    ("name", n)  ("attr", expr, n)  ("call", expr)  ("await", expr)  ("any", a, b)  ("none",)
+    ("name", n)  ("attr", expr, n)  ("call", expr, arguments)  ("await", expr)  ("any", a, b)  ("none",)
+    ("list", exprs)  ("tuple", exprs)  ("dict", key, value)  ("comprehension", expr, scope)
+    ("item", expr, text)      ``a[0]``; *text* as written, which may be a type: ``Union[A, B]``
+    ("each", expr)            an element of what is iterated
+    ("part", expr, position)  one of the values unpacked from expr
+    ("union", text)           ``A | B``
+    ("plain",)                a string, a number, a comparison, …
 
 and is None for anything else. A *binding* is one way a name gets its value::
 
@@ -21,10 +27,15 @@ and is None for anything else. A *binding* is one way a name gets its value::
     ("import", module, name or None) ``from module import name`` / ``import module``
     ("class", scope) / ("def", scope)
     ("self", class scope)            a method's first parameter
+
+The body of ``if isinstance(x, T):`` is a scope of its own in which x (or ``self.x``) is a T, and
+so is what follows ``if not isinstance(x, T): return`` or ``assert isinstance(x, T)``. Everything
+else such a scope binds belongs to the one around it.
 """
 
 from __future__ import annotations
 
+import io
 from typing import Any, Dict, List, Optional, Tuple
 
 MODULE = -1
@@ -35,12 +46,21 @@ Scope = Dict[str, Any]
 _COMPREHENSIONS = frozenset({
     "list_comprehension", "set_comprehension", "dictionary_comprehension", "generator_expression",
 })
+#: Methods of the built-in types. ``x.items()`` on an unknown x says nothing about which items it is.
+BUILTIN_METHODS = frozenset(
+    name for kind in (str, bytes, list, dict, set, tuple, int, float, io.TextIOWrapper) for name in dir(kind))
+_LEAVES = frozenset({"raise_statement", "return_statement", "continue_statement", "break_statement"})
 _BODY_SCOPES = frozenset({"function_definition", "class_definition", "lambda"})
 _PATTERNS = frozenset({
     "pattern_list", "tuple_pattern", "list_pattern", "list_splat_pattern", "as_pattern_target",
     "parenthesized_expression", "tuple", "list",
 })
 _UNKNOWN = ("value", None, MODULE)
+_PLAIN = frozenset({
+    "string", "concatenated_string", "integer", "float", "true", "false", "comparison_operator", "not_operator",
+})
+#: Scopes that evaluate names but do not own the ones a statement inside them binds.
+_BORROWED = frozenset({"comprehension", "narrowed"})
 
 #: A later ``def`` of the same name that adds to a definition instead of replacing it.
 _COMPANION_DECORATORS = frozenset({"overload", "setter", "deleter"})
@@ -64,7 +84,10 @@ def type_expression(node: Any) -> Expr:
         return ("attr", base, _text(node.child_by_field_name("attribute"))) if base else None
     if kind == "call":
         callee = type_expression(node.child_by_field_name("function"))
-        return ("call", callee) if callee else None
+        arguments = node.child_by_field_name("arguments")
+        return ("call", callee, tuple(
+            type_expression(child) for child in arguments.named_children if child.type not in ("comment", "keyword_argument")
+        ) if arguments is not None and arguments.type == "argument_list" else ()) if callee else None
     if kind == "none":
         return ("none",)
     if kind == "assignment":  # a = b = value
@@ -81,6 +104,29 @@ def type_expression(node: Any) -> Expr:
         return _either(children[0], children[2])
     if kind == "boolean_operator" and node.child_by_field_name("operator").type == "or":
         return _either(node.child_by_field_name("left"), node.child_by_field_name("right"))
+    if kind in _PLAIN:
+        return ("plain",)
+    if kind == "subscript":
+        base = type_expression(node.child_by_field_name("value"))
+        index = node.child_by_field_name("subscript")
+        if base is None or index is None:
+            return None
+        if index.type == "slice":
+            return base
+        position = int(_text(index)) if index.type == "integer" and _text(index).isdecimal() else None
+        return ("item", base, _text(node), position)
+    if kind == "binary_operator" and node.child_by_field_name("operator").type == "|":
+        return ("union", _text(node))
+    if kind in ("list", "set", "tuple", "expression_list"):
+        return ("tuple" if kind in ("tuple", "expression_list") else "list", tuple(map(type_expression, children)))
+    if kind == "dictionary":
+        pairs = [child for child in children if child.type == "pair"]
+        if len(pairs) != len(children):
+            return ("dict", None, None)
+        return ("dict", ("any", *(type_expression(pair.child_by_field_name("key")) for pair in pairs)),
+                ("any", *(type_expression(pair.child_by_field_name("value")) for pair in pairs)))
+    if kind in ("list_comprehension", "set_comprehension", "generator_expression"):
+        return ("comprehension", type_expression(node.child_by_field_name("body")), node.start_byte)
     return None
 
 
@@ -89,27 +135,55 @@ def _either(left: Any, right: Any) -> Expr:
     return ("any", first, second) if first and second else None
 
 
-def enclosing_scope(node: Any) -> int:
-    """The key of the scope *node* is evaluated in. Decorators, defaults, annotations
-    and base classes belong to the scope around the definition they sit on."""
-    child, parent = node, node.parent
-    while parent is not None:
-        if parent.type in _COMPREHENSIONS:
-            return parent.start_byte
-        if parent.type in _BODY_SCOPES and parent.child_by_field_name("body") == child:
-            return parent.start_byte
-        child, parent = parent, parent.parent
-    return MODULE
+def _narrowed(condition: Any) -> List[Tuple[str, str]]:
+    """The (name or ``self.attribute``, type) pairs that hold where *condition* does."""
+    found, pending = [], [condition]
+    while pending:
+        condition = pending.pop()
+        if condition is None:
+            continue
+        if condition.type == "parenthesized_expression" or (
+            condition.type == "boolean_operator" and condition.child_by_field_name("operator").type == "and"
+        ):
+            pending.extend(condition.named_children)
+        elif condition.type == "call" and _text(condition.child_by_field_name("function")) == "isinstance":
+            arguments = condition.child_by_field_name("arguments").named_children
+            if len(arguments) == 2 and arguments[0].type in ("identifier", "attribute"):
+                types = arguments[1].named_children if arguments[1].type == "tuple" else [arguments[1]]
+                found.append((_text(arguments[0]), " | ".join(map(_text, types))))
+    return found
 
 
-def collect_scopes(root: Any) -> Dict[int, Scope]:
-    """Every scope of the file, by key (see the module docstring)."""
-    return _Collector().run(root)
+def _guarded(statement: Any) -> List[Tuple[str, str]]:
+    """What holds after *statement*: ``assert isinstance(x, T)``, or
+    ``if not isinstance(x, T):`` with a body that leaves."""
+    if statement.type == "assert_statement" and statement.named_children:
+        return _narrowed(statement.named_children[0])
+    if statement.type != "if_statement" or statement.child_by_field_name("alternative") is not None:
+        return []
+    condition = statement.child_by_field_name("condition")
+    body = [child for child in statement.child_by_field_name("consequence").named_children if child.type != "comment"]
+    if condition.type != "not_operator" or not body or body[-1].type not in _LEAVES:
+        return []
+    return _narrowed(condition.child_by_field_name("argument"))
+
+
+def call_key(call: Any) -> Tuple[int, int]:
+    return call.start_byte, call.end_byte
+
+
+def collect_scopes(root: Any) -> Tuple[Dict[int, Scope], Dict[Tuple[int, int], int]]:
+    """Every scope of the file, by key (see the module docstring), and the scope each call
+    (``call_key``) is evaluated in. Decorators, defaults, annotations and base classes
+    belong to the scope around the definition they sit on."""
+    collector = _Collector()
+    return collector.run(root), collector.calls
 
 
 class _Collector:
     def __init__(self) -> None:
         self.scopes: Dict[int, Scope] = {}
+        self.calls: Dict[Tuple[int, int], int] = {}
 
     def run(self, root: Any) -> Dict[int, Scope]:
         self._open(MODULE, "module", None)
@@ -132,14 +206,21 @@ class _Collector:
         scope = self.scopes[key] = {"kind": kind, "parent": parent, "names": {}, "redirects": {}, **facts}
         return scope
 
+    def _owner(self, scope: int) -> int:
+        """The scope that owns what a statement in *scope* binds."""
+        while self.scopes[scope]["kind"] == "narrowed":
+            scope = self.scopes[scope]["parent"]
+        return scope
+
     def _bind(self, scope: int, name: str, binding: Tuple) -> None:
+        scope = self._owner(scope)
         owner = self.scopes[scope]["redirects"].get(name, scope)
         bindings = self.scopes[owner]["names"].setdefault(name, [])
         if binding not in bindings:
             bindings.append(binding)
 
     def _bind_target(self, target: Any, scope: int, binding: Tuple) -> None:
-        """Bind an assignment target; the parts of an unpacked one hold unknown values."""
+        """Bind an assignment target, or each part of an unpacked one."""
         if target is None:
             return
         if target.type == "identifier":
@@ -147,8 +228,13 @@ class _Collector:
         elif target.type == "attribute":
             self._bind_attribute(target, scope, binding)
         elif target.type in _PATTERNS:
-            for child in target.named_children:
-                self._bind_target(child, scope, _UNKNOWN)
+            value = binding[1] if binding[0] == "value" else None
+            wrapped = target.type in ("parenthesized_expression", "as_pattern_target")
+            starred = False
+            for position, child in enumerate(target.named_children):
+                starred = starred or child.type == "list_splat_pattern"
+                part = value if wrapped else ("part", value, position) if value and not starred else None
+                self._bind_target(child, scope, ("value", part, binding[2]) if part else _UNKNOWN)
 
     def _bind_attribute(self, target: Any, scope: int, binding: Tuple) -> None:
         """``self.x = value``: an attribute of the class *self* is an instance of."""
@@ -166,7 +252,7 @@ class _Collector:
             attributes.setdefault(_text(target.child_by_field_name("attribute")), []).append(binding)
 
     def _function_scope(self, scope: int) -> int:
-        while self.scopes[scope]["kind"] == "comprehension":
+        while self.scopes[scope]["kind"] in _BORROWED:
             scope = self.scopes[scope]["parent"]
         return scope
 
@@ -232,7 +318,10 @@ class _Collector:
         if name.type == "identifier" and annotation is not None:
             self._bind(key, _text(name), ("declared", _text(annotation), outer))
         if name.type in ("list_splat_pattern", "dictionary_splat_pattern"):
+            wrapper = "tuple[%s, ...]" if name.type == "list_splat_pattern" else "dict[str, %s]"
             name = name.named_children[0] if name.named_children else None
+            if name is not None and annotation is not None:
+                self._bind(key, _text(name), ("declared", wrapper % _text(annotation), outer))
         if name is not None and name.type == "identifier":
             self._bind(key, _text(name), _UNKNOWN)
 
@@ -265,9 +354,38 @@ class _Collector:
         self._bind_target(node.child_by_field_name("left"), scope, _UNKNOWN)
 
     def _on_for_statement(self, node: Any, scope: int) -> None:
-        self._bind_target(node.child_by_field_name("left"), scope, _UNKNOWN)
+        iterated = type_expression(node.child_by_field_name("right"))
+        self._bind_target(node.child_by_field_name("left"), scope,
+                          ("value", ("each", iterated), scope) if iterated else _UNKNOWN)
 
     _on_for_in_clause = _on_for_statement
+
+    def _on_if_statement(self, node: Any, scope: int) -> Optional[List[Tuple[Any, int]]]:
+        inside = self._narrow(node.start_byte, _narrowed(node.child_by_field_name("condition")), scope)
+        body = node.child_by_field_name("consequence")
+        return [(child, inside if child == body else scope) for child in node.named_children]
+
+    _on_elif_clause = _on_if_statement
+
+    def _narrow(self, key: int, types: List[Tuple[str, str]], scope: int) -> int:
+        """A scope in which *types* hold, or *scope* when there are none."""
+        if not types:
+            return scope
+        self._open(key, "narrowed", scope)
+        for name, annotation in types:
+            self.scopes[key]["names"][name] = [("declared", annotation, scope)]
+        return key
+
+    def _on_block(self, node: Any, scope: int) -> List[Tuple[Any, int]]:
+        children = []
+        for child in node.named_children:
+            children.append((child, scope))
+            if child.type in ("if_statement", "assert_statement"):
+                scope = self._narrow(child.start_byte, _guarded(child), scope)
+        return children
+
+    def _on_call(self, node: Any, scope: int) -> None:
+        self.calls[call_key(node)] = scope
 
     def _on_as_pattern(self, node: Any, scope: int) -> None:
         """``with value as name`` holds what ``__enter__`` returns; ``except`` and
@@ -281,9 +399,9 @@ class _Collector:
             statement = node.parent.parent.parent
             if manager and statement is not None:
                 if any(child.type == "async" for child in statement.children):
-                    entered = ("await", ("call", ("attr", manager, "__aenter__")))
+                    entered = ("await", ("call", ("attr", manager, "__aenter__"), ()))
                 else:
-                    entered = ("call", ("attr", manager, "__enter__"))
+                    entered = ("call", ("attr", manager, "__enter__"), ())
                 binding = ("value", entered, scope)
         self._bind_target(alias.named_children[0], scope, binding)
 
@@ -320,17 +438,17 @@ class _Collector:
 
     def _on_global_statement(self, node: Any, scope: int) -> List:
         for name in node.named_children:
-            self.scopes[scope]["redirects"][_text(name)] = MODULE
+            self.scopes[self._owner(scope)]["redirects"][_text(name)] = MODULE
         return []
 
     def _on_nonlocal_statement(self, node: Any, scope: int) -> List:
         for name in node.named_children:
-            outer = self.scopes[scope]["parent"]
-            while outer is not None and (self.scopes[outer]["kind"] == "class"
+            outer = self.scopes[self._owner(scope)]["parent"]
+            while outer is not None and (self.scopes[outer]["kind"] in ("class", "narrowed")
                                          or _text(name) not in self.scopes[outer]["names"]):
                 outer = self.scopes[outer]["parent"]
             if outer is not None:
-                self.scopes[scope]["redirects"][_text(name)] = outer
+                self.scopes[self._owner(scope)]["redirects"][_text(name)] = outer
         return []
 
     # ── what a function returns ──

@@ -248,10 +248,11 @@ def test_local_rebinding_is_not_resolved_through_the_import(resolved):
         assert edges.get((caller, line))
 
 
-def test_external_module_keeps_general_resolution(resolved):
+def test_name_imported_from_outside_links_to_no_namesake(resolved):
+    # `from thirdparty.tools import nothing_here`: the repository's own `nothing_here` is not it
     edges, diagnostics = resolved
-    assert "ext" not in {d["caller_name"] for d in diagnostics if d["reason"] == "python_import_target_unresolved"}
-    assert edges.get(("ext", 5))
+    assert "ext" in {d["caller_name"] for d in diagnostics if d["reason"] == "python_import_target_unresolved"}
+    assert not edges.get(("ext", 5))
 
 
 def test_module_level_rebind_resolves_to_the_wrapped_definition(resolved):
