@@ -86,6 +86,11 @@ class GoPackages:
         relative = directory.relative_to(module.root).as_posix()
         return module.path if relative == "." else f"{module.path}/{relative}"
 
+    def tinygo_root(self, directory: Path) -> Optional[Path]:
+        """The root of the TinyGo compiler module, when it contains *directory*."""
+        module = self._module(directory)
+        return module.root if module and module.path == "github.com/tinygo-org/tinygo" else None
+
     def locate(self, importer: Path, import_path: str) -> Optional[Path]:
         """The directory of *import_path* as the go.mod above the *importer* directory tells it, if it does.
 

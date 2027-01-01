@@ -306,6 +306,17 @@ class GoTypes:
         located = self.modules.locate(Path(importer), source)
         if located:
             return located.as_posix()
+        # The TinyGo compiler module's src tree is an overlay of GOROOT. Keep
+        # the short names scoped to that tree so a nearby Go module cannot
+        # accidentally import its own src/ tree or the TinyGo standard library.
+        importer_path = Path(importer)
+        if root := self.modules.tinygo_root(importer_path):
+            overlay = root / "src"
+            first_segment = source.partition("/")[0]
+            if importer_path.is_relative_to(overlay) and first_segment and "." not in first_segment:
+                package = overlay / source
+                if package.as_posix() in self.packages and self.modules.root(package) == root:
+                    return package.as_posix()
         if self._import_paths is None:
             self._import_paths = {}
             for directory in sorted(self.packages, key=lambda d: (len(d), d)):

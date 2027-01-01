@@ -332,6 +332,30 @@ def test_a_directory_of_goroot_is_the_standard_library(tmp_path):
     assert _calls(tmp_path, files, module=False) == {"use > src/errors/e.go:New"}
 
 
+@pytest.mark.parametrize(
+    "module, expected",
+    [
+        ("github.com/tinygo-org/tinygo", {"use > src/machine/pin.go:Setup", "use > src/runtime/volatile/v.go:Load"}),
+        ("example.com/app", set()),
+    ],
+)
+def test_short_imports_from_the_tinygo_standard_library_overlay(tmp_path, module, expected):
+    (tmp_path / "go.mod").write_text(f"module {module}\n", encoding="utf-8")
+    (tmp_path / "src/nested").mkdir(parents=True)
+    (tmp_path / "src/nested/go.mod").write_text("module example.com/nested\n", encoding="utf-8")
+    files = {
+        "src/machine/pin.go": "package machine\n\nfunc Setup() {}\n",
+        "src/runtime/volatile/v.go": "package volatile\n\nfunc Load() {}\n",
+        "src/examples/blink/b.go": 'package main\n\nimport ("machine"; "runtime/volatile")\n\n'
+        "func use() { machine.Setup(); volatile.Load() }\n",
+        "tools/b.go": 'package main\n\nimport "machine"\n\nfunc host() { machine.Setup() }\n',
+        "src/nested/tool/b.go": 'package main\n\nimport "machine"\n\nfunc nested() { machine.Setup() }\n',
+        "src/nested/p.go": "package nested\n\nfunc Run() {}\n",
+        "src/examples/nested/b.go": 'package main\n\nimport "nested"\n\nfunc useNested() { nested.Run() }\n',
+    }
+    assert _calls(tmp_path, files, module=False) == expected
+
+
 def test_build_constraints(tmp_path):
     twin = "package app\n\nfunc start() {}\n"
     files = {
