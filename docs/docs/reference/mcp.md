@@ -83,7 +83,7 @@ be a class/module disambiguator. It is not a database-context switch.
 | Argument/decorator lookup | An argument name or type, or a decorator name such as `app.route`. The leading `@` is optional, and `app.route` also matches `@app.route("/users")`. Names match exactly, unlike dead-code exclusions, which match substrings. |
 | `who_modifies` | Legacy name for stored variable bindings and their containing scopes. It does not perform general write-site, alias or dataflow analysis. |
 | Complexity | Stored per-function scores and rankings; inspect the language's decision model. |
-| Dead code | A heuristic candidate list with confidence/reason, not permission to delete a function. Dynamic/framework/external uses can be missing. |
+| Dead code | A heuristic candidate list with confidence/reason, not permission to delete a function. Dynamic/framework/external uses can be missing. Default results omit recognized Go test entry points and functions with attached `//export` or `//go:wasmexport` directives. Existing Go indexes need a rebuild to record those entry points. |
 
 ## Other tool families
 

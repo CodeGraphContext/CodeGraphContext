@@ -248,3 +248,58 @@ for name in runner:
     assert "go test" in everything[name]["confidence_reason"], everything[name]
 """,
     )
+
+
+@pytest.mark.integration
+def test_dead_code_recognizes_go_export_directives(indexed_go):
+    indexed_go(
+        {"repo": {"main.go": """package main
+
+//export TIM2_IRQHandler
+func tick() {}
+
+// Add integers on behalf of the host.
+//go:wasmexport add
+func add(a, b int32) int32 { return a + b }
+
+func unused() {}
+func main() {}
+
+func trailing() {} //export Trailing
+func afterTrailing() {}
+
+//export Detached
+
+func afterBlank() {}
+
+/*
+//go:wasmexport block
+*/
+func blockComment() {}
+
+// go:wasmexport ordinary
+func ordinaryComment() {}
+
+//go:wasmexport
+func missingName() {}
+
+type Worker struct{}
+
+//go:wasmexport method
+func (Worker) Method() {}
+"""}},
+        """
+repo = str(root / "repo")
+default = finder.find_dead_code(repo_path=repo)
+ordinary = {"unused", "trailing", "afterTrailing", "afterBlank", "blockComment",
+            "ordinaryComment", "missingName", "Method"}
+assert {r["function_name"] for r in default["potentially_unused_functions"]} == ordinary, default
+assert all(r["confidence"] == "high" for r in default["potentially_unused_functions"]), default
+
+everything = finder.find_dead_code(repo_path=repo, include_low_confidence=True)
+by_name = {r["function_name"]: r for r in everything["potentially_unused_functions"]}
+for name, directive in (("tick", "//export"), ("add", "//go:wasmexport")):
+    assert by_name[name]["confidence"] == "low", by_name[name]
+    assert directive in by_name[name]["confidence_reason"], by_name[name]
+""",
+    )

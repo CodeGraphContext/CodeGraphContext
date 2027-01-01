@@ -4,7 +4,8 @@ from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 from codegraphcontext.utils.debug_log import debug_log, info_logger, error_logger, warning_logger
 from codegraphcontext.utils.tree_sitter_manager import execute_query
-from .go_entry_points import GO_TEST_ENTRY_POINT, is_go_test_entry_point
+from .cgo import _comments_above
+from .go_entry_points import GO_TEST_ENTRY_POINT, go_export_entry_points, is_go_test_entry_point
 from .go_type_facts import go_type_facts
 
 
@@ -350,8 +351,13 @@ class GoTreeSitterParser:
                     "cyclomatic_complexity": self._calculate_complexity(func_node),
                 }
                 
+                modifiers = []
+                if func_node.type == "function_declaration" and func_node.parent.type == "source_file":
+                    modifiers = go_export_entry_points(_comments_above(func_node), self._get_node_text)
                 if testing_bindings and is_go_test_entry_point(func_node, name, testing_bindings, self._get_node_text):
-                    func_data["modifiers"] = [GO_TEST_ENTRY_POINT]
+                    modifiers.append(GO_TEST_ENTRY_POINT)
+                if modifiers:
+                    func_data["modifiers"] = modifiers
 
                 if self.index_source:
                     func_data["source"] = self._get_node_text(func_node)

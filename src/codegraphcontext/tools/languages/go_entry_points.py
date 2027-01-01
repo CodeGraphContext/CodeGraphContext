@@ -4,14 +4,20 @@ import unicodedata
 
 
 GO_TEST_ENTRY_POINT = "go_test_entry_point"
+_EXPORT_MARKERS = {
+    "//export": "go_export_entry_point",
+    "//go:wasmexport": "go_wasmexport_entry_point",
+}
 GO_ENTRY_POINT_REASONS = {
     GO_TEST_ENTRY_POINT: "Go test entry point — invoked by go test",
+    _EXPORT_MARKERS["//export"]: "Go //export entry point — called from outside Go",
+    _EXPORT_MARKERS["//go:wasmexport"]: "Go //go:wasmexport entry point — called by the WebAssembly host",
 }
 
 _RUNNER_KINDS = {"Test": "T", "Benchmark": "B", "Fuzz": "F"}
 
 
-def is_go_test_entry_point(node, name, testing_bindings, text):
+def is_go_test_entry_point(node, name, testing_bindings, text) -> bool:
     """Identify top-level testing functions from their name and declared signature."""
     if node.type != "function_declaration" or node.parent.type != "source_file":
         return False
@@ -56,3 +62,13 @@ def is_go_test_entry_point(node, name, testing_bindings, text):
     # TestMain(*testing.T) is an ordinary test. TestMain(*testing.M) is the
     # package-level test runner hook.
     return qualifier in testing_bindings and (member == expected or (name == "TestMain" and member == "M"))
+
+
+def go_export_entry_points(comments, text) -> list[str]:
+    """Identify external exports in a function's attached comment group."""
+    markers = []
+    for comment in comments:
+        words = text(comment).split()
+        if len(words) == 2 and (marker := _EXPORT_MARKERS.get(words[0])):
+            markers.append(marker)
+    return list(dict.fromkeys(markers))
