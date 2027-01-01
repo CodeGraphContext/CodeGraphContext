@@ -24,6 +24,7 @@ from .pipeline import index_timing_fields, publish_index_summary
 from .resolution.calls import build_function_call_groups
 from .resolution.inheritance import build_inheritance_and_csharp_files
 from .resolution.scip_calls import attach_call_text, drop_answered_calls
+from .resolution.scip_definitions import add_parsed_definitions, follow_parsed_definitions
 
 
 async def run_scip_index_async(
@@ -265,6 +266,7 @@ def _run_scip_phases(
                                 file_data["commonjs_exports"] = ts_data["commonjs_exports"]
                             if ts_data.get("function_calls"):
                                 file_data["function_calls"] = ts_data["function_calls"]
+                            add_parsed_definitions(file_data, ts_data)
                     except Exception as e:
                         check_cancelled(e)
                         debug_log(f"Tree-sitter supplement failed for {abs_path_str}: {e}")
@@ -424,6 +426,7 @@ def _run_scip_phases(
         check_cancelled()
         # SCIP first: only what it really wrote may replace a Tree-sitter guess.
         with timings.phase("scip_calls"):
+            follow_parsed_definitions(files_data)
             attach_call_text(files_data)
             scip_calls = writer.write_scip_call_edges(files_data, name_from_symbol) or {}
             resolved_calls = drop_answered_calls(resolved_calls, files_data, scip_calls)

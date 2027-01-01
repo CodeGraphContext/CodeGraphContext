@@ -28,13 +28,18 @@ def written_name(full_name: Optional[str]) -> str:
     return match.group(1) if match else ""
 
 
+def call_site_name(call: Dict[str, Any]) -> str:
+    """The callee's own name of a call Tree-sitter read. Some parsers keep the arguments in full_name."""
+    text = call.get("full_name") or call.get("name")
+    return call["name"] if call.get("name") and text.rstrip().endswith(")") else written_name(text)
+
+
 def attach_call_text(files_data: Dict[str, Any]) -> None:
     """Give each SCIP edge the call text and arguments Tree-sitter read at its site."""
     for file_data in files_data.values():
         parsed: Dict[Tuple[int, str], List[Dict[str, Any]]] = {}
         for call in file_data.get("function_calls") or []:
-            key = (call.get("line_number"), written_name(call.get("full_name") or call.get("name")))
-            parsed.setdefault(key, []).append(call)
+            parsed.setdefault((call.get("line_number"), call_site_name(call)), []).append(call)
         for key, targets in (file_data.get("call_sites_scip") or {}).items():
             calls = parsed.get(key, [])
             if len(calls) != len(targets):
@@ -70,11 +75,15 @@ def drop_answered_calls(
             ):
                 answered[site] = CALLS_OUTSIDE in targets
 
+    names = {
+        (fd["call_path_scip"], call.get("line_number"), call["full_name"]): call_site_name(call)
+        for fd in files_data.values() if "call_path_scip" in fd
+        for call in fd.get("function_calls") or [] if call.get("full_name")
+    }
+
     def stays(row: Dict[str, Any]) -> bool:
-        site = (
-            row.get("caller_file_path"), row.get("line_number"),
-            written_name(row.get("full_call_name") or row.get("called_name")),
-        )
+        path, line, text = row.get("caller_file_path"), row.get("line_number"), row.get("full_call_name")
+        site = (path, line, names.get((path, line, text)) or written_name(text or row.get("called_name")))
         callee = (row.get("called_file_path"), row.get("called_name"), row.get("called_line_number"))
         if site in answered:
             return answered[site] and callee[0] not in covered

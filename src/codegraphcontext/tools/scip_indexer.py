@@ -23,7 +23,7 @@ Workflow (called by GraphBuilder.build_graph_from_path_async when enabled):
 Supported SCIP indexers and their install commands:
   python     → pip install scip-python   (uses Pyright)
   typescript → npm install -g @sourcegraph/scip-typescript
-  javascript → npm install -g @sourcegraph/scip-typescript  (same binary, uses --infer-tsconfig for JS-only projects)
+  javascript → npm install -g @sourcegraph/scip-typescript  (same binary)
   go         → go install github.com/sourcegraph/scip-go/cmd/scip-go@latest
   rust       → cargo install scip-rust (or rustup component add rust-analyzer)
   java       → https://github.com/sourcegraph/scip-java
@@ -31,7 +31,7 @@ Supported SCIP indexers and their install commands:
   csharp     → scip-dotnet (dotnet tool install --global scip-dotnet)
 
 JavaScript indexing notes:
-  - Pure JS projects (no tsconfig.json): scip-typescript index --infer-tsconfig
+  - Without a tsconfig.json: scip-typescript index <a config CGC writes to its scratch directory>
   - Mixed JS/TS projects (tsconfig.json present): scip-typescript index  (tsconfig covers .js via allowJs)
   - Add @types/* packages as devDependencies for better type inference quality.
 """
@@ -155,6 +155,31 @@ def _package_json_has_workspaces(package_json: Path) -> bool:
     except (OSError, ValueError):
         return False
     return bool(isinstance(data, dict) and data.get("workspaces"))
+
+
+def _write_javascript_config(project_path: Path, scratch_dir: Path) -> Path:
+    """Write the config scip-typescript needs to index a JavaScript project that has none.
+
+    Its own --infer-tsconfig leaves every .js file out as soon as the project holds one
+    .ts file, such as a type declaration, and writes a tsconfig.json into the project.
+    """
+    root = project_path.resolve().as_posix()
+    config = {
+        "compilerOptions": {"allowJs": True, "typeRoots": [f"{root}/node_modules/@types"]},
+        "include": [f"{root}/**/*"],
+    }
+    path = scratch_dir / "tsconfig.json"
+    path.write_text(json.dumps(config), encoding="utf-8")
+    return path
+
+
+def _has_typescript_config(project_path: Path) -> bool:
+    try:
+        text = (project_path / "tsconfig.json").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    # `{}` is what --infer-tsconfig left behind: no project's own settings.
+    return text.strip() != "{}"
 
 
 class ScipIndexer:
@@ -420,11 +445,10 @@ class ScipIndexer:
             return [binary, "index", "--output", out]
 
         elif lang == "javascript":
-            has_tsconfig = (project_path / "tsconfig.json").exists()
-            if has_tsconfig:
+            if _has_typescript_config(project_path):
                 return [binary, "index", "--output", out]
-            else:
-                return [binary, "index", "--infer-tsconfig", "--output", out]
+            config = _write_javascript_config(project_path, scratch_dir or output_file.parent)
+            return [binary, "index", str(config), "--output", out]
 
         elif lang == "go":
             return [binary, "index", "./...", "--output", out]
@@ -667,6 +691,9 @@ class ScipIndexParser:
         for sym, info in symbol_def_table.items():
             if sym == "rust_impls":
                 continue
+            named = _language_hook(self._lang_from_path(info["file"]), "scip_function_name")
+            if named and (name := named(sym)):
+                info["name"] = name
             if info.get("kind", 0) == 0:
                 file_path = info.get("file", "")
                 line_num = info.get("line", 0)

@@ -8,6 +8,7 @@ from .js_commonjs import commonjs_facts
 from .js_dynamic_imports import extract_dynamic_import_call, extract_dynamic_import_record
 from .js_reexports import extract_reexports
 from .js_module_scope import module_scope_names
+from .js_scip import SCIP_OMITS_FUNCTIONS, scip_function_name  # noqa: F401 - read by the SCIP importer
 
 # --- Helpers to classify JS methods ---
 _GETTER_RE = re.compile(r"^\s*(?:static\s+)?get\b")
