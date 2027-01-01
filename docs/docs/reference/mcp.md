@@ -76,7 +76,9 @@ be a class/module disambiguator. It is not a database-context switch.
 | Direct callers/callees | A symbol name; inspect returned paths and source lines. |
 | Transitive callers/callees | A symbol name plus bounded `depth`; recursive queries require more memory. |
 | Call chain | `start_function->end_function`; results contain ordered functions and call-site data. |
-| Class hierarchy/overrides | A class or method with its class context. |
+| Class hierarchy | A class name. |
+| `overrides`, `polymorphism` | A method name, including methods on Go receiver types. Go results use the method location in `class_file_path`. |
+| `implementations` | A Go interface name returns types linked by `IMPLEMENTS` within the repository scope. Other targets use method lookup. If a method shares a Go interface name, use `overrides` to look up the method. |
 | Importers/module dependencies | A module name, with repository scope when needed. For Go, pass a full package path to `find_importers` to distinguish packages that share a short name. |
 | Argument/decorator lookup | An argument name or type, or a decorator name such as `app.route`. The leading `@` is optional, and `app.route` also matches `@app.route("/users")`. Names match exactly, unlike dead-code exclusions, which match substrings. |
 | `who_modifies` | Legacy name for stored variable bindings and their containing scopes. It does not perform general write-site, alias or dataflow analysis. |

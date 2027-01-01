@@ -132,3 +132,61 @@ assert short["truncated"] is True, short
 assert short["results"] == amber["results"], short
 """,
     )
+
+
+@pytest.mark.integration
+def test_implementations_finds_go_receiver_methods_and_interface_implementors(indexed_go):
+    indexed_go(
+        {
+            "repo": {
+                "reader.go": """package iface
+type Reader interface { Read() }
+type Disk struct{}
+func (Disk) Read() {}
+var _ Reader = Disk{}
+func Read() {}
+func (Disk) Reader() {}
+type Missing interface { NotImplemented() }
+""",
+                "buffer.go": "package iface\ntype Buffer struct{}\n",
+                "buffer_read.go": "package iface\nfunc (*Buffer) Read() {}\n",
+            },
+            "repo-beside": {
+                "outside.go": """package iface
+type Reader interface { Read() }
+type External struct{}
+func (External) Read() {}
+""",
+            },
+        },
+        """
+repo = str(root / "repo")
+methods = finder.analyze_code_relationships("implementations", "Read", repo_path=repo)
+assert methods["query_type"] == "overrides", methods
+assert methods["truncated"] is False, methods
+assert [(r["class_name"], r["function_name"], r["file_name"], r["function_line_number"])
+        for r in methods["results"]] == [("Buffer", "Read", "buffer_read.go", 2),
+                                        ("Disk", "Read", "reader.go", 4)], methods
+assert all(r["class_file_path"] == str(root / "repo" / r["file_name"]) for r in methods["results"]), methods
+
+implementors = finder.analyze_code_relationships("implementations", "Reader", repo_path=repo)
+assert implementors["query_type"] == "implementations", implementors
+assert implementors["summary"] == "Found 2 implementors of Go interface 'Reader'", implementors
+assert implementors["truncated"] is False, implementors
+assert [(r["implementor_name"], Path(r["implementor_path"]).name, r["interface_name"])
+        for r in implementors["results"]] == [("Buffer", "buffer.go", "Reader"),
+                                              ("Disk", "reader.go", "Reader")], implementors
+assert all(r["interface_path"] == str(root / "repo" / "reader.go") for r in implementors["results"]), implementors
+
+page = finder.analyze_code_relationships("implementations", "Reader", repo_path=repo, result_limit=1)
+assert page["truncated"] is True and page["results"] == implementors["results"][:1], page
+for kind in ("overrides", "polymorphism"):
+    collision = finder.analyze_code_relationships(kind, "Reader", repo_path=repo)
+    assert collision["query_type"] == "overrides", collision
+    assert [r["class_name"] for r in collision["results"]] == ["Disk"], collision
+
+missing = finder.analyze_code_relationships("implementations", "Missing", repo_path=repo)
+assert missing["query_type"] == "implementations" and missing["results"] == [], missing
+assert missing["summary"] == "Found 0 implementors of Go interface 'Missing'", missing
+""",
+    )

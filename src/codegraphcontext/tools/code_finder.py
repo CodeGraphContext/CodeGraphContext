@@ -1167,27 +1167,32 @@ class CodeFinder:
             }
     
     def find_function_overrides(self, function_name: str, repo_path: Optional[str] = None, limit: Optional[int] = None) -> List[Dict]:
-        """Find all implementations of a function across different classes"""
+        """Find methods by name across classes and Go receiver types."""
         repo_path = self._repo_path_prefix(repo_path)
         with self.driver.session() as session:
-            repo_filter = "AND class.path STARTS WITH $repo_path" if repo_path else ""
+            repo_filter = "AND COALESCE(class.path, func.path) STARTS WITH $repo_path" if repo_path else ""
             limit_clause = "LIMIT $limit" if limit is not None else ""
             params = {"function_name": function_name, "repo_path": repo_path}
             if limit is not None:
                 params["limit"] = limit
+            # Go stores the receiver in class_context, including when the type
+            # is declared in another file and has no Class -> CONTAINS edge.
             result = session.run(f"""
-                MATCH (class:Class)-[:CONTAINS]->(func:Function {{name: $function_name}})
-                WHERE 1=1 {repo_filter}
+                MATCH (func:Function {{name: $function_name}})
+                OPTIONAL MATCH (class:Class)-[:CONTAINS]->(func)
+                WITH class, func
+                WHERE (class.name IS NOT NULL OR (func.lang = 'go' AND func.class_context <> '')) {repo_filter}
                 OPTIONAL MATCH (file:File)-[:CONTAINS]->(class)
+                OPTIONAL MATCH (method_file:File)-[:CONTAINS]->(func)
                 RETURN DISTINCT
-                    class.name as class_name,
-                    class.path as class_file_path,
+                    COALESCE(class.name, func.class_context) as class_name,
+                    COALESCE(class.path, func.path) as class_file_path,
                     func.name as function_name,
                     func.line_number as function_line_number,
                     func.args as function_args,
                     func.docstring as function_docstring,
                     func.is_dependency as is_dependency,
-                    file.name as file_name
+                    CASE WHEN class.name IS NULL THEN method_file.name ELSE file.name END as file_name
                 ORDER BY is_dependency ASC, class_name, class_file_path, function_line_number,
                          file_name, function_docstring
                 {limit_clause}
@@ -1195,6 +1200,42 @@ class CodeFinder:
             
             return result.data()
     
+    def _find_go_interface_implementors(
+        self, interface_name: str, repo_path: Optional[str], limit: Optional[int]
+    ) -> Optional[List[Dict]]:
+        """Return implementors, or None when no Go interface matches the target."""
+        repo_path = self._repo_path_prefix(repo_path)
+        interface_filter = "WHERE iface.path STARTS WITH $repo_path" if repo_path else ""
+        implementor_filter = "AND impl.path STARTS WITH $repo_path" if repo_path else ""
+        limit_clause = "LIMIT $limit" if limit is not None else ""
+        match_interface = f"MATCH (iface:Interface {{name: $interface_name, lang: 'go'}}) {interface_filter}"
+        params = {"interface_name": interface_name, "repo_path": repo_path}
+        with self.driver.session() as session:
+            exists = session.run(f"{match_interface} RETURN iface.name AS name LIMIT 1", **params).data()
+            if not exists:
+                return None
+
+            if limit is not None:
+                params["limit"] = limit
+            result = session.run(f"""
+                {match_interface}
+                MATCH (impl:Struct)-[rel:IMPLEMENTS]->(iface)
+                WHERE impl.lang = 'go' {implementor_filter}
+                RETURN DISTINCT
+                    impl.name AS implementor_name,
+                    impl.path AS implementor_path,
+                    impl.line_number AS implementor_line_number,
+                    impl.is_dependency AS is_dependency,
+                    iface.name AS interface_name,
+                    iface.path AS interface_path,
+                    iface.line_number AS interface_line_number,
+                    rel.confidence_label AS confidence_label
+                ORDER BY is_dependency ASC, implementor_name, implementor_path, implementor_line_number,
+                         interface_path, interface_line_number, confidence_label
+                {limit_clause}
+            """, **params)
+            return result.data()
+
     def find_dead_code(self, exclude_decorated_with: Optional[List[str]] = None, repo_path: Optional[str] = None, graph_name: str = None, limit: Optional[int] = None, include_low_confidence: bool = False) -> Dict[str, Any]:
         self._graph_context.set(graph_name)
         """Find potentially unused functions (not called by other functions in the project), optionally excluding those with specific decorators.
@@ -1745,17 +1786,27 @@ class CodeFinder:
                 }
             
             elif query_type in ["overrides", "implementations", "polymorphism"]:
-                raw_results = self.find_function_overrides(target, repo_path=repo_path, limit=req_limit + 1 if req_limit is not None else None)
+                fetch_limit = req_limit + 1 if req_limit is not None else None
+                raw_results = None
+                if query_type == "implementations":
+                    raw_results = self._find_go_interface_implementors(target, repo_path, fetch_limit)
+                interface_match = raw_results is not None
+                if not interface_match:
+                    raw_results = self.find_function_overrides(target, repo_path=repo_path, limit=fetch_limit)
+
                 truncated = bool(req_limit and len(raw_results) > req_limit)
                 results = raw_results[:req_limit] if truncated else raw_results
-
-                summary = f"Found {len(results)} implementations of function '{target}'"
+                if interface_match:
+                    summary = f"Found {len(results)} implementors of Go interface '{target}'"
+                else:
+                    summary = f"Found {len(results)} implementations of function '{target}'"
                 if truncated:
                     summary += " (truncated — more exist)"
 
                 return {
-                    "query_type": "overrides", "target": target, "results": results,
-                    "summary": summary, "truncated": truncated, "result_limit": req_limit, **limit_details,
+                    "query_type": "implementations" if interface_match else "overrides",
+                    "target": target, "results": results, "summary": summary,
+                    "truncated": truncated, "result_limit": req_limit, **limit_details,
                 }
             
             elif query_type in ["dead_code", "unused", "unreachable"]:
