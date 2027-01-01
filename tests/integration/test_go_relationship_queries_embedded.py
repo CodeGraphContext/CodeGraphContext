@@ -57,6 +57,7 @@ finally:
             "SCIP_INDEXER": "false",
             "ENABLE_INHERIT_RESOLVE": "false",
             "ENABLE_VECTOR_RESOLVE": "false",
+            "INDEX_SOURCE": "false",
             "PYTHONPATH": str(Path(__file__).resolve().parents[2] / "src"),
         }
         result = subprocess.run(
@@ -188,5 +189,62 @@ for kind in ("overrides", "polymorphism"):
 missing = finder.analyze_code_relationships("implementations", "Missing", repo_path=repo)
 assert missing["query_type"] == "implementations" and missing["results"] == [], missing
 assert missing["summary"] == "Found 0 implementors of Go interface 'Missing'", missing
+""",
+    )
+
+
+@pytest.mark.integration
+def test_dead_code_recognizes_go_test_entry_points(indexed_go):
+    indexed_go(
+        {"repo": {
+            "sample_test.go": """package runner
+import "testing"
+func TestAlive(t *testing.T) { t.Log("ran") }
+func Testlowercase(t *testing.T) {}
+func unusedHelper() {}
+type Runner struct{}
+func (Runner) TestMethod(t *testing.T) {}
+""",
+            "alias_test.go": """package runner
+import check `testing`
+func TestAliased(t *check.T) {}
+func TestΣ(t *check.T) {}
+func TestMain(m *check.M) { m.Run() }
+func BenchmarkAlias(*check.B) {}
+func FuzzAlias(f *check.F) {}
+""",
+            "dot_test.go": 'package runner\nimport . "testing"\nfunc TestDot(t *T) {}\n',
+            "production.go": 'package runner\nimport "testing"\nfunc TestOutside(t *testing.T) {}\n',
+            "broken/signature_test.go": """package broken
+import "testing"
+func TestValue(t testing.T) {}
+func TestResult(t *testing.T) int { return 0 }
+func TestGrouped(t, u *testing.T) {}
+func TestGeneric[T any](t *testing.T) {}
+""",
+            "foreign/signature_test.go": """package foreign
+import testing "example.com/not-testing"
+func TestForeign(t *testing.T) {}
+""",
+        }},
+        """
+repo = str(root / "repo")
+def dead_code(include_low_confidence):
+    result = finder.find_dead_code(repo_path=repo, include_low_confidence=include_low_confidence)
+    return {row["function_name"]: row for row in result["potentially_unused_functions"]}
+
+ordinary = {
+    "Testlowercase", "unusedHelper", "TestMethod", "TestOutside", "TestValue", "TestResult",
+    "TestGrouped", "TestGeneric", "TestForeign",
+}
+runner = {"TestAlive", "TestAliased", "TestΣ", "TestDot", "TestMain", "BenchmarkAlias", "FuzzAlias"}
+default = dead_code(False)
+assert set(default) == ordinary, default
+assert all(row["confidence"] == "high" for row in default.values()), default
+everything = dead_code(True)
+assert set(everything) == ordinary | runner, everything
+for name in runner:
+    assert everything[name]["confidence"] == "low", everything[name]
+    assert "go test" in everything[name]["confidence_reason"], everything[name]
 """,
     )

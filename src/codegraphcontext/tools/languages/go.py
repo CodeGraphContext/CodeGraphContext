@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 from codegraphcontext.utils.debug_log import debug_log, info_logger, error_logger, warning_logger
 from codegraphcontext.utils.tree_sitter_manager import execute_query
+from .go_entry_points import GO_TEST_ENTRY_POINT, is_go_test_entry_point
 from .go_type_facts import go_type_facts
 
 
@@ -36,41 +37,10 @@ GO_QUERIES = {
             )
         ) @interface_node
     """,
-    # `import_spec` is a direct child of `import_declaration` only for a
-    # single-line `import "fmt"`. A grouped block — which gofmt produces for
-    # any file with more than one import, i.e. nearly all of them — nests the
-    # specs inside an `import_spec_list`, so matching only the direct-child
-    # shape returned zero imports for those files.
     "imports": """
-        (import_declaration
-            (import_spec
-                path: (interpreted_string_literal) @path
-            )
-        ) @import
-
-        (import_declaration
-            (import_spec_list
-                (import_spec
-                    path: (interpreted_string_literal) @path
-                )
-            )
-        ) @import
-
-        (import_declaration
-            (import_spec
-                name: (package_identifier) @alias
-                path: (interpreted_string_literal) @path
-            )
-        ) @import_alias
-
-        (import_declaration
-            (import_spec_list
-                (import_spec
-                    name: (package_identifier) @alias
-                    path: (interpreted_string_literal) @path
-                )
-            )
-        ) @import_alias
+        (import_spec
+            path: [(interpreted_string_literal) (raw_string_literal)] @path
+        )
     """,
     "calls": """
         (call_expression
@@ -252,7 +222,7 @@ class GoTreeSitterParser:
             prev_sibling = prev_sibling.prev_sibling
         return None
 
-    def parse(self, path: Path, is_dependency: bool = False, index_source: bool = False) -> Dict:
+    def parse(self, path: str | Path, is_dependency: bool = False, index_source: bool = False) -> Dict:
         """Parses a file and returns its structure in a standardized dictionary format."""
         self.index_source = index_source
         with open(path, "r", encoding="utf-8", errors="ignore") as f:
@@ -266,10 +236,17 @@ class GoTreeSitterParser:
         names = [child for child in clause.named_children if child.type == "package_identifier"] if clause else []
         package_name = self._get_node_text(names[0]) if names else None
 
-        functions = self._find_functions(root_node)
+        imports = self._find_imports(root_node)
+        testing_bindings = set()
+        filename = Path(path).name
+        if filename.endswith("_test.go") and not filename.startswith((".", "_")):
+            testing_bindings = {
+                imp["alias"] or "testing" for imp in imports
+                if imp["source"] == "testing" and imp["alias"] != "_"
+            }
+        functions = self._find_functions(root_node, testing_bindings)
         structs = self._find_structs(root_node)
         interfaces = self._find_interfaces(root_node)
-        imports = self._find_imports(root_node)
         go_types, typed_calls = go_type_facts(root_node, self.source)
         function_calls = self._find_calls(root_node, typed_calls)
         variables = self._find_variables(root_node)
@@ -288,7 +265,7 @@ class GoTreeSitterParser:
             "go_types": go_types,
         }
 
-    def _find_functions(self, root_node):
+    def _find_functions(self, root_node, testing_bindings=()):
         functions = []
         query_str = GO_QUERIES['functions']
 
@@ -373,6 +350,9 @@ class GoTreeSitterParser:
                     "cyclomatic_complexity": self._calculate_complexity(func_node),
                 }
                 
+                if testing_bindings and is_go_test_entry_point(func_node, name, testing_bindings, self._get_node_text):
+                    func_data["modifiers"] = [GO_TEST_ENTRY_POINT]
+
                 if self.index_source:
                     func_data["source"] = self._get_node_text(func_node)
                     func_data["docstring"] = docstring
@@ -595,7 +575,7 @@ class GoTreeSitterParser:
             line_number = node.start_point[0] + 1
             
             if capture_name == 'path':
-                path_text = self._get_node_text(node).strip('"')
+                path_text = self._get_node_text(node)[1:-1]
                 package_name = path_text.split('/')[-1]
                 
                 alias = None

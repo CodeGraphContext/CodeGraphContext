@@ -15,6 +15,7 @@ from ..core.read_timeout import ReadQueryTimeout, read_driver
 from ..utils.path_ignore import cypher_path_not_under_ignore_dirs
 from ..utils.repo_path import repository_directory_prefix
 from ..utils.tool_limits import get_tool_result_limit, resolve_relationship_result_limit
+from .languages.go_entry_points import GO_ENTRY_POINT_REASONS
 
 logger = logging.getLogger(__name__)
 
@@ -93,6 +94,11 @@ _TEST_HOOK_NAMES = {
 }
 
 
+def _go_entry_point_filter(alias: str) -> str:
+    markers = " OR ".join(f"'{marker}' IN {alias}.modifiers" for marker in GO_ENTRY_POINT_REASONS)
+    return f"({alias}.modifiers IS NOT NULL AND ({markers}))"
+
+
 def _classify_dead_code_confidence(row: dict) -> tuple:
     """(confidence, reason) for a zero-caller symbol (#1332).
 
@@ -105,6 +111,9 @@ def _classify_dead_code_confidence(row: dict) -> tuple:
     name = (row.get("function_name") or "")
     lname = name.lower()
     path = (row.get("path") or "")
+    for modifier in row.get("modifiers") or []:
+        if modifier in GO_ENTRY_POINT_REASONS:
+            return "low", GO_ENTRY_POINT_REASONS[modifier]
     if name.startswith("__") and name.endswith("__"):
         return "low", "dunder — called implicitly by the runtime"
     if lname in _TEST_HOOK_NAMES or name.startswith(("test_", "_test")):
@@ -1283,6 +1292,7 @@ class CodeFinder:
                         func.modifiers IS NOT NULL
                         AND 'override' IN func.modifiers
                       )
+                  AND NOT {_go_entry_point_filter('func')}
                   AND func.name <> '<module>'
                   AND NOT (func.name STARTS WITH '__' AND func.name ENDS WITH '__')
                   AND NOT func.name STARTS WITH '_test'
@@ -1337,6 +1347,7 @@ class CodeFinder:
                             toLower(func.name) IN {_ENTRY_POINT_NAMES_CYPHER}
                             OR (func.lang IN {_JVM_LANGS_CYPHER}
                                 AND toLower(func.name) IN {_ANDROID_ENTRY_POINT_NAMES_CYPHER})
+                            OR {_go_entry_point_filter('func')}
                             OR (func.modifiers IS NOT NULL AND 'override' IN func.modifiers)
                             OR (func.name STARTS WITH '__' AND func.name ENDS WITH '__')
                             OR func.name STARTS WITH '_test'
