@@ -53,7 +53,7 @@ def test_find_callers_truncation(tmp_path, monkeypatch):
         assert len(res["results"]) == 20
         assert res["truncated"] is True
         assert res["result_limit"] == 20
-        assert "(truncated — more exist)" in res["summary"]
+        assert res["summary"] == "Found 20 call-site matches for 'target_fn' (truncated — more exist)"
 
         # Handler forwarding
         handler_res = analysis_handlers.analyze_code_relationships(finder, query_type="find_callers", target="target_fn")

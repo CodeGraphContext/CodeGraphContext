@@ -1644,7 +1644,8 @@ class CodeFinder:
                     for r in results:
                         r.pop("target_file_path", None)
 
-                summary = f"Found {len(results)} functions that call '{target}'"
+                matches = "match" if len(results) == 1 else "matches"
+                summary = f"Found {len(results)} call-site {matches} for '{target}'"
                 if truncated:
                     summary += " (truncated — more exist)"
 
