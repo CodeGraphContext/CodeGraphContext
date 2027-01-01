@@ -94,3 +94,41 @@ assert page["truncated"] is True, page
 assert page["summary"] == "Found 1 call-site match for 'Receive' (truncated — more exist)", page
 """,
     )
+
+
+@pytest.mark.integration
+def test_find_importers_uses_each_go_import_path(indexed_go):
+    indexed_go(
+        {
+            "repo": {
+                "go.mod": "module sketch.test\n\ngo 1.24\n",
+                "amber/tone/tone.go": "package tone\nfunc Key() {}\n",
+                "azure/tone/tone.go": "package tone\nfunc Key() {}\n",
+                "amber/tone/nested/nested.go": "package nested\n",
+                "amber.go": 'package palette\nimport _ "sketch.test/amber/tone"\n',
+                "azure.go": 'package palette\nimport _ "sketch.test/azure/tone"\n',
+                "nested.go": 'package palette\nimport _ "sketch.test/amber/tone/nested"\n',
+            },
+            "repo-beside": {
+                "outside.go": 'package palette\nimport _ "sketch.test/amber/tone"\n',
+            },
+        },
+        """
+repo = str(root / "repo")
+amber = finder.analyze_code_relationships("find_importers", "sketch.test/amber/tone", repo_path=repo)
+azure = finder.analyze_code_relationships("find_importers", "sketch.test/azure/tone", repo_path=repo)
+for answer, color in ((amber, "amber"), (azure, "azure")):
+    assert not answer["truncated"], answer
+    assert [(r["file_name"], r["imports"]) for r in answer["results"]] == [
+        (color + ".go", [{
+            "imported_module": "tone",
+            "import_alias": "_",
+            "full_import_name": f"sketch.test/{color}/tone",
+        }]),
+    ], answer
+
+short = finder.analyze_code_relationships("find_importers", "tone", repo_path=repo, result_limit=1)
+assert short["truncated"] is True, short
+assert short["results"] == amber["results"], short
+""",
+    )

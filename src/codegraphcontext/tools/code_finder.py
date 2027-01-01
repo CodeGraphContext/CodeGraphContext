@@ -1038,12 +1038,16 @@ class CodeFinder:
                 params["limit"] = limit
             result = session.run(f"""
                 MATCH (file:File)-[imp:IMPORTS]->(module:Module)
-                WHERE (module.name = $module_name OR module.full_import_name CONTAINS $module_name {local_filter}) {repo_filter}
+                WHERE (module.name = $module_name OR
+                       CASE WHEN COALESCE(imp.lang, module.lang) = 'go'
+                            THEN COALESCE(imp.full_import_name, module.full_import_name) = $module_name
+                            ELSE COALESCE(imp.full_import_name, module.full_import_name) CONTAINS $module_name
+                       END {local_filter}) {repo_filter}
                 OPTIONAL MATCH (repo:Repository)-[:CONTAINS]->(file)
                 WITH file, repo, COLLECT({{
                     imported_module: module.name,
                     import_alias: imp.alias,
-                    full_import_name: module.full_import_name
+                    full_import_name: COALESCE(imp.full_import_name, module.full_import_name)
                 }}) AS imports
                 RETURN
                     file.name AS file_name,

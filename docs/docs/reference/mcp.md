@@ -77,7 +77,7 @@ be a class/module disambiguator. It is not a database-context switch.
 | Transitive callers/callees | A symbol name plus bounded `depth`; recursive queries require more memory. |
 | Call chain | `start_function->end_function`; results contain ordered functions and call-site data. |
 | Class hierarchy/overrides | A class or method with its class context. |
-| Importers/module dependencies | A module name, with repository scope when needed. |
+| Importers/module dependencies | A module name, with repository scope when needed. For Go, pass a full package path to `find_importers` to distinguish packages that share a short name. |
 | Argument/decorator lookup | An argument name or type, or a decorator name such as `app.route`. The leading `@` is optional, and `app.route` also matches `@app.route("/users")`. Names match exactly, unlike dead-code exclusions, which match substrings. |
 | `who_modifies` | Legacy name for stored variable bindings and their containing scopes. It does not perform general write-site, alias or dataflow analysis. |
 | Complexity | Stored per-function scores and rankings; inspect the language's decision model. |
