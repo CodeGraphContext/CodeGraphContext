@@ -4,40 +4,11 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from codegraphcontext.utils.debug_log import debug_log, info_logger, error_logger, warning_logger
 from codegraphcontext.utils.tree_sitter_manager import execute_query
+from .c_scopes import call_id, collect_scopes, declared_name, function_name, parseable
 
 C_QUERIES = {
-    # A pointer return type wraps the function declarator from the OUTSIDE:
-    # `char* f()` is
-    #     function_definition > pointer_declarator > function_declarator > identifier
-    # The second alternative below used to nest these the other way round, which
-    # matches nothing, so no function returning `T*` or `T**` was extracted —
-    # and because pre_scan_c shares this query they were invisible as call
-    # targets too.
-    "functions": """
-        (function_definition
-            declarator: (function_declarator
-                declarator: (identifier) @name
-            )
-        ) @function_node
-
-        (function_definition
-            declarator: (pointer_declarator
-                declarator: (function_declarator
-                    declarator: (identifier) @name
-                )
-            )
-        ) @function_node
-
-        (function_definition
-            declarator: (pointer_declarator
-                declarator: (pointer_declarator
-                    declarator: (function_declarator
-                        declarator: (identifier) @name
-                    )
-                )
-            )
-        ) @function_node
-    """,
+    # What a pointer return type wraps around the name is undone by function_name().
+    "functions": "(function_definition) @function_node",
     "structs": """
         (struct_specifier
             [
@@ -160,7 +131,7 @@ class CTreeSitterParser:
         self.parser = generic_parser_wrapper.parser
 
     def _get_node_text(self, node: Any) -> str:
-        return node.text.decode("utf-8")
+        return self._source[node.start_byte:node.end_byte].decode("utf-8")
 
     def parse(self, path: Path, is_dependency: bool = False, index_source: bool = False) -> Dict[str, Any]:
         """Parses a C file and returns its structure."""
@@ -168,7 +139,8 @@ class CTreeSitterParser:
         with open(path, "r", encoding="utf-8", errors="ignore") as f:
             source_code = f.read()
 
-        tree = self.parser.parse(bytes(source_code, "utf8"))
+        self._source = bytes(source_code, "utf8")
+        tree = self.parser.parse(parseable(self._source))
         root_node = tree.root_node
 
         functions = self._find_functions(root_node)
@@ -191,6 +163,7 @@ class CTreeSitterParser:
             "enum_members": enum_members,
             "is_dependency": is_dependency,
             "lang": self.language_name,
+            "c_scopes": collect_scopes(root_node, self._source),
         }
 
     def _get_parent_context(self, node: Any, types: tuple = ('function_definition', 'struct_specifier', 'union_specifier', 'enum_specifier')) -> tuple:
@@ -336,27 +309,11 @@ class CTreeSitterParser:
 
     def _find_functions(self, root_node: Any) -> list[Dict[str, Any]]:
         functions = []
-        query_str = C_QUERIES["functions"]
-        for match in execute_query(self.language, query_str, root_node):
-            capture_name = match[1]
-            node = match[0]
-            if capture_name == 'name':
-                func_node = node
-                while func_node and func_node.type != "function_definition":
-                    func_node = func_node.parent
-                if not func_node:
-                    continue
+        for func_node, _ in execute_query(self.language, C_QUERIES["functions"], root_node):
+            node = function_name(func_node)
+            if node is not None:
                 name = self._get_node_text(node)
-                
-                # Find parameters
-                params_node = None
-                body_node = None
-                for child in func_node.children:
-                    if child.type == "function_declarator":
-                        params_node = child.child_by_field_name("parameters")
-                    elif child.type == "compound_statement":
-                        body_node = child
-                
+                params_node = declared_name(func_node.child_by_field_name("declarator"))[2].child_by_field_name("parameters")
                 args = self._parse_function_args(params_node) if params_node else []
                 context, context_type, _ = self._get_parent_context(func_node)
 
@@ -684,6 +641,7 @@ class CTreeSitterParser:
                     "class_context": None,
                     "lang": self.language_name,
                     "is_dependency": False,
+                    "c_call": call_id(call_node),
                 })
         return calls
 
@@ -795,29 +753,7 @@ def pre_scan_c(files: list[Path], parser_wrapper) -> dict:
     """Scans C files to create a map of function/struct/union/enum names to their file paths."""
     imports_map = {}
     query_str = """
-        (function_definition
-            declarator: (function_declarator
-                declarator: (identifier) @name
-            )
-        )
-
-        (function_definition
-            declarator: (pointer_declarator
-                declarator: (function_declarator
-                    declarator: (identifier) @name
-                )
-            )
-        )
-
-        (function_definition
-            declarator: (pointer_declarator
-                declarator: (pointer_declarator
-                    declarator: (function_declarator
-                        declarator: (identifier) @name
-                    )
-                )
-            )
-        )
+        (function_definition) @function
 
         (struct_specifier
             name: (type_identifier) @name
@@ -844,9 +780,13 @@ def pre_scan_c(files: list[Path], parser_wrapper) -> dict:
     for path in files:
         try:
             with open(path, "r", encoding="utf-8", errors="ignore") as f:
-                tree = parser_wrapper.parser.parse(bytes(f.read(), "utf8"))
+                tree = parser_wrapper.parser.parse(parseable(bytes(f.read(), "utf8")))
             
-            for capture, _ in execute_query(parser_wrapper.language, query_str, tree.root_node):
+            for capture, kind in execute_query(parser_wrapper.language, query_str, tree.root_node):
+                if kind == "function":
+                    capture = function_name(capture)
+                    if capture is None:
+                        continue
                 name = capture.text.decode('utf-8')
                 if name not in imports_map:
                     imports_map[name] = []

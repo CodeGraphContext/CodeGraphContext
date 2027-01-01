@@ -12,7 +12,9 @@ from ...languages.js_reexports import binding_imports
 from ...languages.js_scopes import BUILTIN_METHODS as JS_BUILTIN_METHODS
 from ...languages.python_scopes import BUILTIN_METHODS as PYTHON_BUILTIN_METHODS
 from ....utils.debug_log import info_logger
+from .c_targets import CTargets
 from .commonjs_targets import CommonjsTargets
+from .csharp_targets import CSharpTargets
 from .java_targets import JavaTargets
 from .js_targets import JsTargets
 from .js_runtime_globals import JS_RUNTIME_GLOBALS, js_module_bound_names
@@ -88,7 +90,8 @@ _SUFFIX_TO_LANG = {
     ".ts": "typescript", ".tsx": "typescript", ".mts": "typescript", ".cts": "typescript",
     ".go": "go",
     ".rs": "rust",
-    ".cpp": "cpp", ".hpp": "cpp", ".hh": "cpp",
+    ".cpp": "cpp", ".cc": "cpp", ".cxx": "cpp", ".c++": "cpp", ".hpp": "cpp", ".hh": "cpp", ".hxx": "cpp", ".h++": "cpp",
+    ".ipp": "cpp", ".inl": "cpp", ".tpp": "cpp",
     ".c": "c", ".h": "c",
     ".cs": "c_sharp",
     ".kt": "kotlin",
@@ -2269,7 +2272,7 @@ def build_function_call_groups(
                 "typescript": {".ts", ".tsx"},
                 "go":         {".go"},
                 "rust":       {".rs"},
-                "cpp":        {".cpp", ".h", ".hpp", ".hh"},
+                "cpp":        {".h", *(ext for ext, lang in _SUFFIX_TO_LANG.items() if lang == "cpp")},
                 "c":          {".c", ".h"},
                 "c_sharp":    {".cs"},
                 # Kotlin/JVM projects routinely call Java classes directly; keep
@@ -2378,6 +2381,8 @@ def build_function_call_groups(
     py_targets: Optional[PythonImportTargets] = None
     py_receivers: Optional[PythonReceiverTypes] = None
     java_targets = JavaTargets(all_file_data)
+    c_targets = CTargets(all_file_data)
+    csharp_targets = CSharpTargets(all_file_data)
     js_targets = JsTargets(all_file_data)
     commonjs_targets: Optional[CommonjsTargets] = None
 
@@ -2939,11 +2944,28 @@ def build_function_call_groups(
                 ]
             return matches[0] if len(matches) == 1 else None
 
+        def calls_a_stored_value(value: Optional[str], call: Dict[str, Any]) -> bool:
+            """Whether the parameter or lambda *call* runs has a node, which the code below links to."""
+            if value == "lambda":
+                return any(fn.get("name") == call["name"] for fn in file_data.get("functions", []))
+            caller = enclosing_function_for_call(call) if value == "parameter" else None
+            return caller is not None and call["name"] in (caller.get("args") or [])
+
         for call in file_data.get("function_calls", []):
             if caller_lang == "java" and "java_scopes" in file_data and "java_call" in call:
                 java_edges = java_targets.edges(file_data["path"], call, diagnostics)
                 if java_edges is not None:
                     resolved_calls.extend(java_edges)
+                    continue
+            typed_targets = (
+                c_targets if "c_call" in call and "c_scopes" in file_data
+                else csharp_targets if "csharp_call" in call and "csharp_scopes" in file_data
+                else None
+            )
+            if typed_targets is not None:
+                typed_edges = typed_targets.edges(file_data["path"], call)
+                if typed_edges or not calls_a_stored_value(typed_targets.called_value(file_data["path"], call), call):
+                    resolved_calls.extend(typed_edges)
                     continue
             if "js_call" in call and "js_scopes" in file_data:
                 js_edges = js_targets.edges(file_data, call)
@@ -3022,7 +3044,7 @@ def build_function_call_groups(
                         [],
                     )
                     if callback_targets:
-                        for target_fp, target_name, target_line in callback_targets:
+                        for target_fp, target_name, target_line in dict.fromkeys(callback_targets):
                             resolved_calls.append({
                                 "type": "function",
                                 "caller_name": enclosing_fn["name"],
