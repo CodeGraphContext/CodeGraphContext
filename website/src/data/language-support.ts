@@ -23,7 +23,7 @@ export const LANGUAGES: LanguageSupport[] = [
   { key: 'go', label: 'Go', scip: 'default', browser: 'full' },
   { key: 'rust', label: 'Rust', scip: 'default', browser: 'full' },
   { key: 'dart', label: 'Dart', scip: 'default', browser: 'classes' },
-  { key: 'java', label: 'Java', scip: 'default' },
+  { key: 'java', label: 'Java', scip: 'default', browser: 'full' },
   { key: 'php', label: 'PHP', scip: 'opt-in', browser: 'full' },
   { key: 'ruby', label: 'Ruby', browser: 'full' },
   { key: 'swift', label: 'Swift', browser: 'full' },

@@ -1,4 +1,5 @@
 import JSZip from "jszip";
+import { SOURCE_FILE_PATTERN } from "./repo-fetcher";
 
 /**
  * Parses files into a high-fidelity AST graph using a Web Worker.
@@ -69,7 +70,7 @@ export async function readDirectoryRecursive(dirHandle: any, prefix = "") {
   let files: { path: string, content: string }[] = [];
   for await (const entry of dirHandle.values()) {
     if (entry.kind === 'file') {
-      if (entry.name.match(/\.(js|ts|jsx|tsx|py|c|h|cpp|hpp|cc|cs|go|rs|rb|php|swift|kt|kts|dart)$/)) {
+      if (SOURCE_FILE_PATTERN.test(entry.name)) {
         const file = await entry.getFile();
         files.push({ path: `${prefix}/${entry.name}`, content: await file.text() });
       }
@@ -87,7 +88,7 @@ export async function unzipFiles(zipBuffer: ArrayBuffer) {
   const files: { path: string, content: string }[] = [];
   const promises: any[] = [];
   jszip.forEach((relativePath, zipEntry) => {
-    if (!zipEntry.dir && relativePath.match(/\.(js|ts|jsx|tsx|py|c|h|cpp|hpp|cc|cs|go|rs|rb|php|swift|kt|kts|dart)$/) && !relativePath.includes("node_modules") && !relativePath.includes(".git/")) {
+    if (!zipEntry.dir && SOURCE_FILE_PATTERN.test(relativePath) && !relativePath.includes("node_modules") && !relativePath.includes(".git/")) {
       promises.push(zipEntry.async('text').then(content => { files.push({ path: relativePath, content }); }));
     }
   });
@@ -118,7 +119,7 @@ export async function fetchGitlabRepoFiles(url: string, onProgress?: (msg: strin
   const filePaths = (Array.isArray(treeData) ? treeData : [])
     .filter((t: { type: string }) => t.type === "blob")
     .map((t: { path: string }) => t.path)
-    .filter((p: string) => p.match(/\.(js|ts|jsx|tsx|py|c|h|cpp|hpp|cc|cs|go|rs|rb|php|swift|kt|kts|dart)$/) && !p.includes("node_modules") && !p.includes(".git"));
+    .filter((p: string) => SOURCE_FILE_PATTERN.test(p) && !p.includes("node_modules") && !p.includes(".git"));
 
   if (onProgress) onProgress(`Found ${filePaths.length} files...`);
 
@@ -152,7 +153,7 @@ export async function fetchGithubRepoFiles(url: string, onProgress?: (msg: strin
   const filePaths = data.tree
     .filter((t: any) => t.type === "blob")
     .map((t: any) => t.path)
-    .filter((p: string) => p.match(/\.(js|ts|jsx|tsx|py|c|h|cpp|hpp|cc|cs|go|rs|rb|php|swift|kt|kts|dart)$/) && !p.includes("node_modules") && !p.includes(".git"));
+    .filter((p: string) => SOURCE_FILE_PATTERN.test(p) && !p.includes("node_modules") && !p.includes(".git"));
   const files: { path: string, content: string }[] = [];
   for (let i = 0; i < Math.min(filePaths.length, 150); i += 10) {
     const batch = filePaths.slice(i, i + 10);
