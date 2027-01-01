@@ -165,6 +165,14 @@ JAVA_QUERIES = {
                 (generic_type)
             ] @name
         ) @call_node
+
+        (explicit_constructor_invocation
+            constructor: (_) @name
+        ) @call_node
+
+        (enum_constant
+            name: (identifier) @name
+        ) @call_node
     """,
 }
 
@@ -1054,7 +1062,7 @@ class JavaTreeSitterParser:
 
                     # Ensure we identify the full call node
                     call_node = node.parent
-                    while call_node and call_node.type not in ("method_invocation", "object_creation_expression"):
+                    while call_node and call_node.type not in CALLS:
                         call_node = call_node.parent
 
                     if not call_node:

@@ -11,6 +11,7 @@ import pytest
 
 from codegraphcontext.tools.graph_builder import TreeSitterParser
 from codegraphcontext.tools.indexing.resolution.calls import build_function_call_groups
+from codegraphcontext.tools.indexing.resolution.java_targets import JavaTargets
 
 LIBRARY = {
     "lib/Alarm.java": """
@@ -186,6 +187,118 @@ def test_an_interface_call_may_reach_every_implementation(tmp_path):
     assert _targets(tmp_path, "Circle c = null; c.draw();") == {"Circle.draw"}
     assert _targets(tmp_path, "Machine m = given; m.halt(); m.warm();") == {
         "Machine.halt", "~Engine.halt", "Machine.warm"}
+
+
+WORKERS = """
+    static class Worker {
+        void plain() {} void plain(int times) {} final void last() {} static void shared() {} private void own() {}
+    }
+    static class Fast extends Worker {
+        void plain() { super.plain(); } static void shared() {} private void own() {}
+    }
+"""
+
+
+@pytest.mark.parametrize("call, expected", [
+    ("worker.plain();", {"Worker.plain", "~Fast.plain"}),
+    ("worker.plain(1);", {"Worker.plain"}),
+    ("fast.plain();", {"Fast.plain"}),
+    ("worker.last();", {"Worker.last"}),
+    ("worker.shared();", {"Worker.shared"}),
+    ("worker.own();", {"Worker.own"}),
+])
+def test_a_subclass_method_may_run_instead_of_the_one_it_overrides(tmp_path, call, expected):
+    assert _targets(tmp_path, f"Worker worker = null; Fast fast = null; {call}", WORKERS) == expected
+
+
+def test_a_super_call_runs_the_method_of_the_superclass(tmp_path):
+    assert _targets(tmp_path, "", WORKERS + "static class Faster extends Fast { void plain() {} }", "plain") == {
+        "Worker.plain"}
+
+
+LETTERS = """
+    static class Letters implements Iterator<String>, Comparable<Letters> {
+        public boolean hasNext() { return false; } public String next() { return null; }
+        public int compareTo(Letters other) { return 0; } public String toString() { return ""; }
+        private void remove(int a) {}
+    }
+"""
+
+
+@pytest.mark.parametrize("call, expected", [
+    ("Iterator<String> i = null; i.next();", {"~Letters.next"}),
+    ("Comparable<Object> c = null; c.compareTo(unknown);", {"~Letters.compareTo"}),
+    ("Comparable<Object> c = null; c.compareTo(1);", set()),  # Letters are not compared to numbers
+    ("unknown.toString();", set()),  # any class may be behind an Object
+    ("List<String> l = null; l.iterator().next();", {"~Letters.next"}),
+    ("List<String> l = null; l.size();", set()),
+])
+def test_a_library_type_may_be_one_of_the_repositorys(tmp_path, call, expected):
+    assert _targets(tmp_path, call, LETTERS) == expected
+
+
+@pytest.mark.parametrize("classes, linked", [(10, 10), (11, 0)])
+def test_a_library_type_with_many_implementations_is_not_linked(tmp_path, classes, linked):
+    many = "".join(
+        f"static class I{n} implements Iterator<String> {{ public boolean hasNext() {{ return false; }} "
+        "public String next() { return null; } }\n" for n in range(classes))
+    assert len(_targets(tmp_path, "Iterator<String> i = null; i.next();", many)) == linked
+
+
+def test_a_call_on_a_kotlin_type_is_left_to_the_general_resolution(tmp_path):
+    """Also when a Java class extends the type and so has a method that may run."""
+    path = tmp_path / "Main.java"
+    path.write_text("package p;\nclass Fast extends Engine { public void start() {} }\n"
+                    "class Main { void run(Engine engine) { engine.start(); } }", encoding="utf-8")
+    java = TreeSitterParser("java").parse(path)
+    kotlin = {"lang": "kotlin", "package_name": "p", "classes": [{"name": "Engine"}]}
+    call, = java["function_calls"]
+    assert JavaTargets([java, kotlin]).edges(java["path"], call) is None
+
+
+def test_links_use_the_names_and_lines_of_a_scip_index(tmp_path):
+    """SCIP puts a method on the line of its name and calls a constructor <init>."""
+    path = tmp_path / "A.java"
+    path.write_text("""class A {
+    @Deprecated
+    A() { run(); }
+    void run() {}
+}
+class B extends A {
+    @Override
+    void run() {}
+}""", encoding="utf-8")
+    parsed = TreeSitterParser("java").parse(path)
+
+    def links():
+        return {
+            (row["caller_name"], row["caller_line_number"], row["called_name"], row["called_line_number"])
+            for group in build_function_call_groups([parsed], {}) for row in group}
+
+    assert links() == {("A", 2, "run", 4), ("A", 2, "run", 7)}
+    for function, name, line in zip(parsed["functions"], ("<init>", "run", "run"), (3, 4, 8)):
+        function.update(name=name, line_number=line)
+    assert links() == {("<init>", 3, "run", 4), ("<init>", 3, "run", 8)}
+
+
+def test_constructors_run_other_constructors(tmp_path):
+    calls = _calls(tmp_path, {"Base.java": "class Base {\n Base(int size) {}\n Base(String name) {} }", "Bare.java": (
+        "class Bare {}"), "Main.java": """
+        class Main extends Base {
+            Main() { this("main"); }
+            Main(String name) { super(name); }
+        }
+        class Other extends Bare { Other() { super(); } }
+        enum Color {
+            RED(1), BLUE("b") { };
+            Color(int code) {}
+            Color(String name) {}
+        }
+        enum Plain { ONE }
+        """})
+    assert calls == {
+        ("Main", "Main.Main:3", True), ("Main", "Base.Base:3", True), ("Other", "Bare", True),
+        ("Main.java", "Color.Color:8", True), ("Main.java", "Color.Color:9", True)}
 
 
 def test_calls_of_an_anonymous_class_belong_to_its_methods(tmp_path):

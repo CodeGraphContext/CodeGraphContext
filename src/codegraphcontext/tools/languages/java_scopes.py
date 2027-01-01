@@ -8,7 +8,8 @@
 * ``bindings``: every variable, with the span it is visible in and its type or value
 * ``calls``: every call, with its caller, receiver and arguments as expressions
 
-Offsets are bytes into the source. ``resolution/java_targets.py`` evaluates the facts.
+A declaration starts at its annotations; ``name_line`` is the line of its name. Offsets are
+bytes into the source. ``resolution/java_targets.py`` evaluates the facts.
 """
 import re
 from typing import Any, Dict, Iterator, List, Optional
@@ -18,7 +19,10 @@ TYPES = frozenset({
     "annotation_type_declaration",
 })
 FUNCTIONS = frozenset({"method_declaration", "constructor_declaration", "compact_constructor_declaration"})
-CALLS = frozenset({"method_invocation", "object_creation_expression"})
+CALLS = frozenset({
+    "method_invocation", "object_creation_expression",
+    "explicit_constructor_invocation", "enum_constant",  # `this(…)`, `super(…)` and `RED(255)` run a constructor
+})
 _LABELS = {"interface_declaration": "Interface", "enum_declaration": "Enum"}
 _BLOCKS = frozenset({
     "block", "constructor_body", "switch_block_statement_group", "switch_rule", "for_statement", "lambda_expression",
@@ -33,7 +37,7 @@ _UNKNOWN = {"kind": "unknown"}
 
 def call_id(node: Any) -> int:
     """Identify a call. `a.b().c()` starts where `a.b()` does, so its own name is the key."""
-    name = node.child_by_field_name("name") or node.child_by_field_name("type") or node
+    name = next(filter(None, map(node.child_by_field_name, ("name", "type", "constructor"))), node)
     return name.start_byte
 
 
@@ -77,6 +81,10 @@ def _walk(root: Any) -> Iterator[Any]:
 
 def _text(node: Any) -> str:
     return node.text.decode("utf-8", errors="replace") if node is not None else ""
+
+
+def _name_line(node: Any) -> int:
+    return (node.child_by_field_name("name") or node).start_point[0] + 1
 
 
 def _is_anonymous_body(node: Any) -> bool:
@@ -133,7 +141,7 @@ def _type_facts(node: Any, names: _TypeNames) -> Dict[str, Any]:
     return {
         "fqn": names.own(node), "outer": names.enclosing(node), "bases": bases,
         "name": None if anonymous else _text(node.child_by_field_name("name")),
-        "line": node.start_point[0] + 1,
+        "line": node.start_point[0] + 1, "name_line": _name_line(node),
         "label": _LABELS.get(node.type, "Class"),
         "type_params": {} if anonymous else _type_parameters(node),
     }
@@ -142,6 +150,12 @@ def _type_facts(node: Any, names: _TypeNames) -> Dict[str, Any]:
 def _parameter_type(node: Any) -> str:
     kind = node.child_by_field_name("type") or next((c for c in node.named_children if c.type in _TYPE_NODES), None)
     return _text(kind) + _text(node.child_by_field_name("dimensions")) + ("[]" if node.type == "spread_parameter" else "")
+
+
+def _can_be_overridden(node: Any) -> bool:
+    modifiers = next((child for child in node.children if child.type == "modifiers"), None)
+    return node.type == "method_declaration" and not any(
+        child.type in {"static", "private", "final"} for child in (modifiers.children if modifiers is not None else ()))
 
 
 def _function_facts(node: Any, names: _TypeNames) -> Dict[str, Any]:
@@ -153,9 +167,11 @@ def _function_facts(node: Any, names: _TypeNames) -> Dict[str, Any]:
     ]
     returns = node.child_by_field_name("type")
     return {
-        "owner": owner, "name": _text(node.child_by_field_name("name")), "line": node.start_point[0] + 1,
+        "owner": owner, "name": _text(node.child_by_field_name("name")),
+        "line": node.start_point[0] + 1, "name_line": _name_line(node),
         "constructor": node.type != "method_declaration",
         "abstract": node.type == "method_declaration" and node.child_by_field_name("body") is None,
+        "overridable": _can_be_overridden(node),
         "params": [_parameter_type(child) for child in parameters],
         "varargs": bool(parameters) and parameters[-1].type == "spread_parameter",
         "type_params": _type_parameters(node),
@@ -188,6 +204,7 @@ def _call_facts(node: Any, names: _TypeNames) -> Dict[str, Any]:
             "label": "Function" if caller is not None else "Variable",
             "name": _text(declaration.child_by_field_name("name")),
             "line": (declaration if caller is not None else declaration.child_by_field_name("name")).start_point[0] + 1,
+            "name_line": _name_line(declaration),
         },
     }
 
@@ -285,9 +302,13 @@ def _expression(node: Any, depth: int = 0, shallow: bool = True) -> Dict[str, An
             # `outer.new Inner()` starts with the instance the new object belongs to.
             outer = _expression(node.children[0], depth + 1) if node.children[0].type != "new" else None
             return {"kind": "new", "type": _text(node.child_by_field_name("type")), "args": args, "outer": outer}
+        if kind != "method_invocation":
+            constructor = node.child_by_field_name("constructor")
+            return {"kind": "construct", "of": "super" if _text(constructor) == "super" else "this", "args": args}
         receiver = node.child_by_field_name("object")
         return {
             "kind": "invoke", "name": _text(node.child_by_field_name("name")), "args": args,
+            "super": any(child.type == "super" for child in node.children),
             "receiver": _expression(receiver, depth + 1) if receiver is not None else None,
         }
     if kind in {"identifier", "type_identifier", "this", "super"}:

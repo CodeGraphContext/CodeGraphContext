@@ -43,6 +43,10 @@ class Item {
   void type(Class<?> t) { }
   void type(Object t) { type((Class<?>) t); }
 }
+class Special extends Item {
+  @Override
+  public String key() { return null; }
+}
 class Store {
   java.util.List<Item> items() { return null; }
   Item find(int k) { return null; }
@@ -70,6 +74,8 @@ DEFINITIONS = [
     ("Item#key().", Info.Method, "  String key"),
     ("Item#type().", Info.Method, "  void type(Class"),
     ("Item#type(+1).", Info.Method, "  void type(Object"),
+    ("Special#", Info.Class, "class Special"),
+    ("Special#key().", Info.Method, "  public String key"),
     ("Store#", Info.Class, "class Store"),
     ("Store#items().", Info.Method, None),
     ("Store#find().", Info.Method, "  Item find"),
@@ -189,8 +195,9 @@ def _edges(graph, caller: str) -> list:
         ("void token(", [("strip", "static String strip(String s)", "scip")]),
         # The caller is an overload, and calls another one.
         ("void type(Object", [("type", "void type(Class<?> t)", "scip")]),
-        # The caller is a constructor.
-        ("int n)", [("<init>", "Item(String name)", "scip"), ("key", "String key()", "scip")]),
+        # The caller is a constructor. SCIP names the method called; an override may run instead.
+        ("int n)", [
+            ("<init>", "Item(String name)", "scip"), ("key", "String key()", "scip"), ("key", "public String key()", None)]),
         # Both passes find these calls: one edge each.
         ("void each(", [("find", "Item find(int k)", "scip"), ("handle", "void handle(Item i)", "scip")]),
         # One constructor of four.
@@ -211,7 +218,8 @@ def test_the_receiver_decides_which_class_is_reached(graph) -> None:
 
 @pytest.mark.integration
 def test_a_call_the_index_does_not_know_keeps_its_tree_sitter_edge(graph) -> None:
-    assert _edges(graph, "void left(") == [("key", "String key()", None)]
+    assert _edges(graph, "void left(") == [
+        ("key", "String key()", None), ("key", "public String key()", None)]
 
 
 @pytest.mark.integration
@@ -223,4 +231,4 @@ def test_scip_edges_carry_the_text_of_the_call(graph) -> None:
 
 @pytest.mark.integration
 def test_the_summary_counts_the_edges_of_both_passes(graph) -> None:
-    assert graph.summary["call_edges"] == len(graph.rows) == 9
+    assert graph.summary["call_edges"] == len(graph.rows) == 11

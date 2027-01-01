@@ -55,7 +55,8 @@ def drop_answered_calls(
     repository is answered too: a function found for it in a file the index covers is a wrong
     guess (another module of the repository may not be covered). A site with a reference SCIP
     could not place, or an edge that has no node to point at, only loses the rows that repeat
-    a written edge.
+    a written edge. So does a row marked ``may_run_instead``: it is no guess at the callee but
+    an override of it, which SCIP does not report.
     """
     covered = {fd["call_path_scip"] for fd in files_data.values() if "call_path_scip" in fd}
     answered: Dict[Site, bool] = {}  # -> whether a call at the site leaves the covered files
@@ -76,7 +77,7 @@ def drop_answered_calls(
             written_name(row.get("full_call_name") or row.get("called_name")),
         )
         callee = (row.get("called_file_path"), row.get("called_name"), row.get("called_line_number"))
-        if site in answered:
+        if site in answered and not row.get("may_run_instead"):
             return answered[site] and callee[0] not in covered
         return callee not in written.get(site, ())
 

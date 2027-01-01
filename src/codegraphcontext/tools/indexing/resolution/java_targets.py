@@ -24,6 +24,8 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 #: Nested evaluations followed for one value; a chained call takes two.
 MAX_DEPTH = 200
+#: With more classes than this behind a library type, a call on it says too little about which one runs.
+MAX_LIBRARY_IMPLEMENTATIONS = 10
 _JVM_LANGUAGES = frozenset({"kotlin", "scala", "groovy"})
 
 _OBJECT = "java.lang.Object"
@@ -44,11 +46,22 @@ _JDK_SUPERS = {
     _OBJECT: frozenset(), _STRING: _VALUE_SUPERS | {"java.lang.CharSequence"},
     "java.lang.Boolean": _VALUE_SUPERS, "java.lang.Character": _VALUE_SUPERS,
     **dict.fromkeys(("java.lang.Comparable", "java.lang.CharSequence", "java.lang.Cloneable", "java.lang.Iterable",
-                     "java.lang.Runnable", "java.lang.AutoCloseable", "java.io.Serializable"), frozenset()),
+                     "java.lang.Runnable", "java.lang.AutoCloseable", "java.lang.Appendable", "java.io.Serializable"),
+                    frozenset()),
+    "java.io.Closeable": frozenset({"java.lang.AutoCloseable"}), "java.io.Flushable": frozenset(),
+    **dict.fromkeys(("java.lang.StringBuilder", "java.lang.StringBuffer"),
+                    _VALUE_SUPERS | {"java.lang.CharSequence", "java.lang.Appendable"}),
+    "java.lang.Class": frozenset({
+        _OBJECT, "java.io.Serializable", "java.lang.reflect.Type", "java.lang.reflect.GenericDeclaration",
+        "java.lang.reflect.AnnotatedElement", "java.lang.constant.Constable", "java.lang.invoke.TypeDescriptor",
+        "java.lang.invoke.TypeDescriptor.OfField",
+    }),
     **{_BOXES[p]: _VALUE_SUPERS | {"java.lang.Number"} for p in ("byte", "short", "int", "long", "float", "double")},
 }
 #: JDK classes nothing can extend.
-_FINAL = frozenset({_STRING, "java.lang.Class", *_BOXES.values()})
+_FINAL = frozenset({
+    _STRING, "java.lang.Class", "java.lang.StringBuilder", "java.lang.StringBuffer", *_BOXES.values(),
+})
 _JAVA_LANG = frozenset(
     "Appendable ArithmeticException ArrayIndexOutOfBoundsException AssertionError AutoCloseable Boolean Byte "
     "CharSequence Character Class ClassCastException ClassLoader ClassNotFoundException CloneNotSupportedException "
@@ -127,6 +140,15 @@ class _File:
     wildcards: List[str] = field(default_factory=list)
     static_members: List[Tuple[str, str]] = field(default_factory=list)  # (type, member or "*")
     bindings: Dict[str, List[Dict[str, Any]]] = field(default_factory=lambda: defaultdict(list))
+    nodes: Set[Tuple[str, int]] = field(default_factory=set)  # (name, line) of the declarations in the graph
+
+    def node(self, facts: Dict[str, Any]) -> Tuple[str, int]:
+        """The name and line the graph has a declaration under.
+
+        A SCIP index may leave out annotations above the name, and calls a constructor <init>."""
+        lines = range(facts["line"], facts["name_line"] + 1)
+        under = ((name, line) for name in (facts["name"], "<init>") for line in lines)
+        return next((node for node in under if node in self.nodes), (facts["name"], facts["line"]))
 
 
 @dataclass(eq=False)
@@ -134,6 +156,7 @@ class _Type:
     file: _File
     facts: Dict[str, Any]
     methods: Dict[str, List[Dict[str, Any]]] = field(default_factory=lambda: defaultdict(list))
+    constructors: List[Dict[str, Any]] = field(default_factory=list)
     fields: Dict[str, Dict[str, Any]] = field(default_factory=dict)
 
     @property
@@ -214,7 +237,7 @@ class JavaTargets:
         self._supertypes_cache: Dict[Tuple[JavaType, str], List[JavaType]] = {}
         self._calls: Dict[Tuple[str, int], Tuple[Optional[_Method], Optional[JavaType]]] = {}
         self._undecided: Set[Tuple[str, int]] = set()  # calls that several overloads may take
-        self._subtypes: Optional[Dict[int, List[_Type]]] = None
+        self._subtypes: Optional[Dict[Any, List[_Type]]] = None
 
     # -- index ---------------------------------------------------------------------------
 
@@ -225,6 +248,9 @@ class JavaTargets:
         suffix = "/" + package.replace(".", "/")
         root = folder[:-len(suffix)] if package and folder.endswith(suffix) else folder
         file = _File(data["path"], root, data.get("repo_path"), package, scopes)
+        file.nodes.update(
+            (node["name"], node["line_number"])
+            for kind in ("functions", "classes", "interfaces", "enums", "records") for node in data.get(kind, ()))
         for item in data.get("imports", []):
             name = item.get("name") or ""
             owner, _, last = name.rpartition(".")
@@ -239,8 +265,9 @@ class JavaTargets:
             types[facts["fqn"]] = _Type(file, facts)
             self._types[facts["fqn"]].append(types[facts["fqn"]])
         for facts in scopes["functions"]:
-            if facts["owner"] in types and not facts["constructor"]:
-                types[facts["owner"]].methods[facts["name"]].append(facts)
+            if facts["owner"] in types:
+                owner = types[facts["owner"]]
+                (owner.constructors if facts["constructor"] else owner.methods[facts["name"]]).append(facts)
         for binding in scopes["bindings"]:
             if binding["field_of"] in types:
                 types[binding["field_of"]].fields[binding["name"]] = binding
@@ -314,13 +341,15 @@ class JavaTargets:
         return library[0] if len(library) == 1 else None
 
     def _type(self, text: str, file: _File, owner: Optional[str], variables: Variables) -> Optional[JavaType]:
+        if text == _NULL.name:
+            return _NULL
         name, args, dims = _parse_type(text)
         if not name or name.startswith("?"):
             return None
         if name in variables:
             known = variables[name]
             return known.resized(dims) if known else None
-        if name in _WIDER or name in {"void", _NULL.name}:
+        if name in _WIDER or name == "void":
             return JavaType(name, (), dims)
         qualified = self._qualify(name, file, owner)
         if not qualified:
@@ -544,8 +573,10 @@ class JavaTargets:
                 if self._declared(inner, file):
                     return None, JavaType(inner)
             return None, self._type(expression["type"], file, facts["owner"], self._scope_variables(file, facts))
-        name = expression["name"]
         args = [self._value(file, facts, argument, depth + 1) for argument in expression["args"]]
+        if expression["kind"] == "construct":
+            return self._constructor(file, key, facts, args)
+        name = expression["name"]
         if expression["receiver"] is not None:
             receiver = self._value(file, facts, expression["receiver"], depth + 1)
             methods = self._methods(receiver, name, file) if receiver else []
@@ -566,6 +597,28 @@ class JavaTargets:
         if methods:
             self._undecided.add((file.path, key))
         return None, self._library_result(receiver, name, len(args), file)
+
+    def _constructor(
+        self, file: _File, key: int, facts: Dict[str, Any], args: List[Optional[JavaType]],
+    ) -> Tuple[Optional[_Method], Optional[JavaType]]:
+        """The constructor `this(…)`, `super(…)` or an enum constant runs; the class, if it declares none."""
+        declared = self._declared(facts["owner"], file)
+        if declared is not None and facts["expression"]["of"] == "super":
+            bases = (self._declared(t.name, file) for t in self._supertypes(JavaType(declared.fqn), file)[1:])
+            declared = next((t for t in bases if t is not None and t.facts["label"] != "Interface"), None)
+        if declared is None:
+            return None, None
+        of = JavaType(declared.fqn)
+        if not declared.constructors:
+            return None, of if facts["expression"]["of"] == "super" else None
+        variables = self._variables(declared, ())
+        method = self._choose([
+            _Method(declared, constructor, self._parameters(declared, constructor, variables), variables, of)
+            for constructor in declared.constructors
+        ], args, file)
+        if method is None:
+            self._undecided.add((file.path, key))
+        return method, None
 
     def _library_result(self, receiver: Optional[JavaType], name: str, count: int, file: _File) -> Optional[JavaType]:
         """What a JDK method returns, for the few that calls are commonly chained on."""
@@ -728,7 +781,7 @@ class JavaTargets:
 
         None when the call may reach a type of another language."""
         caller, targets = self.targets(path, call["java_call"])
-        if not targets and self._foreign and self._leaves_java(path, call["java_call"]):
+        if self._foreign and not any(t.exact for t in targets) and self._leaves_java(path, call["java_call"]):
             return None
         if diagnostics is not None and (path, call["java_call"]) in self._undecided:
             diagnostics.append({
@@ -738,8 +791,8 @@ class JavaTargets:
             })
         source = {"type": "file", "caller_name": Path(path).name, "caller_file_path": path, "caller_line_number": 0}
         if caller is not None:
-            source.update(type="function", caller_label=caller["label"], caller_name=caller["name"],
-                          caller_line_number=caller["line"])
+            name, line = self._files[path].node(caller)
+            source.update(type="function", caller_label=caller["label"], caller_name=name, caller_line_number=line)
         return [{
             **source,
             "called_name": target.name, "called_file_path": target.path, "called_line_number": target.line,
@@ -748,6 +801,7 @@ class JavaTargets:
             "confidence": 0.95 if target.exact else 0.72,
             "confidence_label": "EXTRACTED" if target.exact else "INFERRED",
             "resolution_tier": 3 if target.exact else 4,
+            "may_run_instead": not target.exact,
         } for target in targets]
 
     def targets(self, path: str, key: int) -> Tuple[Optional[Dict[str, Any]], List[Target]]:
@@ -758,12 +812,15 @@ class JavaTargets:
             return None, []
         method, value = self._call(file, key, 0)
         if method is not None:
-            return facts["caller"], [self._target(method.owner, method.facts), *self._implementations(method, file)]
-        if facts["expression"]["kind"] == "new" and value is not None:
+            replacements = [] if facts["expression"].get("super") else self._replacements(method, file)
+            return facts["caller"], [self._target(method.owner, method.facts), *replacements]
+        if facts["expression"]["kind"] == "invoke":
+            return facts["caller"], self._implementations(file, key, facts)
+        if value is not None:
             declared = self._declared(value.name, file)
             # `new Reader() {…}` on an interface runs no constructor of it.
             if declared is not None and declared.facts["label"] != "Interface":
-                target = Target(declared.file.path, declared.facts["name"], declared.facts["line"], declared.facts["label"])
+                target = Target(declared.file.path, *declared.file.node(declared.facts), declared.facts["label"])
                 return facts["caller"], [target]
         return facts["caller"], []
 
@@ -771,6 +828,8 @@ class JavaTargets:
         file = self._files[path]
         facts = file.scopes["calls"][key]
         expression = facts["expression"]
+        if expression["kind"] == "construct":
+            return False
         if expression["kind"] == "new":
             types = [self._call(file, key, 0)[1]]
         elif expression["receiver"] is not None:
@@ -782,22 +841,24 @@ class JavaTargets:
 
     @staticmethod
     def _target(owner: _Type, facts: Dict[str, Any], exact: bool = True) -> Target:
-        return Target(owner.file.path, facts["name"], facts["line"], "Function", exact)
+        return Target(owner.file.path, *owner.file.node(facts), "Function", exact)
 
-    def _implementations(self, method: _Method, file: _File) -> List[Target]:
-        """The methods that may run instead of an interface's or an abstract method."""
-        owner = method.owner
-        if owner.facts["label"] != "Interface" and not method.facts["abstract"]:
-            return []
+    def _subtypes_of(self, name: str, file: _File) -> List[_Type]:
+        """The declared types that extend or implement *name*, which may be a library's."""
         if self._subtypes is None:
             self._subtypes = defaultdict(list)
             for declared in (t for found in self._types.values() for t in found):
                 for base in self._supertypes(JavaType(declared.fqn), declared.file)[1:]:
-                    parent = self._declared(base.name, declared.file)
-                    if parent is not None:
-                        self._subtypes[id(parent)].append(declared)
+                    self._subtypes[self._declared(base.name, declared.file) or base.name].append(declared)
+        return self._subtypes.get(self._declared(name, file) or name, [])
+
+    def _replacements(self, method: _Method, file: _File) -> List[Target]:
+        """The methods of subtypes that may run instead of *method*."""
+        if not method.facts["overridable"]:
+            return []
+        owner = method.owner
         result = []
-        for declared in self._subtypes[id(self._declared(method.receiver.name, file) or owner)]:
+        for declared in self._subtypes_of(method.receiver.name, file):
             base = next(
                 (t for t in self._supertypes(JavaType(declared.fqn), declared.file) if t.name == owner.fqn), None)
             if base is None:
@@ -805,11 +866,38 @@ class JavaTargets:
             wanted = self._parameters(owner, method.facts, self._variables(owner, base.args))
             for facts in declared.methods.get(method.facts["name"], ()):
                 actual = self._parameters(declared, facts, self._variables(declared, ()))
-                if not facts["abstract"] and len(actual) == len(wanted) and all(
+                if facts is method.facts:  # declarations that extend each other
+                    continue
+                if facts["overridable"] and not facts["abstract"] and len(actual) == len(wanted) and all(
                     a is None or b is None or (a.name, a.dims) == (b.name, b.dims) for a, b in zip(actual, wanted)
                 ):
                     result.append(self._target(declared, facts, exact=False))
         return result
+
+    def _implementations(self, file: _File, key: int, facts: Dict[str, Any]) -> List[Target]:
+        """The methods that may run when a library's type is called, such as `Iterator.next()`.
+
+        None for an Object, which every class is, or a type that many classes implement: in a
+        collections library, each `next()` would be linked to a hundred iterators."""
+        expression = facts["expression"]
+        if expression["super"] or (file.path, key) in self._undecided:
+            return []
+        receiver = (
+            JavaType(facts["owner"]) if expression["receiver"] is None
+            else self._value(file, facts, expression["receiver"], 0))
+        if receiver is None or receiver.dims or receiver.name == _OBJECT:
+            return []
+        args = [self._value(file, facts, argument, 0) for argument in expression["args"]]
+        result = []
+        for declared in self._subtypes_of(receiver.name, file):
+            for method in declared.methods.get(expression["name"], ()):
+                params = self._parameters(declared, method, self._variables(declared, ()))
+                # An argument may be of a type variable, and so wider than what this class takes for it.
+                if method["overridable"] and not method["abstract"] and len(params) == len(args) and all(
+                    self._fit(a, p, file) != _NO or self._fit(p, a, file) != _NO for a, p in zip(args, params)
+                ):
+                    result.append(self._target(declared, method, exact=False))
+        return result if len(result) <= MAX_LIBRARY_IMPLEMENTATIONS else []
 
     def _parameters(self, owner: _Type, facts: Dict[str, Any], variables: Variables) -> List[Optional[JavaType]]:
         scope = self._bounds(facts["type_params"], owner.file, owner.fqn, variables)
