@@ -62,6 +62,21 @@ _BUILDS = (
 )
 _WITHOUT_CGO = tuple(tags - {"cgo"} for tags in _BUILDS)
 
+# The Pico/Pico 2 targets inherit RP2040/RP2350, then the Cortex-M base.
+# Keep chip profiles too: chip-only files can belong to more than one board.
+_TINYGO_COMMON = frozenset({"tinygo", "purego", "osusergo", "math_big_pure_go"})
+_TINYGO_RP = _tags("linux", "arm") | _TINYGO_COMMON | {"cortexm", "baremetal", "rp"}
+_TINYGO_TARGETS = {
+    name: _TINYGO_RP | tags
+    for name, tags in {
+        "rp2040": {"rp2040"},
+        "rp2350": {"rp2350"},
+        "pico": {"rp2040", "pico"},
+        "pico2": {"rp2350", "pico2"},
+    }.items()
+}
+_TINYGO_TARGET_TAGS = frozenset(_TINYGO_TARGETS)
+
 
 def _holds(tokens: List[str], tags: FrozenSet[str]) -> bool:
     """The value of a //go:build expression; consumes *tokens*, which are in reverse order."""
@@ -97,9 +112,9 @@ def _holds(tokens: List[str], tags: FrozenSet[str]) -> bool:
 class GoBuild:
     """The build constraints of one file: its name, `x_windows_amd64.go`, and its //go:build line."""
 
-    __slots__ = ("tokens", "named", "for_unix", "_tags")
+    __slots__ = ("tokens", "named", "for_unix", "_tags", "_implicit_tags")
 
-    def __init__(self, path: str, constraint: Optional[str]):
+    def __init__(self, path: str, constraint: Optional[str], *, tinygo: bool = False):
         parts = path.rpartition("/")[2].removesuffix(".go").removesuffix("_test").split("_")[1:]
         # names people give, without a meaning for the go command
         self.for_unix = not {"linux", "unix", "posix"}.isdisjoint(parts)
@@ -109,9 +124,10 @@ class GoBuild:
         self.named = frozenset(part for part in parts if part in _SYSTEMS or part in _MACHINES)
         self.tokens = _TOKEN.findall(constraint or "")[::-1]
         self._tags: Optional[FrozenSet[str]] = None
+        self._implicit_tags = _TINYGO_COMMON if tinygo else frozenset()
 
     def included(self, tags: FrozenSet[str]) -> bool:
-        return self.named <= tags and (not self.tokens or _holds(list(self.tokens), tags))
+        return self._implicit_tags <= tags and self.named <= tags and (not self.tokens or _holds(list(self.tokens), tags))
 
     def preference(self, caller: "GoBuild", is_same_file: bool) -> Tuple[bool, bool, bool]:
         """Orders the twins of a declaration by how well they suit a file with the build *caller*."""
@@ -120,7 +136,10 @@ class GoBuild:
     def _builds(self) -> Iterator[FrozenSet[str]]:
         """The builds that have this file, first those with few of the tags a project defines itself."""
         mentioned = {token for token in self.tokens if token[0].isalnum() or token[0] == "_"}  # also `386`
-        own = sorted(mentioned - _SYSTEMS - _MACHINES - {"cgo", "gc"})
+        targets = [tags for name, tags in _TINYGO_TARGETS.items() if name in mentioned]
+        # Board and chip tags come from a single target profile. Ordinary
+        # project tags can extend it without constructing a different board.
+        own = sorted(mentioned - _SYSTEMS - _MACHINES - _TINYGO_TARGET_TAGS - {"cgo", "gc"})
         negated = {tag for before, tag in zip(self.tokens[1:], self.tokens) if before == "!"}
         extras = [frozenset(some) for size in range(3) for some in combinations(own, size)]
         extras += [frozenset(own) - negated, frozenset(own)]
@@ -128,7 +147,9 @@ class GoBuild:
         larger = (frozenset(some) for size in range(3, len(own)) for some in combinations(own, size))
         tried = set()
         builds: Dict[FrozenSet[str], FrozenSet[str]] = {}  # one of those that differ in nothing the file mentions
-        for tags in (*_BUILDS, *_WITHOUT_CGO):
+        tinygo = (tags | _TINYGO_COMMON for tags in chain(_BUILDS, _WITHOUT_CGO)) if "tinygo" in mentioned else ()
+        for tags in chain(_BUILDS, _WITHOUT_CGO, targets, tinygo):
+            tags |= self._implicit_tags
             if self.named <= tags:
                 builds.setdefault(tags & mentioned, tags)
         for extra in chain(extras, islice(larger, 1000)):
@@ -146,5 +167,5 @@ class GoBuild:
         if self._tags is None:
             system = next(iter(self.named & _SYSTEMS), "linux")
             machine = next(iter(self.named & _MACHINES), _MACHINES_OF[system][0])
-            self._tags = next(self._builds(), _tags(system, machine))
+            self._tags = next(self._builds(), _tags(system, machine) | self._implicit_tags)
         return self._tags

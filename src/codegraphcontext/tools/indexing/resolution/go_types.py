@@ -184,6 +184,9 @@ class GoTypes:
         self._standard: Dict[str, Optional[_Package]] = {}
         self._directories: Dict[Tuple[str, str], Optional[str]] = {}
         self._import_paths: Optional[Dict[str, str]] = None
+        for file in self.files.values():
+            if "machine" in file.sources and self._uses_tinygo_machine(file.directory):
+                file.build = GoBuild(file.path, file.facts.get("build"), tinygo=True)
         self._caller = GoBuild("", None)  # of the file whose call is resolved; what is known is so for its tags
         self._variables: Dict[Tuple[_File, int, FrozenSet[str]], Any] = {}
         self._numbers: Dict[Tuple[_File, Any, FrozenSet[str]], Optional[int]] = {}  # of constants
@@ -333,6 +336,14 @@ class GoTypes:
                 for name in names:
                     self._import_paths.setdefault(name, directory)
         return self._import_paths.get(source)
+
+    def _uses_tinygo_machine(self, importer: str) -> bool:
+        directory = self.directory_of(importer, "machine")
+        if directory is None:
+            return True  # the TinyGo package is outside the index
+        package = Path(directory)
+        root = self.modules.tinygo_root(package)
+        return bool(root and package == root / "src" / "machine")
 
     def _imported(self, file: _File, source: str) -> Optional[_Package]:
         directory = self.directory_of(file.directory, source)

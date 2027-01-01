@@ -47,7 +47,11 @@ CGC derives the type of the operand of a Go call from the indexed source, withou
 
 An `IMPLEMENTS` edge leads from a struct to each interface that it is known to implement by matching the method sets and signatures, in any file or package of the module and in other modules that share a package with that of the interface or import it. If the interface embeds one CGC does not know, the structs of its package that have all the other methods get an edge with `confidence_label: AMBIGUOUS`. A type that is no struct, `type ids []int`, has no node and so no edge.
 
-Where files for several platforms declare the same name, the caller's own `//go:build` constraint and file name choose the declaration; a caller without them is read as `linux/amd64`.
+### Platforms
+
+Where files for several platforms declare the same name, the caller's own `//go:build` constraint and file name choose the declaration; a caller without them is read as `linux/amd64`, one for several platforms as the most common of them. As for the Go command, `android` includes `linux`, `ios` includes `darwin`, and `illumos` includes `solaris`.
+
+The built-in TinyGo profiles cover Pico, Pico 2, and their RP2040 and RP2350 chips. Each profile supplies the corresponding Cortex-M and compiler tags and can be combined with project-defined tags. A file that imports `machine` also uses TinyGo tags unless the import resolves to another package supplied by the project.
 
 ## Framework, build, and datasource metadata
 

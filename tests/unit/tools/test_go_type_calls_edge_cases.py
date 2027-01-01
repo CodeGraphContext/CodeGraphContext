@@ -356,6 +356,57 @@ def test_short_imports_from_the_tinygo_standard_library_overlay(tmp_path, module
     assert _calls(tmp_path, files, module=False) == expected
 
 
+@pytest.mark.parametrize(
+    "constraint, chip, board",
+    [
+        ("rp2040", "rp2040", None),
+        ("rp2040 && a_debug && b_debug && !race", "rp2040", None),
+        ("rp2350", "rp2350", None),
+        ("pico && debug", "rp2040", "pico"),
+        ("pico2", "rp2350", "pico2"),
+        ("pico || linux", None, None),
+        ("baremetal", None, None),
+        ("custom", None, None),
+    ],
+)
+def test_tinygo_board_constraints_choose_chip_and_compiler_twins(tmp_path, constraint, chip, board):
+    files = {
+        "use.go": f"//go:build {constraint}\n\npackage app\n\nfunc use() {{ start(); wait(); leds() }}\n",
+        "device.go": "//go:build tinygo && baremetal && cortexm && arm && linux && rp\n\n"
+        "package app\n\nfunc start() {}\n",
+        "host.go": "//go:build !tinygo\n\npackage app\n\nfunc start() {}\nfunc wait() {}\n",
+        "rp2040.go": "//go:build rp2040\n\npackage app\n\nfunc wait() {}\n",
+        "rp2350.go": "//go:build rp2350\n\npackage app\n\nfunc wait() {}\n",
+        "common.go": "//go:build !pico && !pico2\n\npackage app\n\nfunc leds() {}\n",
+        "pico.go": "//go:build pico\n\npackage app\n\nfunc leds() {}\n",
+        "pico2.go": "//go:build pico2\n\npackage app\n\nfunc leds() {}\n",
+    }
+    assert _calls(tmp_path, files) == {
+        f"use > {'device' if chip else 'host'}.go:start",
+        f"use > {chip or 'host'}.go:wait",
+        f"use > {board or 'common'}.go:leds",
+    }
+
+
+@pytest.mark.parametrize("constraint", ["rp2040 && rp2350", "pico && pico2", "pico && !rp2040"])
+def test_an_incompatible_board_tag_combination_is_not_a_build(constraint):
+    build = GoBuild("use.go", constraint)
+    assert not build.included(build.tags)
+
+
+@pytest.mark.parametrize("stub", [False, True])
+def test_machine_import_indicates_tinygo_unless_the_project_supplies_it(tmp_path, stub):
+    files = {
+        "use.go": 'package app\n\nimport _ "machine"\n\nfunc use() { start() }\n',
+        "device.go": "//go:build tinygo\n\npackage app\n\nfunc start() {}\n",
+        "host.go": "//go:build !tinygo\n\npackage app\n\nfunc start() {}\n",
+    }
+    if stub:
+        (tmp_path / "go.mod").write_text("module example.com/app\n\nreplace machine => ./stub\n", encoding="utf-8")
+        files["stub/pin.go"] = "package machine\n"
+    assert _calls(tmp_path, files, module=not stub) == {f"use > {'host' if stub else 'device'}.go:start"}
+
+
 def test_build_constraints(tmp_path):
     twin = "package app\n\nfunc start() {}\n"
     files = {
