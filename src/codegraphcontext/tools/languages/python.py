@@ -10,7 +10,7 @@ import logging
 import warnings
 from codegraphcontext.utils.debug_log import debug_log, info_logger, error_logger, warning_logger, debug_logger
 from codegraphcontext.utils.tree_sitter_manager import execute_query
-from .python_scopes import collect_scopes, enclosing_scope, type_expression
+from .python_scopes import call_key, collect_scopes, type_expression
 
 # Suppress verbose traitlets/nbconvert DEBUG logs
 logging.getLogger('traitlets').setLevel(logging.WARNING)
@@ -174,6 +174,8 @@ class PythonTreeSitterParser:
             classes = self._find_classes(root_node)
             star_imports: set = set()
             imports = self._find_imports(root_node, star_imports)
+            # what each name is bound to (resolution/python_receiver_types.py)
+            scopes, self._call_scopes = collect_scopes(root_node)
             function_calls = self._find_calls(root_node)
             self._attach_module_context(functions, function_calls, root_node, index_source)
             variables = self._find_variables(root_node)
@@ -187,8 +189,7 @@ class PythonTreeSitterParser:
                 # `from m import *` modules (resolution/python_import_targets.py)
                 "py_star_imports": sorted(star_imports),
                 "function_calls": function_calls,
-                # what each name is bound to (resolution/python_receiver_types.py)
-                "py_scopes": collect_scopes(root_node),
+                "py_scopes": scopes,
                 "is_dependency": is_dependency,
                 "lang": self.language_name,
             }
@@ -605,12 +606,14 @@ class PythonTreeSitterParser:
                 "is_dependency": False,
             }
         )
-        if function_node.type == "identifier" and called_name in local_values:
-            calls[-1]["calls_local_value"] = True
+        if function_node.type == "identifier":
+            calls[-1]["name_scope"] = self._call_scopes[call_key(call_node)]
+            if called_name in local_values:
+                calls[-1]["calls_local_value"] = True
         if function_node.type == "attribute":
             receiver = type_expression(function_node.child_by_field_name("object"))
             if receiver:
-                calls[-1]["receiver"] = (receiver, enclosing_scope(call_node))
+                calls[-1]["receiver"] = (receiver, self._call_scopes[call_key(call_node)])
         return called_name
 
     def _walk_call_tree(self, node, calls, local_values=frozenset()):

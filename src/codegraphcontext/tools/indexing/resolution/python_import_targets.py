@@ -29,6 +29,7 @@ from __future__ import annotations
 import ast
 import os
 import posixpath
+import re
 from collections import defaultdict
 from dataclasses import dataclass, replace
 from functools import lru_cache
@@ -37,6 +38,10 @@ from typing import Any, Dict, FrozenSet, Iterable, List, Mapping, Optional, Sequ
 
 
 # ── paths ────────────────────────────────────────────────────────────────────
+
+#: ``@overload``: a signature of the function defined after it.
+_OVERLOAD = re.compile(r"@(?:\w+\.)*overload$")
+
 
 @lru_cache(maxsize=None)
 def _resolved_posix(path: str) -> str:
@@ -515,7 +520,8 @@ class PythonImportTargets:
             for item in fd.get(key) or ():
                 name = item.get("name")
                 if (not name or item.get("context") or item.get("class_context")
-                        or item.get("is_synthetic") or name == "<module>"):
+                        or item.get("is_synthetic") or name == "<module>"
+                        or any(_OVERLOAD.match(d) for d in item.get("decorators") or ())):
                     continue
                 line = item.get("line_number")
                 defs.setdefault(name, []).append((label, line if isinstance(line, int) else None))

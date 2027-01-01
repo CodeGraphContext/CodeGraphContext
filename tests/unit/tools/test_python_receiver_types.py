@@ -149,6 +149,26 @@ from robot import Robot
     ("def f():\n    Turbo().fluent().part()", "Turbo().fluent().part", "Engine.part"),
     ("def f():\n    Turbo.create().start()", "Turbo.create().start", "Engine.start"),
     ("class C(Turbo):\n    def f(self):\n        self.warm()", "self.warm", "Machine.warm"),
+    ("class C(Engine):\n    def start(self):\n        super().start()", "super().start", "Engine.start"),
+    # containers and unpacking
+    ("def f():\n    for e in [Engine()]:\n        e.start()", "e.start", "Engine.start"),
+    ("def f(all: list[Engine]):\n    return [e.start() for e in all]", "e.start", "Engine.start"),
+    ("def f(all: dict[str, Engine]):\n    for name, e in all.items():\n        e.start()", "e.start", "Engine.start"),
+    ("def f(all: dict[str, Engine]):\n    all['a'].start()", "all['a'].start", "Engine.start"),
+    ("def f(all: list[Engine]):\n    for n, e in enumerate(all):\n        e.start()", "e.start", "Engine.start"),
+    ("def f():\n    e, r = Engine(), Robot()\n    r.start()", "r.start", "Robot.start"),
+    ("def f(pair: tuple[int, Robot]):\n    n, r = pair\n    r.start()", "r.start", "Robot.start"),
+    ("def f(*all: Engine):\n    for e in all:\n        e.start()", "e.start", "Engine.start"),
+    # what a check establishes, in its body and after a guard
+    ("def f(e):\n    if isinstance(e, Engine):\n        e.start()", "e.start", "Engine.start"),
+    ("def f(e):\n    if not isinstance(e, Engine):\n        return\n    e.start()", "e.start", "Engine.start"),
+    ("def f(e):\n    assert isinstance(e, Engine)\n    e.start()", "e.start", "Engine.start"),
+    ("def f(e: Union[Engine, Robot]):\n    if isinstance(e, Robot):\n        e.start()", "e.start", "Robot.start"),
+    # a name that stands for a type
+    ("Motor = Engine\ndef f(e: Motor):\n    e.start()", "e.start", "Engine.start"),
+    ("Motor = Optional[Engine]\ndef f(e: Motor):\n    e.start()", "e.start", "Engine.start"),
+    # only one type of a union has the method
+    ("def f(e: Union[Engine, Robot]):\n    e.part()", "e.part", "Engine.part"),
     # a method that shares its name with a builtin or a parameter of the caller
     ("def f(e: Engine):\n    e.filter()", "e.filter", "Engine.filter"),
     ("def f(e: Engine, start):\n    e.start()", "e.start", "Engine.start"),
@@ -202,6 +222,50 @@ def f():
     get().start()
 """)
     assert links["get().start"] == "Engine.start"
+
+
+@pytest.mark.parametrize("returns", ["T", "T | None", "'Late[T] | T'"])
+def test_descriptor_gives_the_type_its_annotation_names(resolve, returns):
+    links = resolve(HEADER + f"""
+from typing import Generic, TypeVar
+T = TypeVar("T")
+class Late(Generic[T]):
+    def __get__(self, instance, owner) -> {returns}: ...
+    def start(self): ...
+class Car:
+    engine: Late[Engine] = Late()
+def f(car: Car):
+    car.engine.start()
+""")
+    assert links["car.engine.start"] == "Engine.start"
+
+
+def test_what_follows_a_guard_is_narrowed_only_when_the_guard_leaves(resolve):
+    source = HEADER + "def f(e):\n    if not isinstance(e, Engine):\n        log()\n    e.start()\n"
+    assert resolve(source)["e.start"] == resolve(source, edit=lambda fd: fd.pop("py_scopes"))["e.start"]
+
+
+@pytest.mark.parametrize("source, call", [
+    ("def f(stuff):\n    stuff.items()\nclass Bag:\n    def items(self): ...", "stuff.items"),
+    ("from urllib.parse import urljoin\ndef f():\n    urljoin('a', 'b')\nclass Page:\n    def urljoin(self): ...",
+     "urljoin"),
+    ("import library\ndef f():\n    library.start()", "library.start"),
+    ("def f(text: str):\n    text.start()", "text.start"),
+])
+def test_what_is_not_of_the_repository_links_to_no_namesake(resolve, source, call):
+    assert resolve(source + "\n")[call] is None
+
+
+def test_imported_overloaded_function_is_the_implementation(tmp_path, parser):
+    (tmp_path / "over.py").write_text(
+        "import typing\n@typing.overload\ndef spin(n: int): ...\n@typing.overload\ndef spin(n: str): ...\n"
+        "def spin(n): return n\n", encoding="utf-8")
+    (tmp_path / "app.py").write_text("from over import spin\ndef f():\n    spin(1)\n", encoding="utf-8")
+    paths = [tmp_path / "over.py", tmp_path / "app.py"]
+    data = [{**parser.parse(path, False), "repo_path": str(tmp_path)} for path in paths]
+    rows = [row for group in build_function_call_groups(data, pre_scan_python(paths, parser)) for row in group]
+    assert [(row["called_name"], row["called_line_number"]) for row in rows
+            if row["caller_file_path"].endswith("app.py")] == [("spin", 6)]
 
 
 def test_diamond_follows_the_mro(resolve):

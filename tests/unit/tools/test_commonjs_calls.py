@@ -190,6 +190,5 @@ def test_the_caller_is_the_enclosing_function_or_the_file(tmp_path):
     parser = TreeSitterParser("javascript")
     data = [{**parser.parse(path), "repo_path": str(tmp_path)} for path in (main, tmp_path / "lib.js")]
     rows = [row for group in build_function_call_groups(data, {}) for row in group]
-    # `h` isn't stored as a function, so its call belongs to the file.
     assert {(row["line_number"], row["type"], row["caller_name"]) for row in rows if row["called_name"] == "exports"} == {
-        (2, "file", "main.js"), (3, "function", "g"), (4, "file", "main.js")}
+        (2, "file", "main.js"), (3, "function", "g"), (4, "function", "h")}
