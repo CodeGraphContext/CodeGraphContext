@@ -256,8 +256,10 @@ def _run_scip_phases(
                             file_data["imports"] = ts_data.get("imports", [])
                             # `from m import *` has no import record, only this field.
                             file_data["py_star_imports"] = ts_data.get("py_star_imports", [])
-                            if "py_scopes" in ts_data:
-                                file_data["py_scopes"] = ts_data["py_scopes"]
+                            # What the typed call resolvers of Python and Java read.
+                            for key in ("py_scopes", "java_scopes", "package_name"):
+                                if key in ts_data:
+                                    file_data[key] = ts_data[key]
                             file_data["variables"] = ts_data.get("variables", [])
                             # JS/TS: names the file binds at module level, which the
                             # call resolver needs to tell runtime globals apart (#1940)

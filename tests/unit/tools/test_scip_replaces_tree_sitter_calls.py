@@ -53,6 +53,13 @@ def test_a_call_that_leaves_the_repository_reaches_nothing_in_it() -> None:
     assert _left([CALLS_OUTSIDE], [], _row("run", 1)) == []
 
 
+def test_an_override_of_the_callee_stays() -> None:
+    may_run = {**_row("run", 9), "may_run_instead": True}
+    assert _left([_edge("run", 1)], [(F, "run", 1)], _row("run", 1), may_run) == [("run", 9, 5)]
+    assert _left([CALLS_OUTSIDE], [], may_run) == [("run", 9, 5)]
+    assert _left([_edge("run", 9)], [(F, "run", 9)], may_run) == []
+
+
 def test_a_call_that_leaves_the_index_may_reach_a_file_it_does_not_cover() -> None:
     rows = [_row("run", 2, path="/r/B.java"), _row("run", 7, path="/r/other/C.java")]
     assert _left([CALLS_OUTSIDE], [], *rows) == [("run", 7, 5)]
