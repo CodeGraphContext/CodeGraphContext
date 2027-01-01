@@ -45,6 +45,14 @@ def test_unlimited_and_invalid_depth_keep_the_whole_tree(tmp_path, monkeypatch):
     assert _indexed(repo, "nope", monkeypatch) == everything
 
 
+def test_subtree_discovery_counts_depth_from_the_repository_root(tmp_path, monkeypatch):
+    repo = _tree(tmp_path)
+    assert _indexed(repo, "2", monkeypatch) == ["a/one.py", "root.py"]
+    files, ignore_root = discover_files_to_index(repo, supported_extensions={".py"}, subtree=repo / "a")
+    assert files == [repo / "a" / "one.py"]
+    assert ignore_root == repo
+
+
 def test_sync_and_live_updates_apply_the_same_depth(tmp_path, monkeypatch):
     repo = _tree(tmp_path)
     assert _indexed(repo, "2", monkeypatch) == ["a/one.py", "root.py"]

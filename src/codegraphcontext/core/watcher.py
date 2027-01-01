@@ -178,7 +178,7 @@ class RepositoryEventHandler(FileSystemEventHandler):
     def _is_supported_code_file(self, path: str | Path) -> bool:
         return Path(path).is_file() and self._is_supported_code_path(path)
 
-    def _iter_supported_files(self) -> list[Path]:
+    def _iter_supported_files(self, subtree: typing.Optional[Path] = None) -> list[Path]:
         from ..tools.indexing.discovery import discover_files_to_index
 
         supported = self.graph_builder.parsers.keys()
@@ -191,6 +191,7 @@ class RepositoryEventHandler(FileSystemEventHandler):
             self.repo_path,
             cgcignore_path=getattr(self, "cgcignore_path", None),
             supported_extensions=set(supported),
+            subtree=subtree,
         )
         return [f for f in files if not self._should_ignore(f)]
 
@@ -558,9 +559,12 @@ class RepositoryEventHandler(FileSystemEventHandler):
                 self._improve_inheritance((get_config_value("ENABLE_VECTOR_RESOLVE") or "false").lower() == "true")
 
     def on_created(self, event):
-        if not event.is_directory and self._debounce_project_config(event.src_path):
+        if event.is_directory:
+            self._debounce_added_directory(event.src_path)
             return
-        if not event.is_directory and self._is_supported_code_file(event.src_path):
+        if self._debounce_project_config(event.src_path):
+            return
+        if self._is_supported_code_file(event.src_path):
             self._debounce(event.src_path, lambda: self._handle_modification(event.src_path))
 
     def on_modified(self, event):
@@ -592,29 +596,54 @@ class RepositoryEventHandler(FileSystemEventHandler):
         what tells a removed directory from a removed non-code file.
         """
         removed = Path(path_str)
-        if removed.absolute() == self.repo_path:
+        if removed.absolute() == self.repo_path or not self.repo_path.is_dir():
             # Losing the root (e.g. an unmounted drive) must not empty the graph.
             return
+        for config in self._project_config or self._project_config_paths:
+            if Path(config).is_relative_to(removed):
+                self._debounce_project_config(config)
         for indexed in self.graph_builder.get_repo_file_paths(removed):
             child = str(Path(indexed))
             if not os.path.exists(child):
                 self._debounce(child, lambda child=child: self._handle_modification(child))
 
+    def _debounce_added_directory(self, path_str: str):
+        if not path_str or not self._is_repository_subdirectory(path_str) or self._should_ignore(path_str):
+            return
+        self._debounce(path_str, lambda: self._queue_added_children(path_str))
+
+    def _is_repository_subdirectory(self, path_str: str) -> bool:
+        path = Path(path_str).absolute()
+        return path != self.repo_path and path.is_relative_to(self.repo_path)
+
+    def _queue_added_children(self, path_str: str):
+        """A directory move or creation can be the only event for its contents."""
+        files = self._iter_supported_files(Path(path_str).absolute())
+        if files:
+            self._debounce(PROJECT_CONFIG_EVENT, self._handle_project_config_change)
+        for file in files:
+            path = str(file)
+            self._debounce(path, lambda path=path: self._handle_modification(path))
+
     def on_moved(self, event):
-        if event.is_directory:
+        src_path = getattr(event, "src_path", None)
+        dest_path = event.dest_path
+        if event.is_directory or (dest_path and Path(dest_path).is_dir()):
+            if src_path and self._is_repository_subdirectory(src_path) and not self._should_ignore(src_path):
+                self._debounce(src_path, lambda: self._queue_removed_children(src_path))
+            self._debounce_added_directory(dest_path)
             return
         # Both endpoints matter. Only dest_path was handled, so the node for
         # the *old* path and all of its symbols stayed in the graph forever:
         # every rename duplicated every symbol in the file, and a normal
         # refactoring session or a `git checkout` between branches accumulated
         # them indefinitely until find_callers started returning dead paths.
-        src_path = getattr(event, "src_path", None)
-        for path in filter(None, (src_path, event.dest_path)):
+        for path in filter(None, (src_path, dest_path)):
             self._debounce_project_config(path)
         if src_path and self._is_supported_code_path(src_path):
             self._debounce(src_path, lambda: self._handle_removal(src_path))
-        if self._is_supported_code_path(event.dest_path):
-            self._debounce(event.dest_path, lambda: self._handle_modification(event.dest_path))
+        if dest_path and self._is_supported_code_path(dest_path):
+            self._debounce(dest_path, lambda: self._handle_modification(dest_path))
 
     def _handle_removal(self, path_str):
         """Remove a renamed-away path and recompute consumers of its definitions."""
