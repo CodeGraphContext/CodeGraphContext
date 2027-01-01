@@ -2349,7 +2349,9 @@ class GraphWriter:
                         "line_number": row["line_number"],
                         "http_method": row.get("http_method"),
                         "http_path": row.get("http_path"),
-                        "transactional": row.get("transactional"),
+                        # A column that is None in every row is typed STRING by
+                        # KuzuDB and LadybugDB, which cannot be SET on a BOOLEAN.
+                        "transactional": bool(row.get("transactional")),
                     }
                     for row in endpoint_batch[i : i + batch_size]
                 ]
