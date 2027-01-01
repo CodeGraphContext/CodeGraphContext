@@ -49,6 +49,12 @@ def _register_prescans() -> Dict[str, _PreScanFn]:
 
         return scan
 
+    def make_cpp(ext: str) -> _PreScanFn:
+        def scan(files: List[Path], gp: Callable[[str], Any]) -> dict:
+            return cpp_lang_module.pre_scan_cpp(files, gp(ext))
+
+        return scan
+
     return {
         ".py": make_py(".py"),
         ".ipynb": make_py(".ipynb"),
@@ -62,10 +68,7 @@ def _register_prescans() -> Dict[str, _PreScanFn]:
         ".cts": lambda files, gp: ts_lang_module.pre_scan_typescript(files, gp(".cts")),
         ".d.ts": lambda files, gp: ts_lang_module.pre_scan_typescript(files, gp(".d.ts")),
         ".tsx": lambda files, gp: tsx_lang_module.pre_scan_typescript(files, gp(".tsx")),
-        ".cpp": lambda files, gp: cpp_lang_module.pre_scan_cpp(files, gp(".cpp")),
-        ".h": lambda files, gp: cpp_lang_module.pre_scan_cpp(files, gp(".h")),
-        ".hpp": lambda files, gp: cpp_lang_module.pre_scan_cpp(files, gp(".hpp")),
-        ".hh": lambda files, gp: cpp_lang_module.pre_scan_cpp(files, gp(".hh")),
+        **{ext: make_cpp(ext) for ext in cpp_lang_module.EXTENSIONS},
         ".rs": lambda files, gp: rust_lang_module.pre_scan_rust(files, gp(".rs")),
         ".c": lambda files, gp: c_lang_module.pre_scan_c(files, gp(".c")),
         ".java": lambda files, gp: java_lang_module.pre_scan_java(files, gp(".java")),

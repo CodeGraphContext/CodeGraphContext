@@ -5,6 +5,8 @@ import re
 from codegraphcontext.utils.debug_log import debug_log, info_logger, error_logger, warning_logger
 from codegraphcontext.utils.tree_sitter_manager import execute_query
 
+from .csharp_scopes import call_id, callee_name, collect_scopes, parseable
+
 CSHARP_QUERIES = {
     # Fields and locals share a shape: `variable_declaration` carries the type
     # and holds one `variable_declarator` per name. There was no `variables`
@@ -75,21 +77,10 @@ CSHARP_QUERIES = {
         (using_directive) @import
     """,
     "calls": """
-        (invocation_expression
-            function: [
-                (identifier) @name
-                (member_access_expression
-                    name: (identifier) @name
-                ) @full_name
-            ]
-        )
-        
-        (object_creation_expression
-            type: [
-                (identifier) @name
-                (qualified_name) @name
-            ]
-        )
+        [
+            (invocation_expression) (object_creation_expression) (implicit_object_creation_expression)
+            (constructor_initializer) (primary_constructor_base_type)
+        ] @call
     """,
 
 }
@@ -125,7 +116,7 @@ class CSharpTreeSitterParser:
                     "lang": self.language_name,
                 }
 
-            tree = self.parser.parse(bytes(source_code, "utf8"))
+            tree = self.parser.parse(parseable(bytes(source_code, "utf8")))
 
             # Extract namespace declaration for package_name (e.g. "com.ea.nucleus.billing")
             namespace_match = re.search(r'\bnamespace\s+([\w.]+)', source_code)
@@ -178,6 +169,7 @@ class CSharpTreeSitterParser:
                 "variables": parsed_variables,
                 "imports": parsed_imports,
                 "function_calls": parsed_calls,
+                "csharp_scopes": collect_scopes(tree.root_node),
                 "is_dependency": is_dependency,
                 "lang": self.language_name,
                 "package_name": package_name,
@@ -484,72 +476,52 @@ class CSharpTreeSitterParser:
 
     def _parse_calls(self, captures: list, source_code: str) -> list[dict]:
         calls = []
-        seen_calls = set()
-        
-        # Build a map of node id to its full_name text
-        full_names = {}
-        for node, capture_name in captures:
-            if capture_name == "full_name":
-                full_names[node.id] = self._get_node_text(node)
+        for node, _capture_name in captures:
+            try:
+                name_node = callee_name(node)
+                if node.type in ("constructor_initializer", "primary_constructor_base_type"):
+                    call_name = "this" if any(child.type == "this" for child in node.children) else "base"
+                elif name_node is not None:
+                    call_name = self._get_node_text(name_node)
+                elif node.type == "implicit_object_creation_expression":
+                    call_name = "new"  # the type is only known from where the object goes
+                else:
+                    continue  # the value of an expression is called, such as `handlers[0](x)`
 
-        for node, capture_name in captures:
-            if capture_name == "name":
-                try:
-                    call_name = self._get_node_text(node)
-                    line_number = node.start_point[0] + 1
-                    
-                    # Dedupe per CALL SITE, not per (name, line): keying on
-                    # name_line dropped distinct calls to the same function on
-                    # one line — `Math.Max(Clamp(a), Clamp(b))` recorded ONE
-                    # Clamp (#1538). The node's byte offset separates them.
-                    call_key = (call_name, line_number, node.start_byte)
-                    if call_key in seen_calls:
-                        continue
-                    seen_calls.add(call_key)
-                    
-                    # Check if this name is part of a member_access_expression
-                    full_call_name = call_name
-                    if node.parent and node.parent.id in full_names:
-                        full_call_name = full_names[node.parent.id]
-                    
-                    # Get context
-                    context_name, context_type, context_line = self._get_parent_context(node)
-                    # A call's first enclosing declaration is its METHOD, so
-                    # `'class' in context_type` was always false and every
-                    # call's class_context was None (#1538). Walk again for
-                    # class-like ancestors only, cpp-style.
-                    cls_name, _cls_type, cls_line = self._get_parent_context(
-                        node,
-                        types=("class_declaration", "struct_declaration",
-                               "record_declaration", "interface_declaration"),
-                    )
-                    class_context = (cls_name, cls_line) if cls_name else None
+                function = node.child_by_field_name("function")
+                full_call_name = call_name
+                if function is not None and function.type in ("member_access_expression", "conditional_access_expression"):
+                    full_call_name = self._get_node_text(function)
 
-                    call_node = node.parent
-                    if call_node is not None and call_node.type in ("member_access_expression", "qualified_name"):
-                        call_node = call_node.parent
-                    arg_list = call_node.child_by_field_name("arguments") if call_node is not None else None
-                    args = [self._get_node_text(a) for a in arg_list.named_children if a.type == "argument"] if arg_list else []
-
-                    call_data = {
-                        "name": call_name,
-                        "full_name": full_call_name,
-                        "line_number": line_number,
-                        "args": args,
-                        "inferred_obj_type": None,
-                        "context": (context_name, context_type, context_line),
-                        "class_context": class_context,
-                        "lang": self.language_name,
-                        "is_dependency": False,
-                    }
-                    calls.append(call_data)
-                except Exception as e:
-                    error_logger(f"Error parsing call: {e}")
-                    continue
+                context_name, context_type, context_line = self._get_parent_context(node)
+                # A call's first enclosing declaration is its METHOD, so
+                # `'class' in context_type` was always false and every
+                # call's class_context was None (#1538). Walk again for
+                # class-like ancestors only, cpp-style.
+                cls_name, _cls_type, cls_line = self._get_parent_context(
+                    node,
+                    types=("class_declaration", "struct_declaration",
+                           "record_declaration", "interface_declaration"),
+                )
+                arg_list = node.child_by_field_name("arguments") or next(
+                    (child for child in node.children if child.type == "argument_list"), None)
+                calls.append({
+                    "name": call_name,
+                    "full_name": full_call_name,
+                    "line_number": (name_node or node).start_point[0] + 1,
+                    "args": [self._get_node_text(a) for a in arg_list.named_children if a.type == "argument"] if arg_list else [],
+                    "inferred_obj_type": None,
+                    "context": (context_name, context_type, context_line),
+                    "class_context": (cls_name, cls_line) if cls_name else None,
+                    "csharp_call": call_id(node),
+                    "lang": self.language_name,
+                    "is_dependency": False,
+                })
+            except Exception as e:
+                error_logger(f"Error parsing call: {e}")
+                continue
 
         return calls
-
-    
 
     def _extract_parameters(self, params_node) -> list[str]:
         params = []

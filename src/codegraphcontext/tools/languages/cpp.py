@@ -4,68 +4,19 @@ from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 from codegraphcontext.utils.debug_log import debug_log, info_logger, error_logger, warning_logger
 from codegraphcontext.utils.tree_sitter_manager import execute_query
+from .c_scopes import call_id, callee_name, collect_scopes, declared_name, function_name, parseable
+
+#: A `.h` file may be C or C++; the C++ grammar reads both.
+EXTENSIONS = (
+    ".cpp", ".cc", ".cxx", ".c++", ".h", ".hpp", ".hh", ".hxx", ".h++", ".ipp", ".inl", ".tpp",
+)
 
 CPP_QUERIES = {
-    # A pointer or reference return type wraps the function declarator from the
-    # OUTSIDE: `char* f()` is
-    #     function_definition > pointer_declarator > function_declarator > identifier
-    # not function_declarator > pointer_declarator. Matching only the unwrapped
-    # shape meant no function returning `T*`, `T&` or `T**` was ever extracted —
-    # accessors, factories and `operator[]` are pervasive in C++, and because
-    # pre_scan_cpp shares this query they were invisible as call targets too.
-    "functions": """
-        (function_definition
-            declarator: (function_declarator
-                declarator: [
-                    (identifier) @name
-                    (destructor_name) @name
-                    (field_identifier) @name
-                    (qualified_identifier) @qualified_name
-                ]
-            )
-        ) @function_node
-
-        (function_definition
-            declarator: (pointer_declarator
-                declarator: (function_declarator
-                    declarator: [
-                        (identifier) @name
-                        (field_identifier) @name
-                        (qualified_identifier) @qualified_name
-                    ]
-                )
-            )
-        ) @function_node
-
-        (function_definition
-            declarator: (pointer_declarator
-                declarator: (pointer_declarator
-                    declarator: (function_declarator
-                        declarator: [
-                            (identifier) @name
-                            (field_identifier) @name
-                            (qualified_identifier) @qualified_name
-                        ]
-                    )
-                )
-            )
-        ) @function_node
-
-        (function_definition
-            declarator: (reference_declarator
-                (function_declarator
-                    declarator: [
-                        (identifier) @name
-                        (field_identifier) @name
-                        (qualified_identifier) @qualified_name
-                    ]
-                )
-            )
-        ) @function_node
-    """,
+    # What a return type of `T*` or `T&` wraps around the name is undone by function_name().
+    "functions": "(function_definition) @function_node",
     "classes": """
         (class_specifier
-            name: (type_identifier) @name
+            name: [(type_identifier) @name (template_type name: (type_identifier) @name)]
         ) @class
     """,
     "imports": """
@@ -77,18 +28,12 @@ CPP_QUERIES = {
         ) @import
     """,
     "calls": """
-        (call_expression
-            function: [
-                (identifier) @function_name
-                (template_function name: (identifier) @function_name)
-                (field_expression
-                    field: [(field_identifier) @method_name
-                            (template_method name: (field_identifier) @method_name)]
-                )
-                (qualified_identifier) @scoped_name
-            ]
-        arguments: (argument_list) @args
-    )
+        (call_expression) @call
+        (new_expression) @call
+        (compound_literal_expression) @call
+        (declaration declarator: (init_declarator value: [(argument_list) (initializer_list)]) @construction)
+        (compound_statement (declaration declarator: (function_declarator) @construction))
+        (field_initializer) @construction
     """,
     "enums":"""
         (enum_specifier
@@ -111,6 +56,7 @@ CPP_QUERIES = {
             [
                 (type_identifier) @name
                 (identifier) @name
+                (template_type name: (type_identifier) @name)
             ]
             body: (field_declaration_list)? @body
         ) @struct
@@ -192,7 +138,7 @@ class CppTreeSitterParser:
         self.parser = generic_parser_wrapper.parser
 
     def _get_node_text(self, node) -> str:
-        return node.text.decode('utf-8')
+        return self._source[node.start_byte:node.end_byte].decode('utf-8')
 
     def parse(self, path: Path, is_dependency: bool = False, index_source: bool = False, **kwargs) -> Dict:
         """Parses a C++ file and returns its structure."""
@@ -200,7 +146,8 @@ class CppTreeSitterParser:
         with open(path, "r", encoding="utf-8", errors="ignore") as f:
             source_code = f.read()
 
-        tree = self.parser.parse(bytes(source_code, "utf8"))
+        self._source = bytes(source_code, "utf8")
+        tree = self.parser.parse(parseable(self._source))
         root_node = tree.root_node
 
         functions = self._find_functions(root_node)
@@ -228,42 +175,26 @@ class CppTreeSitterParser:
             "function_calls": function_calls, 
             "is_dependency": is_dependency,
             "lang": self.language_name,
+            "c_scopes": collect_scopes(root_node, self._source),
         }
 
     def _find_functions(self, root_node):
         functions = []
-        query_str = CPP_QUERIES['functions']
-        for match in execute_query(self.language, query_str, root_node):
-            capture_name = match[1]
-            node = match[0]
-            if capture_name in ('name', 'qualified_name'):
-                # Find the enclosing function_definition node
-                func_node = node.parent
-                while func_node and func_node.type != 'function_definition':
-                    func_node = func_node.parent
-
-                if not func_node: continue
-
+        for func_node, _ in execute_query(self.language, CPP_QUERIES['functions'], root_node):
+            node = function_name(func_node)
+            if node is not None:
                 # For qualified names like QueueElement::execute, extract
                 # both the class context and the method name
                 raw_text = self._get_node_text(node)
                 class_context = None
-                if capture_name == 'qualified_name' and '::' in raw_text:
-                    parts = raw_text.rsplit('::', 1)
-                    class_context = parts[0]
-                    name = parts[1]
+                if node.type == 'qualified_identifier' and '::' in raw_text:
+                    class_context, name = raw_text.rsplit('::', 1)
                 else:
                     name = raw_text
 
                 if not class_context:
-                    ancestor = func_node.parent
-                    while ancestor:
-                        if ancestor.type == 'class_specifier':
-                            class_name_node = ancestor.child_by_field_name('name')
-                            if class_name_node:
-                                class_context = self._get_node_text(class_name_node)
-                            break
-                        ancestor = ancestor.parent
+                    class_context, _, _ = self._get_parent_context(
+                        func_node, types=('class_specifier', 'struct_specifier'))
 
                 params = self._extract_function_params(func_node)
 
@@ -288,6 +219,7 @@ class CppTreeSitterParser:
         declarator_node = func_node.child_by_field_name('declarator')
         if not declarator_node:
             return []
+        declarator_node = declared_name(declarator_node)[2] or declarator_node
             
         parameters_node = declarator_node.child_by_field_name('parameters')
         if not parameters_node or parameters_node.type != 'parameter_list':
@@ -329,6 +261,8 @@ class CppTreeSitterParser:
             node = match[0]
             if capture_name == 'name':
                 class_node = node.parent
+                if class_node.type == 'template_type':  # a specialization, `class Box<int>`
+                    class_node = class_node.parent
                 name = self._get_node_text(node)
                 bases = self._extract_base_classes(class_node)
                 class_data = {
@@ -658,7 +592,7 @@ class CppTreeSitterParser:
                 elif curr.type == 'class_specifier':
                     name_node = curr.child_by_field_name('name')
                     if name_node:
-                        return self._get_node_text(name_node), curr.type, curr.start_point[0] + 1
+                        return self._get_node_text(name_node).split('<', 1)[0], curr.type, curr.start_point[0] + 1
                 else:
                     name_node = curr.child_by_field_name('name')
                     if name_node:
@@ -668,52 +602,48 @@ class CppTreeSitterParser:
     
     def _find_calls(self, root_node):
         calls = []
-        query_str = CPP_QUERIES['calls']
-        for node, capture_name in execute_query(self.language, query_str, root_node):
-            if capture_name in ("function_name", "method_name", "scoped_name"):
+        for call_node, capture_name in execute_query(self.language, CPP_QUERIES['calls'], root_node):
+            if capture_name == "construction":
+                # `Widget w(1);` and `: Base(1)` run a constructor
+                node = self._constructed_name(call_node)
+                key = node if call_node.type == "field_initializer" else declared_name(call_node)[0]
+            else:
+                node = key = callee_name(call_node)
+            if node is not None and key is not None:
                 raw_text = self._get_node_text(node)
+                qualified = node.parent
+                while qualified is not None and qualified.type in (
+                        "qualified_identifier", "template_function", "template_method", "template_type"):
+                    if qualified.type == "qualified_identifier":
+                        raw_text = self._get_node_text(qualified)
+                    qualified = qualified.parent
 
                 # Determine the called function name and any object/class qualifier
                 inferred_obj_type = None
-                if capture_name == "scoped_name" and '::' in raw_text:
+                func_name = self._get_node_text(node)
+                if '::' in raw_text:
                     # e.g. QueueElement::setStatus or std::move
-                    parts = raw_text.rsplit('::', 1)
-                    func_name = parts[1].split('<', 1)[0]
-                    inferred_obj_type = parts[0]
-                elif capture_name == "method_name":
-                    # e.g. obj.method() or ptr->method() — field_expression
-                    func_name = raw_text
-                    # Try to get the object expression for type inference
-                    field_expr = node.parent
-                    if field_expr is not None and field_expr.type == 'template_method':
-                        field_expr = field_expr.parent
-                    if field_expr and field_expr.type == 'field_expression':
-                        obj_node = field_expr.child_by_field_name('argument')
-                        if obj_node:
-                            obj_text = self._get_node_text(obj_node)
-                            # Treat this->method like self.method for resolution
-                            if obj_text == 'this':
-                                inferred_obj_type = 'this'
-                            else:
-                                inferred_obj_type = obj_text
-                else:
-                    func_name = raw_text
+                    inferred_obj_type = raw_text.rsplit('::', 1)[0]
+                elif node.type == "field_identifier" and qualified.type == 'field_expression':
+                    # obj.method() or ptr->method(); `this` included
+                    obj_node = qualified.child_by_field_name('argument')
+                    if obj_node:
+                        inferred_obj_type = self._get_node_text(obj_node)
 
                 # Get context info (which function/class contains this call)
                 context_name, context_type, context_line = self._get_parent_context(node)
                 class_context, _, _ = self._get_parent_context(node, types=("class_specifier",))
 
                 args: list[str] = []
-                call_expr = node
-                while call_expr and call_expr.type != "call_expression":
-                    call_expr = call_expr.parent
-                if call_expr:
-                    arguments_node = call_expr.child_by_field_name("arguments")
-                    if arguments_node:
-                        for child in arguments_node.children:
-                            if child.type in ("(", ")", ","):
-                                continue
-                            args.append(self._get_node_text(child))
+                arguments_node = next(filter(None, map(
+                    call_node.child_by_field_name, ("arguments", "value", "parameters"))), None)
+                if arguments_node is None and call_node.type == "field_initializer":
+                    arguments_node = call_node.named_children[-1]
+                if arguments_node:
+                    for child in arguments_node.children:
+                        if child.type in ("(", ")", "{", "}", ","):
+                            continue
+                        args.append(self._get_node_text(child))
 
                 call_data = {
                     "name": func_name,
@@ -725,9 +655,21 @@ class CppTreeSitterParser:
                     "class_context": class_context,
                     "lang": self.language_name,
                     "is_dependency": False,
+                    "c_call": key.start_byte if capture_name == "construction" else call_id(call_node),
                 }
                 calls.append(call_data)
         return calls
+
+    @staticmethod
+    def _constructed_name(node):
+        """The name of the class that `Widget w(1);` or `: Base(1)` makes."""
+        if node.type == "field_initializer":
+            named = node.named_children[0] if node.named_children else None
+        else:
+            named = node.parent.child_by_field_name("type")
+        while named is not None and named.type in ("qualified_identifier", "template_type", "template_method"):
+            named = named.child_by_field_name("name")
+        return named if named is not None and named.type in ("type_identifier", "field_identifier", "identifier") else None
     
     def _get_full_name(self, node):
         "Builds a fully qualified name for a function or call node."
@@ -770,37 +712,22 @@ def pre_scan_cpp(files: list[Path], parser_wrapper) -> dict:
         (struct_specifier name: (type_identifier) @name)
         (type_definition (struct_specifier) (type_identifier) @name)
         (type_definition declarator: (type_identifier) @name)
-        (function_definition declarator: (function_declarator declarator: (identifier) @name))
-        (function_definition declarator: (function_declarator declarator: (qualified_identifier) @qualified_name))
-
-        ; A pointer/reference return type wraps the function declarator from the
-        ; outside, so these forms need their own alternatives — without them a
-        ; `T* f()` was not registered here either, and so was unresolvable as a
-        ; call target even once it became a node.
-        (function_definition declarator: (pointer_declarator
-            declarator: (function_declarator declarator: (identifier) @name)))
-        (function_definition declarator: (pointer_declarator
-            declarator: (function_declarator declarator: (qualified_identifier) @qualified_name)))
-        (function_definition declarator: (pointer_declarator declarator: (pointer_declarator
-            declarator: (function_declarator declarator: (identifier) @name))))
-        (function_definition declarator: (pointer_declarator declarator: (pointer_declarator
-            declarator: (function_declarator declarator: (qualified_identifier) @qualified_name))))
-        (function_definition declarator: (reference_declarator
-            (function_declarator declarator: (identifier) @name)))
-        (function_definition declarator: (reference_declarator
-            (function_declarator declarator: (qualified_identifier) @qualified_name)))
+        (function_definition) @function
     """
-
-
 
     for path in files:
         try:
             with open(path, "r", encoding="utf-8", errors="ignore") as f:
-                source_bytes = f.read().encode("utf-8")
+                source_bytes = parseable(f.read().encode("utf-8"))
                 tree = parser_wrapper.parser.parse(source_bytes)
 
             for node, capture_name in execute_query(parser_wrapper.language, query_str, tree.root_node):
                 resolved_path = path.resolve().as_posix()
+                if capture_name == "function":
+                    node = function_name(node)
+                    if node is None or node.type == "field_identifier":
+                        continue
+                    capture_name = "qualified_name" if node.type == "qualified_identifier" else "name"
                 if capture_name == "name":
                     name = node.text.decode("utf-8")
                     paths = imports_map.setdefault(name, [])
