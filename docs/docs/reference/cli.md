@@ -30,7 +30,7 @@ Run `cgc delete` (or `cgc rm`) in an interactive terminal to search the indexed 
 
 | Command | Usage | Notes |
 | :--- | :--- | :--- |
-| **`index`** | `cgc index [PATH] [--force] [--summarize]` | Shortcut: `cgc i`. Skips a directory that has not changed since it was indexed, otherwise deletes its index and rebuilds it; `--force` always rebuilds it. `--summarize` adds a Python-file count/line summary; `--no-progress` disables live rendering. |
+| **`index`** | `cgc index [PATH] [--force] [--summarize]` | Shortcut: `cgc i`. Skips a directory that has not changed since it was indexed, otherwise deletes its index and rebuilds it; `--force` always rebuilds it. `--summarize` adds a Python-file count/line summary; `--no-progress` disables live rendering. `--no-cache` parses every file and keeps no results of parsing, `--clear-cache` first deletes those kept for the path; add `--force` to parse the files of an index that is up to date. |
 | **`update`** | `cgc update [PATH] [--quiet]` | Rebuilds an existing repository index if files changed since; used by installed Git hooks. |
 | **`clean`** | `cgc clean` | Purges orphaned nodes and dangling relationships. |
 | **`stats`** | `cgc stats [PATH]` | Repository and node counts for the active context. |
