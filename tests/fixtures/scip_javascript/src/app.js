@@ -1,0 +1,15 @@
+const { arrow, Box, Lid } = require('./lib')
+const one = require('./one')
+const typed = require('./typed')
+function start () {
+  arrow(1)
+  one(5)
+  typed(80)
+  typed.named()
+  const box = new Box(3)
+  box.open()
+  const lid = new Lid()
+  lid.close()
+  console.log(box.size)
+}
+start()

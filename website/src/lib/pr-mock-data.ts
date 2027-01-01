@@ -5,10 +5,14 @@ export interface PRNode {
   file: string;
   prZone: 'direct' | 'primary' | 'secondary' | 'none';
   status: 'modified' | 'added' | 'deleted' | 'unchanged' | 'orphaned';
+  additions?: number;
+  deletions?: number;
+  previousFilename?: string;
   complexityDelta?: number;
   fileChurn?: number;
   layer?: 'UI' | 'Business Logic' | 'Data Access' | 'DevOps / Configuration';
   isOrphan?: boolean;
+  isTest?: boolean;
   signatureChanged?: boolean;
   prevSignature?: string;
   newSignature?: string;
@@ -20,6 +24,7 @@ export interface PRNode {
 
 export interface PRLink {
   id: string;
+  inferred?: boolean;
   source: string;
   target: string;
   type: string;
@@ -33,6 +38,15 @@ export interface PRGraphData {
   files: string[];
   fileContents: Record<string, string>;
   metadata: {
+    source?: 'github' | 'snapshot' | 'demo';
+    baseCommit?: string;
+    headRepo?: string;
+    headSizeKB?: number;
+    pinned?: "example" | "limit";
+    callGraph?: boolean;
+    changedFilesCount?: number;
+    additions?: number;
+    deletions?: number;
     prTitle: string;
     prNumber: number;
     author: string;

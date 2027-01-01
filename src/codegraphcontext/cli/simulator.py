@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Optional, Dict, Any, List
 
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 from rich.panel import Panel
 
@@ -38,7 +39,7 @@ def print_metrics(summary: Dict[str, Any], title: str = "Architectural Metrics S
         f"[bold]Maintainability Score:[/bold] [{color}]{score}/100[/{color}]\n"
         f"[bold]Active Nodes:[/bold] {summary['nodes_count']} | [bold]External References:[/bold] {summary['external_nodes_count']} | [bold]Total Edges:[/bold] {summary['edges_count']}\n"
         f"[bold]Circular Dependency Groups:[/bold] {summary['circular_dependencies_count']}",
-        title=title,
+        title=escape(title),
         border_style=color
     ))
 
@@ -46,8 +47,8 @@ def print_metrics(summary: Dict[str, Any], title: str = "Architectural Metrics S
     if summary["circular_dependencies_count"] > 0:
         console.print("\n[bold red]Circular Dependency Cycles Detected:[/bold red]")
         for i, group in enumerate(summary["circular_dependency_groups"], 1):
-            cycle_str = " -> ".join([f"[cyan]{n['name']}[/cyan]" for n in group])
-            cycle_str += f" -> [cyan]{group[0]['name']}[/cyan]"
+            cycle_str = " -> ".join([f"[cyan]{escape(str(n['name']))}[/cyan]" for n in group])
+            cycle_str += f" -> [cyan]{escape(str(group[0]['name']))}[/cyan]"
             console.print(f"  {i}. {cycle_str}")
 
     # Services Coupling Table
@@ -62,7 +63,7 @@ def print_metrics(summary: Dict[str, Any], title: str = "Architectural Metrics S
         if sname in ("External", "Unknown"):
             continue
         coupling_table.add_row(
-            sname,
+            escape(str(sname)),
             str(data["ca"]),
             str(data["ce"]),
             f"{data['instability']:.2f}"
@@ -83,7 +84,7 @@ def print_metrics(summary: Dict[str, Any], title: str = "Architectural Metrics S
         if sname in ("External", "Unknown"):
             continue
         cohesion_table.add_row(
-            sname,
+            escape(str(sname)),
             str(data["nodes_count"]),
             str(data["internal_edges"]),
             str(data["external_outgoing_edges"]),
@@ -112,7 +113,7 @@ def simulate_metrics(
         summary = twin.get_metrics_summary()
         print_metrics(summary, f"Architectural Metrics: {twin.repo_name}")
     except Exception as e:
-        console.print(f"[bold red]Simulation Error:[/bold red] {e}")
+        console.print(f"[bold red]Simulation Error:[/bold red] {escape(str(e))}")
     finally:
         db_manager.close_driver()
 
@@ -131,14 +132,14 @@ def simulate_run(
     
     cfg_file = Path(config_path)
     if not cfg_file.exists():
-        console.print(f"[bold red]Scenario configuration file not found:[/bold red] {config_path}")
+        console.print(f"[bold red]Scenario configuration file not found:[/bold red] {escape(config_path)}")
         raise typer.Exit(code=1)
 
     try:
         with open(cfg_file, "r") as f:
             scenario = json.load(f)
     except Exception as e:
-        console.print(f"[bold red]Failed to parse scenario JSON file:[/bold red] {e}")
+        console.print(f"[bold red]Failed to parse scenario JSON file:[/bold red] {escape(str(e))}")
         raise typer.Exit(code=1)
 
     services = _initialize_services(context)
@@ -163,7 +164,7 @@ def simulate_run(
         summary = twin.get_metrics_summary()
         print_metrics(summary, f"Simulated Twin: {scenario.get('name', 'Custom Scenario')}")
     except Exception as e:
-        console.print(f"[bold red]Simulation Error:[/bold red] {e}")
+        console.print(f"[bold red]Simulation Error:[/bold red] {escape(str(e))}")
     finally:
         db_manager.close_driver()
 
@@ -182,14 +183,14 @@ def simulate_compare(
     
     cfg_file = Path(config_path)
     if not cfg_file.exists():
-        console.print(f"[bold red]Scenario configuration file not found:[/bold red] {config_path}")
+        console.print(f"[bold red]Scenario configuration file not found:[/bold red] {escape(config_path)}")
         raise typer.Exit(code=1)
 
     try:
         with open(cfg_file, "r") as f:
             scenario = json.load(f)
     except Exception as e:
-        console.print(f"[bold red]Failed to parse scenario JSON file:[/bold red] {e}")
+        console.print(f"[bold red]Failed to parse scenario JSON file:[/bold red] {escape(str(e))}")
         raise typer.Exit(code=1)
 
     services = _initialize_services(context)
@@ -215,7 +216,7 @@ def simulate_compare(
         diff = baseline.compare_scenarios(simulated)
         
         # Render comparison table
-        table = Table(title=f"Scenario Comparison: Baseline vs {scenario.get('name', 'Simulated')}", show_header=True, header_style="bold cyan")
+        table = Table(title=f"Scenario Comparison: Baseline vs {escape(str(scenario.get('name', 'Simulated')))}", show_header=True, header_style="bold cyan")
         table.add_column("Metric", style="bold")
         table.add_column("Baseline Value", justify="right")
         table.add_column("Simulated Value", justify="right")
@@ -268,7 +269,7 @@ def simulate_compare(
         
         console.print(table)
     except Exception as e:
-        console.print(f"[bold red]Simulation Comparison Error:[/bold red] {e}")
+        console.print(f"[bold red]Simulation Comparison Error:[/bold red] {escape(str(e))}")
     finally:
         db_manager.close_driver()
 
@@ -289,7 +290,7 @@ def simulate_timeline(
     db_manager = services[0]
 
     try:
-        console.print(f"[bold cyan]Analyzing Git repository at: {repo_path}[/bold cyan]\n")
+        console.print(f"[bold cyan]Analyzing Git repository at: {escape(repo_path)}[/bold cyan]\n")
         
         # 1. Technical Debt Hotspots
         hotspots = EvolutionTimeline.analyze_hotspots(db_manager, repo_path, num_commits=commits)
@@ -302,7 +303,7 @@ def simulate_timeline(
             
             for hs in hotspots[:10]: # Top 10
                 hs_table.add_row(
-                    hs["relative_path"],
+                    escape(str(hs["relative_path"])),
                     str(hs["churn"]),
                     str(hs["complexity"]),
                     str(hs["hotspot_score"])
@@ -327,8 +328,8 @@ def simulate_timeline(
                 growth_table.add_row(
                     c["hash"],
                     c["date"],
-                    c["author"],
-                    c["subject"],
+                    escape(str(c["author"])),
+                    escape(str(c["subject"])),
                     str(c["files_changed"]),
                     f"+{c['insertions']}",
                     f"-{c['deletions']}"
@@ -338,6 +339,6 @@ def simulate_timeline(
             console.print("[yellow]No recent commits found in git log.[/yellow]")
             
     except Exception as e:
-        console.print(f"[bold red]Evolution Analysis Error:[/bold red] {e}")
+        console.print(f"[bold red]Evolution Analysis Error:[/bold red] {escape(str(e))}")
     finally:
         db_manager.close_driver()

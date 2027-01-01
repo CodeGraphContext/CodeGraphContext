@@ -1,6 +1,9 @@
 // api/bundle-status.ts
 // Checks the status of a bundle generation request
 
+import { findNewestBundle } from '../server/registry.js';
+import { isValidRunId } from '../server/security.js';
+
 export default async function handler(req: any, res: any) {
     const { repo, run_id } = req.query;
 
@@ -8,6 +11,11 @@ export default async function handler(req: any, res: any) {
         return res.status(400).json({
             error: 'Either repo or run_id parameter is required'
         });
+    }
+
+    // It becomes part of a GitHub API URL that is requested with our token
+    if (run_id && !isValidRunId(run_id)) {
+        return res.status(400).json({ error: 'Invalid run_id' });
     }
 
     try {
@@ -41,7 +49,7 @@ export default async function handler(req: any, res: any) {
 
         // If repo is provided, check manifest for bundle
         if (repo) {
-            const hfRepo = process.env.HF_REGISTRY_REPO || 'codegraphcontext/bundles';
+            const hfRepo = process.env.HF_REGISTRY_REPO || 'codegraphcontext/registry';
             const manifestResponse = await fetch(
                 `https://huggingface.co/datasets/${hfRepo}/raw/main/manifest.json`
             );
@@ -54,7 +62,7 @@ export default async function handler(req: any, res: any) {
             }
 
             const manifest = await manifestResponse.json();
-            const bundle = manifest.bundles?.find((b: any) => b.repo === repo);
+            const bundle: any = findNewestBundle(manifest, repo);
 
             if (bundle) {
                 return res.status(200).json({

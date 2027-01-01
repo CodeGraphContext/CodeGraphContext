@@ -74,6 +74,25 @@ def is_test_file(relative_path: Path) -> bool:
     return stem.startswith("test_") or stem.endswith(("_test", ".test", ".spec"))
 
 
+def is_python_env(directory: Path) -> bool:
+    """True for a virtualenv or conda environment named ``env``.
+
+    Projects also use that name for their own code, so the name alone is not enough.
+    """
+    return directory.name.lower() == "env" and any(
+        (directory / marker).exists() for marker in ("pyvenv.cfg", "conda-meta")
+    )
+
+
+def is_in_python_env(file_path: Path, index_root: Path) -> bool:
+    """True if a folder between *index_root* and *file_path* is a Python environment."""
+    return any(
+        is_python_env(folder)
+        for folder in file_path.parents
+        if folder != index_root and folder.is_relative_to(index_root)
+    )
+
+
 def parse_ignore_dir_names() -> List[str]:
     """Directory names from IGNORE_DIRS, falling back to defaults when unset or empty."""
     raw = (get_config_value("IGNORE_DIRS") or "").strip()
@@ -101,7 +120,7 @@ def cypher_path_not_under_ignore_dirs(path_var: str, ignore_dir_names: Optional[
 def file_path_has_ignore_dir_segment(file_path: Path, index_root: Path) -> bool:
     """
     True if any directory segment of file_path relative to index_root matches
-    IGNORE_DIRS (same logic as Tree-sitter indexing).
+    IGNORE_DIRS or is a Python environment (same logic as Tree-sitter indexing).
     """
     ignore_dirs_str = (get_config_value("IGNORE_DIRS") or "").strip()
     if not ignore_dirs_str:
@@ -110,8 +129,8 @@ def file_path_has_ignore_dir_segment(file_path: Path, index_root: Path) -> bool:
     if not ignore_dirs:
         return False
     try:
-        rel = file_path.resolve().relative_to(index_root.resolve())
-        parts = {p.lower() for p in rel.parent.parts}
-        return bool(parts.intersection(ignore_dirs))
+        file_path, index_root = file_path.resolve(), index_root.resolve()
+        parts = {p.lower() for p in file_path.relative_to(index_root).parent.parts}
+        return bool(parts.intersection(ignore_dirs)) or is_in_python_env(file_path, index_root)
     except ValueError:
         return False

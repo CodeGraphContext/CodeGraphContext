@@ -11,6 +11,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Di
 import { toast } from 'sonner';
 import GlassCard from './GlassCard';
 import SectionDivider from './SectionDivider';
+import { matchesBundleCategory, type BundleCategory } from '@/lib/bundle-categories';
 
 interface Bundle {
     name: string;
@@ -31,9 +32,11 @@ const BundleRegistrySection = () => {
     const [bundles, setBundles] = useState<Bundle[]>([]);
     const [loading, setLoading] = useState(true);
     const [searchQuery, setSearchQuery] = useState('');
-    const [selectedCategory, setSelectedCategory] = useState('all');
+    const [selectedCategory, setSelectedCategory] = useState<BundleCategory>('all');
     const [copiedBundleIndex, setCopiedBundleIndex] = useState<number | null>(null);
     const [downloadingUrls, setDownloadingUrls] = useState<Record<string, boolean>>({});
+    const [isUsingMockData, setIsUsingMockData] = useState(false);
+    const [loadError, setLoadError] = useState<string | null>(null);
 
     useEffect(() => {
         fetchBundles();
@@ -41,28 +44,40 @@ const BundleRegistrySection = () => {
 
     const fetchBundles = async () => {
         setLoading(true);
+        setLoadError(null);
+        setIsUsingMockData(false);
 
         try {
-            // First, try to fetch from Vercel API `/api/bundles`
-            try {
-                const response = await fetch('/api/bundles');
-                if (response.ok) {
-                    const data = await response.json();
-                    if (data.bundles && data.bundles.length > 0) {
-                        setBundles(data.bundles);
-                        setLoading(false);
-                        return;
-                    }
-                }
-            } catch (apiErr) {
-                console.warn('Local Vercel api/bundles endpoint unavailable, attempting direct fetch:', apiErr);
+            // Fetch live bundles from the Vercel API `/api/bundles`
+            const response = await fetch('/api/bundles');
+            if (!response.ok) {
+                throw new Error(`Registry API returned HTTP ${response.status}`);
+            }
+            const data = await response.json();
+            if (Array.isArray(data.bundles) && data.bundles.length > 0) {
+                setBundles(data.bundles);
+                return;
             }
 
-            // Fallback to local mock bundles if offline or rate-limited
-            setBundles(getMockBundles());
+            if (import.meta.env.DEV) {
+                setBundles(getMockBundles());
+                setIsUsingMockData(true);
+            } else {
+                setBundles([]);
+            }
         } catch (error) {
-            console.error('Error fetching bundles:', error);
-            setBundles(getMockBundles());
+            console.warn('Unable to load bundles from /api/bundles:', error);
+            if (import.meta.env.DEV) {
+                setBundles(getMockBundles());
+                setIsUsingMockData(true);
+            } else {
+                setBundles([]);
+                setLoadError(
+                    error instanceof Error
+                        ? error.message
+                        : 'Could not reach the bundle registry.'
+                );
+            }
         } finally {
             setLoading(false);
         }
@@ -119,7 +134,7 @@ const BundleRegistrySection = () => {
             category: 'Data Science',
             description: 'Fundamental package for scientific computing',
             stars: 25000,
-            source: 'trending'
+            source: 'web-upload'
         },
         {
             name: 'pandas',
@@ -132,7 +147,7 @@ const BundleRegistrySection = () => {
             category: 'Data Science',
             description: 'Data analysis and manipulation library',
             stars: 40000,
-            source: 'trending'
+            source: 'web-upload'
         },
         {
             name: 'fastapi',
@@ -171,15 +186,15 @@ const BundleRegistrySection = () => {
             category: 'Web Framework',
             description: 'Lightweight WSGI web application framework',
             stars: 65000,
-            source: 'community'
+            source: 'web-upload'
         }
     ];
 
 
 
-    const categories = [
+    const categories: { id: BundleCategory; label: string }[] = [
         { id: 'all', label: 'All' },
-        { id: 'trending', label: 'Trending Repos' },
+        { id: 'popular', label: 'Popular Repos' },
         { id: 'server-indexed', label: 'Server Indexed' },
         { id: 'community', label: 'Community' }
     ];
@@ -191,10 +206,7 @@ const BundleRegistrySection = () => {
                 (bundle.repo?.toLowerCase() || '').includes(searchQuery.toLowerCase()) ||
                 (bundle.description?.toLowerCase() || '').includes(searchQuery.toLowerCase());
 
-            const matchesCategory =
-                selectedCategory === 'all' || bundle.source === selectedCategory;
-
-            return matchesSearch && matchesCategory;
+            return matchesSearch && matchesBundleCategory(bundle, selectedCategory);
         })
         .sort((a, b) => {
             const timeA = a.generated_at ? new Date(a.generated_at).getTime() : 0;
@@ -314,12 +326,28 @@ const BundleRegistrySection = () => {
                     </div>
                 </div>
 
-                {import.meta.env.DEV && (
+                {isUsingMockData && (
                     <Alert className="mb-6 border-purple-500 bg-purple-50 dark:bg-purple-950/20">
                         <AlertDescription className="text-purple-800 dark:text-purple-200">
-                            <strong>Development Mode:</strong> Showing mock bundle data.
-                            Deploy to production to see real bundles from the Hugging Face registry.
+                            <strong>Development Mode:</strong> Showing sample mock bundle data.
+                            Production builds load live bundles from the Hugging Face registry.
                         </AlertDescription>
+                    </Alert>
+                )}
+
+                {loadError && !isUsingMockData && (
+                    <Alert className="mb-6 border-amber-500/60 bg-amber-950/30 text-amber-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                        <AlertDescription className="text-amber-200">
+                            <strong>Registry unavailable:</strong> {loadError}. Sample data is hidden in production so live availability is never misrepresented.
+                        </AlertDescription>
+                        <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={fetchBundles}
+                            className="shrink-0 border-amber-400/50 text-amber-100 hover:bg-amber-500/20"
+                        >
+                            Retry
+                        </Button>
                     </Alert>
                 )}
 
@@ -342,7 +370,7 @@ const BundleRegistrySection = () => {
                     </div>
 
                     {/* Category Tabs */}
-                    <Tabs value={selectedCategory} onValueChange={setSelectedCategory}>
+                    <Tabs value={selectedCategory} onValueChange={value => setSelectedCategory(value as BundleCategory)}>
                         <TabsList className="bg-white/5 p-1.5 rounded-full border border-white/10 gap-1 h-auto">
                             {categories.map(category => (
                                 <TabsTrigger 
@@ -369,9 +397,13 @@ const BundleRegistrySection = () => {
                 {!loading && filteredBundles.length === 0 && (
                     <div className="text-center py-20">
                         <Package className="h-16 w-16 mx-auto text-muted-foreground mb-4" />
-                        <p className="text-xl text-muted-foreground">No bundles found</p>
+                        <p className="text-xl text-muted-foreground">
+                            {loadError ? 'Live registry bundles are currently unavailable' : 'No bundles found'}
+                        </p>
                         <p className="text-sm text-muted-foreground mt-2">
-                            Try adjusting your search or filters
+                            {loadError
+                                ? 'Retry in a moment or index any public repository directly in the Graph Explorer.'
+                                : 'Try adjusting your search or filters'}
                         </p>
                     </div>
                 )}
@@ -389,7 +421,7 @@ const BundleRegistrySection = () => {
                         >
                             {filteredBundles.map((bundle, index) => (
                                 <motion.div 
-                                    key={`${bundle.name}-${bundle.version || index}`} 
+                                    key={bundle.bundle_name || `${bundle.name}-${bundle.version || index}`}
                                     className="h-full"
                                     initial={{ opacity: 0, y: 30 }}
                                     whileInView={{ opacity: 1, y: 0 }}
@@ -456,7 +488,7 @@ const BundleRegistrySection = () => {
                                             {/* Version Info */}
                                             <div className="flex gap-2 text-[10px]">
                                                 {bundle.version && (
-                                                    <Badge variant="secondary" className="bg-white/10 text-gray-300 hover:bg-purple-500/30 border-0">v{bundle.version}</Badge>
+                                                    <Badge variant="secondary" className="bg-white/10 text-gray-300 hover:bg-purple-500/30 border-0">v{bundle.version.replace(/^v(?=\d)/, '')}</Badge>
                                                 )}
                                                 <a href={`https://github.com/${bundle.repo}/commit/${bundle.commit}`}
                                                     target="_blank"

@@ -1,0 +1,4 @@
+/pr-reviewer    /index.html    200
+/pr-reviewer/*  /index.html    200
+/badges         /index.html    200
+/embed/*        /index.html    200

@@ -19,6 +19,7 @@ def isolated_provider_keys(monkeypatch):
         "API_ROUTE_API_KEY",
         "RUNCRATE_API_KEY",
         "WORLDROUTER_API_KEY",
+        "REQUESTY_API_KEY",
         "SIDEHOP_API_KEY",
         "SIDEHOP_API_BASE",
         "SIDEHOP_MODEL",
@@ -78,6 +79,7 @@ def test_sidehop_returns_completion_with_configured_connection(
         ("STANDARDCOMPUTE_API_KEY", "api.stdcmpt.com"),
         ("RUNCRATE_API_KEY", "api.runcrate.ai"),
         ("WORLDROUTER_API_KEY", "inference-api.worldrouter.ai"),
+        ("REQUESTY_API_KEY", "router.requesty.ai"),
     ],
 )
 def test_existing_providers_keep_priority_over_sidehop(monkeypatch, key, expected_host):

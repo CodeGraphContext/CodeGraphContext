@@ -82,7 +82,7 @@ def _seed_find_graph(db_path: Path, repo: Path) -> dict[str, Path]:
                     10,
                     "def process_auth(user_id: str): return 503",
                     "error 503 handler",
-                    ["route"],
+                    ['@route("/auth")'],
                     ["user_id"],
                     ["str"],
                 ),
@@ -92,7 +92,7 @@ def _seed_find_graph(db_path: Path, repo: Path) -> dict[str, Path]:
                     20,
                     "def helper_auth(user_id: int): pass",
                     "helper",
-                    ["route"],
+                    ["@route"],
                     ["user_id"],
                     ["int"],
                 ),
@@ -267,6 +267,16 @@ def test_find_decorator_scopes_by_file_and_path_style(kuzu_find_workspace, path_
     flat = _strip_table_wrap(res.output)
     assert "process_auth" in flat
     assert "helper_auth" not in flat
+
+
+@pytest.mark.parametrize("name", ["route", "@route"])
+def test_find_decorator_by_name_with_and_without_arguments(kuzu_find_workspace, name):
+    res = _invoke_kuzu(kuzu_find_workspace["db_path"], "find", "decorator", name)
+    assert res.exit_code == 0, res.output
+    assert "2 function(s) with decorator '@route'" in res.output
+    flat = _strip_table_wrap(res.output)
+    assert "process_auth" in flat
+    assert "helper_auth" in flat
 
 
 @pytest.mark.parametrize("path_style", ["relative", "dot_relative", "absolute"])

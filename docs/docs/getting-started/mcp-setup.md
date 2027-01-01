@@ -12,6 +12,26 @@ cgc mcp setup
 
 The wizard generates a reference `mcp.json` in the current directory and offers client configuration for its supported integrations. Review the generated command, environment, database choice, and destination. Client formats change independently of CGC; if the installed client does not recognize the generated entry, use its current vendor instructions below.
 
+The wizard adds CGC to the user-level file each client documents:
+
+| Client | File written by the wizard |
+| --- | --- |
+| VS Code (Copilot) | `~/.copilot/mcp-config.json`, or `$COPILOT_HOME/mcp-config.json` |
+| Cursor | `~/.cursor/mcp.json` |
+| Windsurf (Devin Desktop) | `~/.config/devin/mcp_config.json`; `%APPDATA%\devin\mcp_config.json` on Windows |
+| Zed | `~/.config/zed/settings.json`; `%APPDATA%\Zed\settings.json` on Windows |
+| Claude Code | `~/.claude.json` |
+| Gemini CLI | `~/.gemini/settings.json` |
+| Codex | `~/.codex/config.toml`, or `$CODEX_HOME/config.toml` |
+| Cline | `~/.cline/data/settings/cline_mcp_settings.json`, or `$CLINE_MCP_SETTINGS_PATH` |
+| Roo Code | `mcp_settings.json` in the extension's VS Code storage |
+| Kiro | `~/.kiro/settings/mcp.json` |
+| Antigravity | `~/.gemini/config/mcp_config.json` |
+
+If only an older Windsurf (`~/.codeium/windsurf/`) or Cline (VS Code storage) location exists, the wizard uses that one. Aider does not document MCP support, so the wizard writes nothing for it.
+
+Other settings in the file are kept, and the previous version is saved next to it with a `.cgc-backup` suffix. An existing CodeGraphContext entry is rewritten with only the keys that client accepts. Comments survive in Codex's TOML file; JSON files lose them, except in the backup. A file that cannot be edited safely is left untouched.
+
 The generated file can contain database credentials copied into its `env` object. Keep it out of source control when it contains private configuration. An embedded database does not require Neo4j credentials.
 
 ## Local launch configuration
@@ -53,6 +73,9 @@ The client normally starts and owns the process. Running another `cgc mcp start`
 | Cursor | Project `.cursor/mcp.json` or user `~/.cursor/mcp.json`; uses `mcpServers`. See [Cursor's MCP guide](https://cursor.com/guides/coding-agent-mcp). |
 | Claude Desktop | Open the app's developer MCP configuration and add the local server entry. Use the app's configuration destination and restart/reload it after editing. |
 | VS Code | Use **MCP: Add Server** and select a stdio command. Current Copilot and editor-managed configurations have different destinations and schemas; see the [configuration reference](https://code.visualstudio.com/docs/agents/reference/mcp-configuration). |
+| Codex | User `~/.codex/config.toml`; uses `[mcp_servers.<name>]` tables. `codex mcp add CodeGraphContext -- cgc mcp start` writes the same entry. See [Codex MCP](https://developers.openai.com/codex/mcp). |
+| Gemini CLI | User `~/.gemini/settings.json`; uses `mcpServers`. It refuses to start when an entry has unknown keys such as `disabled` or `alwaysAllow`. See [Gemini CLI MCP servers](https://geminicli.com/docs/tools/mcp-server). |
+| Antigravity | User `~/.gemini/config/mcp_config.json`; uses `mcpServers`. See [Antigravity MCP](https://antigravity.google/docs/mcp). |
 | OpenCode | Add a local server with `opencode mcp add CodeGraphContext -- cgc mcp start`. Current configuration uses `mcp.servers` and a command array; see [OpenCode MCP servers](https://opencode.ai/docs/mcp-servers). |
 | Other clients | Configure a local stdio server whose executable is `cgc` and arguments are `mcp`, `start`, using that client's schema. |
 

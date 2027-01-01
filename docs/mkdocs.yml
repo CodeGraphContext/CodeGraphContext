@@ -47,6 +47,7 @@ nav:
     - Interactive Visualization: guides/visualization.md
     - Datasource Indexing: guides/datasource-indexing.md
     - Developer Onboarding: guides/onboarding-codebase.md
+    - Repository Map: guides/repository-map.md
   - Reference:
     - CLI Reference: reference/cli.md
     - HTTP API Reference: reference/api.md

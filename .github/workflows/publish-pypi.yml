@@ -85,7 +85,8 @@ jobs:
           wheel="dist/codegraphcontext-$VERSION-py3-none-any.whl"
           unzip -p "$wheel" codegraphcontext/viz/dist/index.html | cmp - src/codegraphcontext/viz/dist/index.html
           python -m pip install "${wheel}[dev,parsing]"
-          (cd "$RUNNER_TEMP" && cgc version | grep -Fx "CodeGraphContext $VERSION" && codegraphcontext --help >/dev/null)
+          # The CLI prints its messages, the version included, to stderr
+          (cd "$RUNNER_TEMP" && cgc version 2>&1 | grep -Fx "CodeGraphContext $VERSION" && codegraphcontext --help >/dev/null)
       - name: Run unit and integration tests
         run: bash tests/run_tests.sh fast
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6

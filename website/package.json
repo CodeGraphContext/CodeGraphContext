@@ -7,6 +7,9 @@
     "dev": "vite",
     "build": "vite build",
     "build:dev": "vite build --mode development",
+    "test:api": "node --test tests/trigger-bundle.test.mjs tests/publish.test.mjs tests/bundle-categories.test.mjs",
+    "test:pr": "node --test tests/pr-*.test.mjs",
+    "test:site": "node --test tests/language-support.test.mjs tests/mcp-config.test.mjs tests/java-worker.test.mjs",
     "test:summary": "node --test tests/summary-engine.test.mjs",
     "lint": "eslint .",
     "preview": "vite preview"

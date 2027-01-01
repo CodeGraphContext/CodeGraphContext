@@ -1,0 +1,170 @@
+name: Index Popular Repositories
+
+# Keeps the bundles of the repositories in website/src/data/popular-repos.json at
+# their latest release. Repositories whose release has not changed are skipped.
+
+on:
+  schedule:
+    - cron: '17 3 * * 1' # Mondays, 03:17 UTC
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Build and check the bundles, but do not publish them'
+        type: boolean
+        default: true
+      only:
+        description: 'Index just this repository from the list (owner/name)'
+        type: string
+      force:
+        description: 'Also index repositories whose release has not changed'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: index-popular-repos
+
+env:
+  HF_REGISTRY_REPO: ${{ vars.HF_REGISTRY_REPO || 'codegraphcontext/registry' }}
+
+jobs:
+  plan:
+    if: github.repository == 'CodeGraphContext/CodeGraphContext'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      items: ${{ steps.plan.outputs.items }}
+      count: ${{ steps.plan.outputs.count }}
+    steps:
+      - name: Checkout CodeGraphContext
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Hugging Face client
+        run: python -m pip install huggingface_hub==1.33.0
+
+      - name: Find repositories with a new release
+        id: plan
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ONLY_REPO: ${{ inputs.only }}
+          FORCE: ${{ inputs.force }}
+        run: python scripts/popular_bundles.py plan
+
+  # Handles third-party code, so it gets no secrets. Publishing is a separate job.
+  build:
+    needs: plan
+    if: needs.plan.outputs.count > 0
+    name: ${{ matrix.owner }}/${{ matrix.repo }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      # One repository that fails must not stop the others
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.items) }}
+    env:
+      TARGET_REPO: ${{ matrix.repo }}
+      BUNDLE_NAME: ${{ matrix.bundle }}
+    steps:
+      - name: Stop if the release could not be looked up
+        if: ${{ !matrix.commit }}
+        run: |
+          echo "::error::The latest release could not be looked up; see the plan job"
+          exit 1
+
+      - name: Checkout CodeGraphContext
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install uv
+        run: curl -LsSf https://astral.sh/uv/install.sh | sh
+
+      - name: Install CodeGraphContext
+        run: |
+          uv pip install --system -e .
+          uv pip install --system tree-sitter tree-sitter-language-pack
+
+      # In its own folder so that a repository's name cannot replace our own folders
+      - name: Checkout target repository
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ matrix.owner }}/${{ matrix.repo }}
+          ref: ${{ matrix.commit }}
+          path: indexed-repo/${{ matrix.repo }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      # Runs from our own folder: cgc loads .env files from the working directory
+      - name: Index repository
+        run: timeout 60m cgc index "indexed-repo/$TARGET_REPO"
+
+      - name: Export to .cgc bundle
+        run: cgc bundle export "$BUNDLE_NAME" --repo "$PWD/indexed-repo/$TARGET_REPO"
+
+      - name: Check that the bundle is complete
+        run: python scripts/popular_bundles.py check "$BUNDLE_NAME" "indexed-repo/$TARGET_REPO"
+
+      - name: Upload bundle as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: popular-${{ matrix.owner }}-${{ matrix.repo }}
+          path: |
+            ${{ matrix.bundle }}
+            ${{ matrix.bundle }}.json
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [plan, build]
+    # Also when some of the builds failed. A manual run publishes only if asked to.
+    if: ${{ !cancelled() && needs.plan.outputs.count > 0 && !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Shared with every workflow that rewrites the registry manifest; see
+    # generate-bundle-on-demand.yml
+    concurrency:
+      group: hf-registry-manifest
+      queue: max
+    steps:
+      - name: Checkout CodeGraphContext
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Hugging Face client
+        run: python -m pip install huggingface_hub==1.33.0
+
+      - name: Download bundles
+        uses: actions/download-artifact@v4
+        with:
+          pattern: popular-*
+          path: bundles
+          merge-multiple: true
+
+      - name: Publish to Hugging Face Registry
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          ITEMS: ${{ needs.plan.outputs.items }}
+          BUNDLE_DIR: bundles
+        run: python scripts/popular_bundles.py publish

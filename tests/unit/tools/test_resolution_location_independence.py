@@ -151,7 +151,7 @@ PKG_CALLERS = {
 }
 
 
-def _resolve_pkg(root: Path, caller: str):
+def _resolve_pkg(root: Path, caller: str, scope_facts: bool = True):
     files = dict(PKG_FILES, **{"sessions.py": caller})
     for rel, text in files.items():
         path = root / rel
@@ -164,6 +164,8 @@ def _resolve_pkg(root: Path, caller: str):
     for f in paths:
         d = parser.parse(f, False)
         d["repo_path"] = str(root)
+        if not scope_facts:
+            d.pop("py_scopes")
         data.append(d)
     return sorted(
         (Path(r["called_file_path"]).resolve().relative_to(root.resolve()).as_posix(), r["resolution_tier"])
@@ -175,9 +177,11 @@ def _resolve_pkg(root: Path, caller: str):
 @pytest.mark.parametrize("variant", sorted(PKG_CALLERS))
 def test_package_root_keeps_its_own_name_in_the_match(tmp_path, variant):
     """Root = …/site-packages/mypkg: `import mypkg.adapters` resolves to mypkg/adapters.py
-    (tier 7), not to the first `send` candidate (aaa/wrong.py, tier 8)."""
+    by following the import (tier 6) — by the path heuristic (tier 7) in a parse without
+    scope facts — not to the first `send` candidate (aaa/wrong.py, tier 8)."""
     root = tmp_path / "site-packages" / "mypkg"
-    assert _resolve_pkg(root, PKG_CALLERS[variant]) == [("adapters.py", 7)]
+    assert _resolve_pkg(root, PKG_CALLERS[variant]) == [("adapters.py", 6)]
+    assert _resolve_pkg(root, PKG_CALLERS[variant], scope_facts=False) == [("adapters.py", 7)]
 
 
 @pytest.mark.parametrize("variant", sorted(PKG_CALLERS))
@@ -185,4 +189,4 @@ def test_package_root_placement_invariance(tmp_path, variant):
     """The package-root answer does not depend on where the package dir lives."""
     a = _resolve_pkg(tmp_path / "x" / "site-packages" / "mypkg", PKG_CALLERS[variant])
     b = _resolve_pkg(tmp_path / "copy_mypkgq1" / "mypkg", PKG_CALLERS[variant])
-    assert a == b == [("adapters.py", 7)]
+    assert a == b == [("adapters.py", 6)]

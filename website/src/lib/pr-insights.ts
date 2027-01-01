@@ -229,7 +229,7 @@ export function computePRInsights(data: PRGraphData): PRInsights {
     recommendations.push("Audit all callers affected by API signature changes.");
   }
   if (recommendations.length === 0) {
-    recommendations.push("Low blast radius — standard review should suffice.");
+    recommendations.push("Check the changes and their tests against the intended behavior.");
   }
 
   const summary =
@@ -239,7 +239,7 @@ export function computePRInsights(data: PRGraphData): PRInsights {
 
   const reviewVerdict =
     riskLevel === "low"
-      ? "Safe to fast-track — localized change with limited downstream impact."
+      ? "Few impact signals in this graph. Verify the diff and tests before merging."
       : riskLevel === "medium"
         ? "Standard review — check call paths and tests touching changed symbols."
         : "Deep review required — wide blast radius or high-risk flags detected.";

@@ -14,24 +14,17 @@ from ...core.cgcignore import build_ignore_spec
 from ...core.jobs import JobManager, JobStatus
 from ...utils.debug_log import debug_log, error_logger, info_logger, warning_logger
 from ...utils.path_ignore import IndexPathFilter, file_path_has_ignore_dir_segment
+from ..scip_indexer import name_from_symbol
 from .constants import DEFAULT_IGNORE_PATTERNS
-from .persistence.writer import GraphWriter
+from .persistence.writer import GraphWriter, file_write_batches
 from .pre_scan import pre_scan_for_imports
 from .operation import IndexingOperation
 from .phase_timings import PhaseTimings, recording
 from .pipeline import index_timing_fields, publish_index_summary
 from .resolution.calls import build_function_call_groups
 from .resolution.inheritance import build_inheritance_and_csharp_files
-
-
-def name_from_symbol(symbol: str) -> str:
-    import re
-
-    s = symbol.rstrip(".#")
-    s = re.sub(r"\(\)\.?$", "", s)
-    parts = re.split(r"[/#]", s)
-    last = parts[-1] if parts else symbol
-    return last or symbol
+from .resolution.scip_calls import attach_call_text, drop_answered_calls
+from .resolution.scip_definitions import add_parsed_definitions, follow_parsed_definitions
 
 
 async def run_scip_index_async(
@@ -201,6 +194,7 @@ def _run_scip_phases(
         post_parse_start = time.perf_counter()
         with timings.phase("write_nodes"):
             processed = 0
+            parsed: list = []
             for abs_path_str, file_data in files_data.items():
                 check_cancelled()
                 file_path = Path(abs_path_str)
@@ -262,17 +256,39 @@ def _run_scip_phases(
                             file_data["imports"] = ts_data.get("imports", [])
                             # `from m import *` has no import record, only this field.
                             file_data["py_star_imports"] = ts_data.get("py_star_imports", [])
+                            # What the typed call resolvers read.
+                            for key in ("py_scopes", "java_scopes", "js_scopes", "package_name"):
+                                if key in ts_data:
+                                    file_data[key] = ts_data[key]
                             file_data["variables"] = ts_data.get("variables", [])
                             # JS/TS: names the file binds at module level, which the
                             # call resolver needs to tell runtime globals apart (#1940)
                             if "module_scope_names" in ts_data:
                                 file_data["module_scope_names"] = ts_data["module_scope_names"]
+                            if "commonjs_exports" in ts_data:
+                                file_data["commonjs_exports"] = ts_data["commonjs_exports"]
                             if ts_data.get("function_calls"):
                                 file_data["function_calls"] = ts_data["function_calls"]
+                            add_parsed_definitions(file_data, ts_data)
                     except Exception as e:
                         check_cancelled(e)
                         debug_log(f"Tree-sitter supplement failed for {abs_path_str}: {e}")
 
+                parsed.append(file_data)
+                processed += 1
+                if job_id:
+                    job_manager.update_job(job_id, processed_files=processed)
+
+            unwritten: list = []
+            for batch in file_write_batches(parsed):
+                check_cancelled()
+                try:
+                    writer.add_files_to_graph(batch, repo_name, imports_map)
+                except Exception as e:
+                    check_cancelled(e)
+                    warning_logger(f"Writing {len(batch)} files together failed, writing them one by one: {e}")
+                    unwritten.extend(batch)
+            for file_data in unwritten:
                 try:
                     check_cancelled()
                     writer.add_file_to_graph(file_data, repo_name, imports_map)
@@ -282,19 +298,13 @@ def _run_scip_phases(
                     # still be accounted for — otherwise the graph stays short of
                     # the discovery census and `cgc index` reports "only N of M
                     # files indexed. Continuing." on every run, forever (#1673).
-                    warning_logger(f"SCIP file write failed for {abs_path_str}: {e}; recording minimal node")
+                    warning_logger(f"SCIP file write failed for {file_data['path']}: {e}; recording minimal node")
                     try:
                         check_cancelled()
-                        writer.add_minimal_file_node(Path(abs_path_str), index_root, is_dependency)
+                        writer.add_minimal_file_node(Path(file_data["path"]), index_root, is_dependency)
                     except Exception as e2:
                         check_cancelled(e2)
-                        debug_log(f"Minimal node fallback also failed for {abs_path_str}: {e2}")
-
-                processed += 1
-                if job_id:
-                    job_manager.update_job(job_id, processed_files=processed)
-                if processed % 50 == 0:
-                    check_cancelled()
+                        debug_log(f"Minimal node fallback also failed for {file_data['path']}: {e2}")
 
         # ── Supplementary pass: Tree-sitter-only for files SCIP missed ───
         # Some SCIP indexers (e.g. scip-php with Composer classmap) only
@@ -426,16 +436,19 @@ def _run_scip_phases(
         with timings.phase("calls_resolve"):
             resolved_calls = build_function_call_groups(all_file_data, imports_map, None)
         check_cancelled()
+        # SCIP first: only what it really wrote may replace a Tree-sitter guess.
+        with timings.phase("scip_calls"):
+            follow_parsed_definitions(files_data)
+            attach_call_text(files_data)
+            scip_calls = writer.write_scip_call_edges(files_data, name_from_symbol) or {}
+            resolved_calls = drop_answered_calls(resolved_calls, files_data, scip_calls)
+        check_cancelled()
         with timings.phase("calls_write"):
             writer.write_function_call_groups(*resolved_calls)
         info_logger(
             "[CALLS] Tree-sitter call resolution complete in "
             f"{timings.seconds('calls_resolve', 'calls_write'):.1f}s"
         )
-
-        check_cancelled()
-        with timings.phase("scip_calls"):
-            writer.write_scip_call_edges(files_data, name_from_symbol)
 
         # CLI-facing summary — the SCIP path never populated one, so
         # `cgc index` finished silently with no file/function/class report
@@ -455,7 +468,7 @@ def _run_scip_phases(
                     if fn.get("name") != "<module>"
                 ),
                 "class_nodes": sum(len(fd.get("classes", [])) for fd in all_file_data),
-                "call_edges": sum(len(g) for g in resolved_calls),
+                "call_edges": sum(len(g) for g in resolved_calls) + sum(len(c) for c in scip_calls.values()),
                 **index_timing_fields(timings, timings.elapsed(), post_parse_seconds),
                 "failed_files": 0,
                 "minimal_file_nodes": minimal_nodes,

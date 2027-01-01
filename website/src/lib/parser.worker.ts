@@ -1,4 +1,7 @@
 import { Parser, Language, Query } from "web-tree-sitter";
+import { PRLinker } from "./pr-linker";
+import { collectJavaScopes, type JavaScopes } from "./java-scopes";
+import { JavaTargets } from "./java-targets";
 // Leverage Vite's asset pipeline to guarantee we receive the exact .wasm file that matches our NPM package version
 import treeSitterWasmUrl from "web-tree-sitter/tree-sitter.wasm?url";
 
@@ -61,9 +64,9 @@ async function getLanguageForFile(path: string) {
   let wasmName = '';
   switch (ext) {
     case 'py': wasmName = 'tree-sitter-python.wasm'; break;
-    case 'js':
+    case 'cjs': case 'mjs': case 'js':
     case 'jsx': wasmName = 'tree-sitter-javascript.wasm'; break;
-    case 'ts': wasmName = 'tree-sitter-typescript.wasm'; break;
+    case 'cts': case 'mts': case 'ts': wasmName = 'tree-sitter-typescript.wasm'; break;
     case 'tsx': wasmName = 'tree-sitter-tsx.wasm'; break;
     case 'java': wasmName = 'tree-sitter-java.wasm'; break;
     case 'c':
@@ -172,6 +175,7 @@ const QUERIES: Record<string, LangQueries> = {
   javascript: {
     definitions: `
       (function_declaration   name: (identifier) @def.name) @def.node
+      (pair value: (function_expression name: (identifier) @def.name) @def.node)
       (class_declaration      name: (identifier) @def.name) @def.node
       (method_definition      name: (property_identifier) @def.name) @def.node
       (lexical_declaration
@@ -200,6 +204,7 @@ const QUERIES: Record<string, LangQueries> = {
   typescript: {
     definitions: `
       (function_declaration   name: (identifier) @def.name) @def.node
+      (pair value: (function_expression name: (identifier) @def.name) @def.node)
       (class_declaration      name: (type_identifier) @def.name) @def.node
       (method_definition      name: (property_identifier) @def.name) @def.node
       (interface_declaration  name: (type_identifier) @def.name) @def.node
@@ -280,7 +285,7 @@ const QUERIES: Record<string, LangQueries> = {
     definitions: `
       (function_definition declarator:
         (function_declarator declarator:
-          [(identifier)(qualified_identifier)] @def.name)) @def.node
+          [(identifier)(field_identifier)(qualified_identifier)] @def.name)) @def.node
       (class_specifier  name: (type_identifier) @def.name) @def.node
       (struct_specifier name: (type_identifier) @def.name) @def.node
       (enum_specifier   name: (type_identifier) @def.name) @def.node
@@ -447,8 +452,11 @@ const QUERIES: Record<string, LangQueries> = {
     `,
     calls: `
       (invocation_expression function: (identifier) @call.name)
+      (invocation_expression function: (generic_name (identifier) @call.name))
       (invocation_expression
         function: (member_access_expression name: (identifier) @call.name))
+      (invocation_expression
+        function: (member_access_expression name: (generic_name (identifier) @call.name)))
       (object_creation_expression type: (identifier) @call.name)
     `,
     inherits: `
@@ -492,8 +500,8 @@ function getLanguageQueryKey(path: string): string | null {
   const ext = path.match(/\.([a-zA-Z0-9]+)$/)?.[1]?.toLowerCase();
   switch (ext) {
     case 'py': return 'python';
-    case 'js': case 'jsx': return 'javascript';
-    case 'ts': case 'tsx': return 'typescript';
+    case 'cjs': case 'mjs': case 'js': case 'jsx': return 'javascript';
+    case 'cts': case 'mts': case 'ts': case 'tsx': return 'typescript';
     case 'java': return 'java';
     case 'c': case 'h': return 'c';
     case 'cpp': case 'hpp': case 'cc': return 'cpp';
@@ -560,7 +568,7 @@ function getPythonDocstring(node: any): string | null {
 
 function valForLabel(label: string): number {
   switch (label) {
-    case 'Class': case 'Interface': case 'Trait': case 'Struct': return 8;
+    case 'Class': case 'Interface': case 'Trait': case 'Struct': case 'Record': return 8;
     case 'Enum': return 7;
     case 'Module': return 9;
     case 'Variable': return 4;
@@ -572,7 +580,9 @@ function valForLabel(label: string): number {
 const compiledQueryCache = new Map<string, Record<string, Query | null>>();
 
 function getCompiledQueries(lang: any, queryKey: string): Record<string, Query | null> {
-  if (compiledQueryCache.has(queryKey)) return compiledQueryCache.get(queryKey)!;
+  // TS and TSX use the same query text but different grammar instances.
+  const cacheKey = queryKey === 'typescript' && lang === wasmLanguageCache.get('tree-sitter-tsx.wasm') ? 'tsx' : queryKey;
+  if (compiledQueryCache.has(cacheKey)) return compiledQueryCache.get(cacheKey)!;
   const spec = QUERIES[queryKey];
   const compiled: Record<string, Query | null> = {};
   for (const [k, src] of Object.entries(spec)) {
@@ -584,7 +594,7 @@ function getCompiledQueries(lang: any, queryKey: string): Record<string, Query |
       compiled[k] = null;
     }
   }
-  compiledQueryCache.set(queryKey, compiled);
+  compiledQueryCache.set(cacheKey, compiled);
   return compiled;
 }
 
@@ -603,10 +613,14 @@ const filePathToNodeId = new Map<string, number>();
 const folderNodes = new Map<string, number>(); // relative folder path → node id
 const fileCalls = new Map<number, Set<string>>();
 const inheritances = new Map<number, string[]>();
+// Java is linked by type, from what its files declare, and not by name.
+const javaFiles = new Map<string, JavaScopes>();
+const javaTargets = new JavaTargets();
 let nodeIdSequence = 1;
 let repoId = -1;
 let repoRootPrefix = ''; // common path prefix stripped before building folder hierarchy
-let indexOptions: { indexVariables?: boolean } = { indexVariables: true };
+const prGraph = new PRLinker();
+let indexOptions: { prAnalysis?: boolean; indexVariables?: boolean; maxNodes?: number; maxEdges?: number; typePaths?: Record<string, string>; typePathExclusions?: string[] } = { indexVariables: true };
 const MAX_PARSEABLE_FILE_CHARS = 1_000_000;
 const MAX_PARSEABLE_MINIFIED_FILE_CHARS = 200_000;
 
@@ -724,6 +738,8 @@ const addNode = (name: string, type: string, file: string, val: number, extraPro
   }
   const id = nodeIdSequence++;
   nodes.push({ id, name, type, file, val, ...extraProps });
+  // A name alone must not link another language to a Java declaration.
+  if (/\.java$/i.test(file)) return id;
   const symbolKey = `${type}:${name}`;
   if (!nodeSymbolIndex.has(symbolKey)) nodeSymbolIndex.set(symbolKey, []);
   nodeSymbolIndex.get(symbolKey)!.push(id);
@@ -747,8 +763,56 @@ function resolveSymbol(key: string, callerFile?: string): number | undefined {
   return candidates[0];
 }
 
+/** Add the types, methods and constructors of a Java file. Anonymous classes get no node. */
+function addJavaFile(path: string, fileId: number, scopes: JavaScopes) {
+  const define = (name: string, label: string, line: number) => {
+    const id = addNode(name, label, path, valForLabel(label), { line_number: line });
+    if (id === -1) return undefined;
+    links.push({ source: fileId, target: id, type: 'CONTAINS' });
+    return id;
+  };
+  for (const type of scopes.types) {
+    if (type.name) type.nodeId = define(type.name, type.label, type.line);
+  }
+  for (const method of scopes.functions) method.nodeId = define(method.name, 'Function', method.line);
+  javaFiles.set(path, scopes);
+  javaTargets.addFile(path, scopes);
+}
+
+/** Link Java calls and supertypes. Returns the number of CALLS links, at most `maxCalls`. */
+function linkJava(maxCalls: number): number {
+  const exact = new Map<string, [number, number]>();
+  const possible = new Map<string, [number, number]>();
+  for (const [path, scopes] of javaFiles) {
+    for (const [key, call] of scopes.calls) {
+      const source = call.caller?.nodeId ?? filePathToNodeId.get(path)!;
+      const targets = javaTargets.targets(path, key);
+      if (targets.exact?.nodeId) exact.set(`${source}:${targets.exact.nodeId}`, [source, targets.exact.nodeId]);
+      for (const { nodeId } of targets.possible) {
+        if (nodeId) possible.set(`${source}:${nodeId}`, [source, nodeId]);
+      }
+    }
+    for (const type of scopes.types) {
+      if (!type.nodeId) continue;
+      for (const base of javaTargets.bases(path, type)) {
+        if (base.nodeId) links.push({ source: type.nodeId, target: base.nodeId, type: 'INHERITS' });
+      }
+    }
+  }
+  // Certain links first, so that a limit drops the possible ones.
+  const calls = [...new Map([...exact, ...possible]).values()].slice(0, Math.max(maxCalls, 0));
+  for (const [source, target] of calls) links.push({ source, target, type: 'CALLS' });
+  if (calls.length === maxCalls) console.warn(`[Diagnostic] [Warning] Reached the limit of call relationships in Java.`);
+  return calls.length;
+}
+
 async function processNextBatch() {
   if (pendingFileQueue.length === 0) {
+    if (indexOptions.prAnalysis) {
+      self.postMessage({ type: 'PROGRESS', payload: { msg: "Linking function calls…", percent: 95 } });
+      self.postMessage({ type: 'DONE', payload: prGraph.finish(indexOptions.maxEdges ?? 50000) });
+      return;
+    }
     // Cross-linking phase
     console.log(`[Diagnostic] ==========================================`);
     console.log(`[Diagnostic] ENTERING HIGH-FIDELITY SEMANTIC LINKING PHASE`);
@@ -789,6 +853,8 @@ async function processNextBatch() {
       }
     }
     
+    callsAdded += linkJava(MAX_CALL_EDGES - callsAdded);
+
     let inheritsAdded = 0;
     for (const [classId, bases] of inheritances.entries()) {
       const classFile = nodes[classId - 1]?.file;
@@ -841,7 +907,7 @@ async function processNextBatch() {
       });
     }
 
-    const isPathIgnored = f.path.split(/[\/\\]/).some(part => IGNORED_DIRS.has(part));
+    const isPathIgnored = !indexOptions.prAnalysis && f.path.split(/[\/\\]/).some(part => IGNORED_DIRS.has(part));
 
     const isLikelyMinified = /\.min\.[cm]?[jt]sx?$/.test(f.path) || /(^|[\/\\])(vendor|lib)[\/\\]/.test(f.path);
     const maxFileChars = isLikelyMinified ? MAX_PARSEABLE_MINIFIED_FILE_CHARS : MAX_PARSEABLE_FILE_CHARS;
@@ -859,6 +925,33 @@ async function processNextBatch() {
       await new Promise(r => setTimeout(r, 0));
     }
 
+    if (indexOptions.prAnalysis) {
+      // .h is shared by C and C++. Select the grammar before parsing, while
+      // keeping the original path for diffs, includes and GitHub links.
+      const cppHeader = /\.h$/i.test(f.path) &&
+        /^[ \t]*(?:template\s*<|(?:inline\s+)?namespace\b|class\s+\w+|using\s+\w+\s*=|std::)/m.test(f.content);
+      const grammarPath = cppHeader ? f.path + "pp" : f.path;
+      const language = await getLanguageForFile(grammarPath);
+      const key = getLanguageQueryKey(grammarPath);
+      if (!language || !key) continue;
+      const { definitions, calls } = getCompiledQueries(language, key);
+      if (!definitions || !calls) continue;
+      let tree;
+      try {
+        parser.setLanguage(language);
+        tree = parser.parse(f.content);
+        if (tree) {
+          const nested = indexOptions.typePathExclusions?.some(dir => f.path.startsWith(dir.endsWith("/") ? dir : dir + "/"));
+          prGraph.addFile(f.path, tree.rootNode, key, definitions, calls, indexOptions.maxNodes ?? 100000,
+            nested ? undefined : indexOptions.typePaths);
+        }
+      } catch {
+        prGraph.truncated = true;
+      } finally {
+        tree?.delete();
+      }
+      continue;
+    }
     const fileName = f.path.split(/[\/\\]/).pop() || f.path;
     const fileId = addNode(fileName, 'File', f.path, 10);
     if (fileId === -1) {
@@ -888,7 +981,9 @@ async function processNextBatch() {
       const queries = getCompiledQueries(lang, queryKey);
 
       // 1. DEFINITIONS
-      if (queries.definitions) {
+      if (queryKey === 'java') {
+        addJavaFile(f.path, fileId, collectJavaScopes(root));
+      } else if (queries.definitions) {
         const defCaptures = queries.definitions.captures(root);
         const nodeToName = new Map<number, string>();
         const nodeToMeta = new Map<number, any>();
@@ -973,6 +1068,8 @@ async function processNextBatch() {
           }
         }
       }
+
+      if (queryKey === 'java') continue; // linked by type once every file is parsed
 
       // 3. CALLS
       if (queries.calls) {

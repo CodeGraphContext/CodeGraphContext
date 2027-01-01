@@ -29,6 +29,7 @@ from __future__ import annotations
 import ast
 import os
 import posixpath
+import re
 from collections import defaultdict
 from dataclasses import dataclass, replace
 from functools import lru_cache
@@ -37,6 +38,10 @@ from typing import Any, Dict, FrozenSet, Iterable, List, Mapping, Optional, Sequ
 
 
 # ── paths ────────────────────────────────────────────────────────────────────
+
+#: ``@overload``: a signature of the function defined after it.
+_OVERLOAD = re.compile(r"@(?:\w+\.)*overload$")
+
 
 @lru_cache(maxsize=None)
 def _resolved_posix(path: str) -> str:
@@ -515,7 +520,8 @@ class PythonImportTargets:
             for item in fd.get(key) or ():
                 name = item.get("name")
                 if (not name or item.get("context") or item.get("class_context")
-                        or item.get("is_synthetic") or name == "<module>"):
+                        or item.get("is_synthetic") or name == "<module>"
+                        or any(_OVERLOAD.match(d) for d in item.get("decorators") or ())):
                     continue
                 line = item.get("line_number")
                 defs.setdefault(name, []).append((label, line if isinstance(line, int) else None))
@@ -569,6 +575,12 @@ class PythonImportTargets:
             return External(display)
         # bindings that disagree (try / except ImportError): the one that runs decides
         return Unresolved(display, may_export=True)
+
+    def resolve_binding(self, importer: str, module: str, imported: Optional[str],
+                        parts: Sequence[str] = ()) -> Any:
+        """The target of ``name.<parts>`` where the file *importer* binds ``name`` by
+        ``from module import imported``, or by ``import module`` (*imported* None)."""
+        return self._binding_target(importer, module, imported, [imported or module, *parts], 0)
 
     def resolve_unbound(self, file_data: Dict[str, Any], name: str) -> Any:
         """A name no import binds: what the file's ``*`` imports supply, else UNBOUND (a

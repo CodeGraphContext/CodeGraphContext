@@ -95,8 +95,9 @@ async def test_scip_pipeline_respects_root_directory_cgcignore_pattern(tmp_path:
         )
 
     indexed_paths = [
-        call.args[0]["path"]
-        for call in writer.add_file_to_graph.call_args_list
+        data["path"]
+        for call in writer.add_files_to_graph.call_args_list
+        for data in call.args[0]
     ]
     assert str(tracked_file.resolve()) in indexed_paths
     assert str(ignored_file.resolve()) not in indexed_paths
@@ -160,8 +161,9 @@ async def test_scip_pipeline_skips_documents_outside_project_root(tmp_path: Path
         )
 
     indexed_paths = [
-        call.args[0]["path"]
-        for call in writer.add_file_to_graph.call_args_list
+        data["path"]
+        for call in writer.add_files_to_graph.call_args_list
+        for data in call.args[0]
     ]
     assert str(tracked_file.resolve()) in indexed_paths
     assert str(out_of_root_file.resolve()) not in indexed_paths
@@ -215,8 +217,9 @@ async def test_scip_pipeline_skips_out_of_root_documents_without_ignore_spec(tmp
         )
 
     indexed_paths = [
-        call.args[0]["path"]
-        for call in writer.add_file_to_graph.call_args_list
+        data["path"]
+        for call in writer.add_files_to_graph.call_args_list
+        for data in call.args[0]
     ]
     assert str(tracked_file.resolve()) in indexed_paths
     assert str(out_of_root_file.resolve()) not in indexed_paths

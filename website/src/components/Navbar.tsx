@@ -81,6 +81,14 @@ const Navbar: React.FC = () => {
     return () => window.removeEventListener("scroll", updateProgress);
   }, []);
 
+  if (
+    location.pathname === "/pr-reviewer" ||
+    location.pathname.startsWith("/pr-reviewer/") ||
+    location.pathname.startsWith("/embed/")
+  ) {
+    return null;
+  }
+
   return (
     <nav className="fixed top-0 left-0 z-50 w-full select-none bg-black border-b border-white/10">
       {/* Scroll Progress Indicator */}
@@ -137,6 +145,9 @@ const Navbar: React.FC = () => {
         <div className="flex items-center gap-2 md:gap-4 shrink-0">
           {isLandingPage ? (
             <>
+              <Link to="/pr-reviewer" className="hidden md:block text-sm font-semibold text-violet-300 hover:text-white">
+                PR Reviewer
+              </Link>
               <a
                 href="https://github.com/CodeGraphContext/CodeGraphContext"
                 target="_blank"
@@ -182,6 +193,7 @@ const Navbar: React.FC = () => {
       {isOpen && isLandingPage && (
         <div className="lg:hidden w-full border-b border-white/10 bg-black absolute top-[100%] left-0">
           <ul className="flex flex-col text-[10px] font-bold uppercase tracking-widest text-gray-400 p-4 divide-y divide-white/10">
+            <li><Link to="/pr-reviewer" className="block py-4 text-violet-300" onClick={() => setIsOpen(false)}>PR Reviewer</Link></li>
             {NAVIGATION_LINKS.map((link) => (
               <li key={link.label}>
                 <a

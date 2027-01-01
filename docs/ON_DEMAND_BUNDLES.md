@@ -212,6 +212,16 @@ GET /api/bundle-status?repo=owner/repo
 - [ ] Automatic cleanup of old bundles
 - [ ] Bundle analytics and popularity tracking
 
+## Weekly Indexing of Popular Repositories
+
+`.github/workflows/index-popular-repos.yml` runs every Monday. For each repository in `website/src/data/popular-repos.json` it finds the latest release (or the highest version tag), indexes it unless that commit is already published, and refuses bundles that look incomplete. The website's Popular tab reads the same file.
+
+- **Add a repository:** add `{"repo": "owner/name"}` to the list. Set `"weekly": false` for one that is too large to index, and list earlier names under `"formerly"` after a rename.
+- **Try it without publishing:** start the workflow by hand from the Actions tab. `dry_run` is on by default, and `only` limits the run to one repository. The bundles are attached to the run.
+- **Index everything again**, for example after a parser improvement: start it with `force` on and `dry_run` off.
+
+A repository that fails has a failed job of its own and keeps its previous bundle; the others are still published. Publishing needs the `HF_TOKEN` secret.
+
 ## Security Notes
 
 - Never commit `.env` file with real tokens

@@ -68,6 +68,7 @@ from codegraphcontext.utils.debug_log import warning_logger
 from codegraphcontext.utils.tree_sitter_manager import execute_query
 from .typescript import TypescriptTreeSitterParser
 from .js_module_scope import module_scope_names
+from .js_scopes import collect_scopes
 
 class TypescriptJSXTreeSitterParser(TypescriptTreeSitterParser):
     """
@@ -110,6 +111,7 @@ class TypescriptJSXTreeSitterParser(TypescriptTreeSitterParser):
             "imports": imports,
             "function_calls": function_calls,
             "module_scope_names": module_scope_names(root_node),
+            "js_scopes": collect_scopes(root_node),
             "components": components,
             "is_dependency": is_dependency,
             "lang": self.language_name,

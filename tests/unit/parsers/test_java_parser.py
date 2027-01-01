@@ -530,3 +530,22 @@ class TestSpringDataRepoDetection:
             assert r.get("method_name"), f"method_name missing on {r}"
             assert r.get("method_path"), f"method_path missing on {r}"
             assert r.get("entity_class"), f"entity_class missing on {r}"
+
+
+@pytest.mark.parametrize(("annotation", "expected"), [
+    ('@Bean(initMethod = "start")', "provide"),
+    ('@Bean(destroyMethod = "stop", name = "custom")', "custom"),
+    ('@Bean(value = {"primary", "alias"})', "primary"),
+    ('@Bean("explicit")', "explicit"),
+    ('@org.springframework.context.annotation.Bean', "provide"),
+])
+def test_bean_names_ignore_lifecycle_methods(tmp_path, parser, annotation, expected):
+    source = tmp_path / "Config.java"
+    source.write_text(f"""@Configuration
+class Config {{
+    {annotation}
+    Payment provide() {{ return new Payment(); }}
+}}
+""")
+    provisions = parser.parse(source)["spring_bean_provisions"]
+    assert [p["bean_name"] for p in provisions] == [expected]

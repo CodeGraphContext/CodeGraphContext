@@ -322,7 +322,7 @@ codegraphcontext find pattern "Auth" --viz
     設定が正常に完了すると、`codegraphcontext mcp setup` は必要な設定ファイルを生成・配置します。
     *   現在のディレクトリに参照用の `mcp.json` ファイルを作成します。
     *   データベース認証情報を `~/.codegraphcontext/.env` に安全に保存します。
-    *   選択した IDE / CLI の設定ファイル（例: `.claude.json` や VS Code の `settings.json`）を更新します。
+    *   選択した IDE / CLI の設定ファイル（例: `~/.claude.json` や Cursor の `~/.cursor/mcp.json`）を更新します。
 
 2.  **起動:** MCP サーバーを起動します。
     ```bash
@@ -357,7 +357,7 @@ codegraphcontext find pattern "Auth" --viz
 
 `codegraphcontext mcp setup` コマンドは IDE / CLI の自動設定を試みます。自動セットアップを使わない場合や、対応していないツールを使う場合は、手動で設定できます。
 
-クライアントの設定ファイル（VS Code の `settings.json` や `.claude.json` など）に、次のサーバー設定を追加してください。
+クライアントの設定ファイル（Cursor の `~/.cursor/mcp.json` や `~/.claude.json` など）に、次のサーバー設定を追加してください。
 
 ```json
 {
@@ -372,9 +372,7 @@ codegraphcontext find pattern "Auth" --viz
         "NEO4J_URI": "YOUR_NEO4J_URI",
         "NEO4J_USERNAME": "YOUR_NEO4J_USERNAME",
         "NEO4J_PASSWORD": "YOUR_NEO4J_PASSWORD"
-      },
-      "disabled": false,
-      "alwaysAllow": []
+      }
     }
   }
 }
@@ -398,9 +396,7 @@ codegraphcontext find pattern "Auth" --viz
         "NEO4J_URI": "YOUR_NEO4J_URI",
         "NEO4J_USERNAME": "YOUR_NEO4J_USERNAME",
         "NEO4J_PASSWORD": "YOUR_NEO4J_PASSWORD"
-      },
-      "disabled": false,
-      "alwaysAllow": []
+      }
     }
   }
 }

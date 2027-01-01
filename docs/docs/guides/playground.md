@@ -11,9 +11,9 @@ The [website](https://cgc.codes/) and [graph explorer](https://cgc.codes/explore
 | CGC bundle | Reads a precomputed graph | Displays graph data already extracted by its producer; inspect the source commit, package version, and bundle metadata. |
 | Local Python viewer | `cgc visualize` process | Queries the locally configured CGC backend and serves the packaged viewer. |
 
-The browser worker includes grammars for Python, JavaScript/JSX, TypeScript, TSX, C/C++, C#, Java, Go, Rust, Ruby, PHP, Swift, Kotlin, Dart, and Perl. Intake filters differ between upload and repository paths, so a worker grammar alone does not guarantee that every input route accepts that extension. The Python engine's broader [language registry](../contributing_languages.md#supported-languages-and-formats) also includes other languages and formats.
+The browser worker includes grammars for Python, JavaScript/JSX, TypeScript, TSX, C/C++, C#, Java, Go, Rust, Ruby, PHP, Swift, Kotlin, Dart, and Perl. Folder, ZIP and repository intake accept the same extensions. Perl has a grammar but is not accepted yet. The Python engine's broader [language registry](../contributing_languages.md#supported-languages-and-formats) also includes other languages and formats.
 
-Browser extraction uses syntax and its own reference heuristics. It does not promise the same node/edge coverage as Python indexing or compiler-backed SCIP. Use a server-generated or locally exported bundle when inspecting Python-engine output in the browser.
+Java calls are matched by declared types, with the same rules as the Python engine's default mode. Other languages use syntax and the browser's own reference heuristics, which match calls by name. It does not promise the same node/edge coverage as Python indexing or compiler-backed SCIP. Use a server-generated or locally exported bundle when inspecting Python-engine output in the browser.
 
 ## Registry and hosted requests
 
@@ -25,7 +25,7 @@ Server generation depends on network access, repository eligibility, service con
 
 The viewer offers graph layouts, node details, search, filtering, and exports. Node and relationship coverage reflects the selected input path. Graph size and layout affect browser resource use.
 
-Heuristic summaries run locally. Optional **BYOK Settings** select Gemini, Mistral, or Anthropic for AI summaries and save the chosen configuration/key in this browser's local storage. AI requests send selected graph context to that provider. This is separate from environment-based provider settings in the [local Python visualizer](visualization.md).
+Heuristic summaries run locally. Optional **BYOK Settings** select Gemini, Mistral, Anthropic, Requesty, a local Ollama server, or another OpenAI-compatible endpoint for AI queries and save the chosen configuration/key in this browser's local storage. AI requests send graph context to that provider or endpoint. Ollama must allow the site first: `OLLAMA_ORIGINS=https://cgc.codes ollama serve`. This is separate from environment-based provider settings in the [local Python visualizer](visualization.md).
 
 ## Data flow and caching
 

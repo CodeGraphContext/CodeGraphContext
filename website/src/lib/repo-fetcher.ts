@@ -14,7 +14,7 @@ import {
   resolveRepoMetadata,
 } from "./repo-provider";
 
-const SOURCE_FILE_PATTERN = /\.(js|ts|jsx|tsx|py|c|h|cpp|hpp|cc|cs|go|rs|rb|php|swift|kt|kts|dart)$/;
+export const SOURCE_FILE_PATTERN = /\.(js|ts|jsx|tsx|py|c|h|cpp|hpp|cc|cs|go|rs|rb|php|swift|java|kt|kts|dart)$/;
 
 export interface FetchedRepoFiles {
   files: { path: string; content: string }[];

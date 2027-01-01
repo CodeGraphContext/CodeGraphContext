@@ -1,6 +1,6 @@
 [project]
 name = "codegraphcontext"
-version = "0.6.16"
+version = "0.9.0"
 description = "An MCP server that indexes local code into a graph database to provide context to AI assistants."
 authors = [{ name = "Shashank Shekhar Singh", email = "shashankshekharsingh1205@gmail.com" }]
 readme = "README.md"
@@ -49,6 +49,8 @@ dependencies = [
     "tree-sitter-language-pack>=1.6,<1.21.0",
     "tree-sitter-c-sharp>=0.21.0",
     "pyyaml",
+    # Reads Codex's config.toml; Python 3.11+ has tomllib built in.
+    "tomli>=2.0.1; python_version < '3.11'",
     "nbformat",
     "nbconvert>=7.16.6",
     "pathspec>=0.12.1",

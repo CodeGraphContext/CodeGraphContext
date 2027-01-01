@@ -3,7 +3,8 @@
  *
  * Supports two modes:
  *  1. Heuristic (default) — client-side name/type/relationship analysis
- *  2. LLM-powered (BYOK) — optional Gemini, Mistral, or Anthropic API calls
+ *  2. LLM-powered (BYOK) — optional hosted providers, a local Ollama server, or any
+ *     OpenAI-compatible endpoint (see LLM_PROVIDERS)
  */
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -35,7 +36,8 @@ export interface NodeSummary {
   neighborTypeBreakdown: Record<string, number>;
 }
 
-export type LLMProvider = 'gemini' | 'mistral' | 'anthropic' | 'none';
+export type LLMProvider =
+  | 'gemini' | 'mistral' | 'anthropic' | 'requesty' | 'ollama' | 'openai-compatible' | 'none';
 
 export const DEFAULT_ANTHROPIC_MODEL = 'claude-sonnet-4-6';
 const DEFAULT_GEMINI_MODEL = 'gemini-3.6-flash';
@@ -44,6 +46,75 @@ export interface LLMConfig {
   provider: LLMProvider;
   apiKey: string;
   model?: string;
+  baseUrl?: string;
+}
+
+export interface LLMProviderInfo {
+  label: string;
+  apiKey: 'required' | 'optional' | 'none';
+  /** Used when the model field is blank. Without one, the user must name a model. */
+  defaultModel?: string;
+  /** Label for the model field. Providers without one always use their default. */
+  modelLabel?: string;
+  modelExample?: string;
+  /** Endpoint used when the URL field is blank. */
+  defaultBaseUrl?: string;
+  customBaseUrl?: boolean;
+  baseUrlExample?: string;
+}
+
+export const LLM_PROVIDERS: Record<Exclude<LLMProvider, 'none'>, LLMProviderInfo> = {
+  gemini: { label: 'Google Gemini', apiKey: 'required', defaultModel: DEFAULT_GEMINI_MODEL },
+  mistral: { label: 'Mistral AI', apiKey: 'required', defaultModel: 'mistral-small-latest' },
+  anthropic: {
+    label: 'Anthropic (Claude)', apiKey: 'required',
+    defaultModel: DEFAULT_ANTHROPIC_MODEL, modelLabel: 'Claude model',
+  },
+  // Same endpoint and model defaults as the Python visualizer (viz/server.py).
+  requesty: {
+    label: 'Requesty', apiKey: 'required',
+    defaultModel: 'openai/gpt-4o-mini', modelLabel: 'Model (vendor/model)',
+    defaultBaseUrl: 'https://router.requesty.ai/v1', customBaseUrl: true,
+  },
+  ollama: {
+    label: 'Ollama (local)', apiKey: 'none',
+    modelLabel: 'Installed model', modelExample: 'llama3.2',
+    defaultBaseUrl: 'http://localhost:11434', customBaseUrl: true,
+  },
+  'openai-compatible': {
+    label: 'OpenAI-compatible endpoint', apiKey: 'optional',
+    modelLabel: 'Model', modelExample: 'gpt-4o-mini',
+    customBaseUrl: true, baseUrlExample: 'https://api.openai.com/v1',
+  },
+};
+
+function providerInfo(config: LLMConfig): LLMProviderInfo | undefined {
+  return config.provider === 'none' ? undefined : LLM_PROVIDERS[config.provider];
+}
+
+/** Base URL for providers with a configurable endpoint, or null when it is missing or not HTTP(S). */
+export function resolveBaseUrl(config: LLMConfig): string | null {
+  const raw = config.baseUrl?.trim() || providerInfo(config)?.defaultBaseUrl;
+  if (!raw || !/^https?:\/\//i.test(raw) || /[?#]/.test(raw)) return null;
+  try {
+    const url = new URL(raw);
+    if (url.username || url.password) return null;
+    // Normalize the path only, so a hostname like "api" is never stripped.
+    let path = url.pathname.replace(/\/+$/, '').replace(/\/chat\/completions$/, '');
+    if (config.provider === 'ollama') path = path.replace(/\/(v1|api(?:\/chat)?)$/, '');
+    return url.origin + path;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether the configuration has everything its provider needs to send a request. */
+export function isLLMConfigured(config: LLMConfig): boolean {
+  const info = providerInfo(config);
+  if (!info) return false;
+  if (info.apiKey === 'required' && !config.apiKey?.trim()) return false;
+  if (!info.defaultModel && !config.model?.trim()) return false;
+  return !info.customBaseUrl || resolveBaseUrl(config) !== null;
 }
 
 // ─── Heuristic Helpers ───────────────────────────────────────────────────────
@@ -385,7 +456,7 @@ export async function generateLLMSummary(
   allLinks: GraphLink[],
   config: LLMConfig
 ): Promise<string | null> {
-  if (config.provider === 'none' || !config.apiKey) return null;
+  if (!isLLMConfigured(config)) return null;
 
   // Build a compact context about the node
   const incoming = getIncomingDependencies(node.id, allNodes, allLinks);
@@ -406,19 +477,11 @@ Dependents (what uses it): ${incoming.slice(0, 10).map(d => `${d.nodeName} (${d.
 Respond with ONLY the summary, no markdown formatting.`;
 
   try {
-    if (config.provider === 'gemini') {
-      return await callGemini(prompt, config.apiKey, config.model);
-    } else if (config.provider === 'mistral') {
-      return await callMistral(prompt, config.apiKey, config.model);
-    } else if (config.provider === 'anthropic') {
-      return await callAnthropic(prompt, config.apiKey, config.model);
-    }
+    return await callLLM(prompt, config);
   } catch (err) {
     console.error(`LLM summary failed (${config.provider}):`, err);
     return null;
   }
-
-  return null;
 }
 
 export async function executeClientAIQuery(
@@ -427,7 +490,7 @@ export async function executeClientAIQuery(
   links: GraphLink[],
   config: LLMConfig
 ): Promise<any> {
-  if (config.provider === 'none' || !config.apiKey) {
+  if (!isLLMConfigured(config)) {
     throw new Error("No LLM configured for client-side execution");
   }
 
@@ -468,25 +531,18 @@ JSON Format:
 }`;
 
   try {
-    let rawResult = "";
-    if (config.provider === 'gemini') {
-      rawResult = await callGemini(prompt, config.apiKey, config.model, 2000, true);
-    } else if (config.provider === 'mistral') {
-      rawResult = await callMistral(prompt, config.apiKey, config.model, 2000, true);
-    } else if (config.provider === 'anthropic') {
-      rawResult = await callAnthropic(prompt, config.apiKey, config.model, 2000, true);
-    }
-
+    const rawResult = await callLLM(prompt, config, 2000, true);
     if (!rawResult) throw new Error("Empty response from LLM");
 
-    // Attempt to parse JSON. Some models still include markdown backticks.
-    const jsonStr = rawResult.replace(/^\\s*\`\`\`json/i, '').replace(/\`\`\`\\s*$/i, '').trim();
-    const resultObj = JSON.parse(jsonStr);
+    const resultObj = parseJsonResponse(rawResult);
+    // Models without schema-constrained output may return numeric IDs as strings.
+    const idsByText = new Map(nodes.map(n => [String(n.id), n.id]));
+    const nodeIds: unknown[] = Array.isArray(resultObj.nodeIds) ? resultObj.nodeIds : [];
 
     return {
       success: true,
       explanation: resultObj.explanation || "No explanation provided.",
-      nodes: (resultObj.nodeIds || []).map((id: any) => ({ id })),
+      nodes: nodeIds.flatMap(id => idsByText.has(String(id)) ? [{ id: idsByText.get(String(id)) }] : []),
       translation_explanation: "Processed purely client-side using your BYOK LLM."
     };
   } catch (err: any) {
@@ -498,6 +554,29 @@ JSON Format:
   }
 }
 
+/** Parse a JSON object from a reply, tolerating a Markdown fence or text around it. */
+function parseJsonResponse(text: string): any {
+  try {
+    return JSON.parse(text);
+  } catch (err) {
+    const start = text.indexOf('{');
+    const end = text.lastIndexOf('}');
+    if (start === -1 || end < start) throw err;
+    return JSON.parse(text.slice(start, end + 1));
+  }
+}
+
+async function callLLM(prompt: string, config: LLMConfig, maxTokens: number = 200, jsonMode: boolean = false): Promise<string> {
+  switch (config.provider) {
+    case 'gemini': return callGemini(prompt, config.apiKey, config.model, maxTokens, jsonMode);
+    case 'mistral': return callMistral(prompt, config.apiKey, config.model, maxTokens, jsonMode);
+    case 'anthropic': return callAnthropic(prompt, config.apiKey, config.model, maxTokens, jsonMode);
+    case 'ollama': return callOllama(prompt, config, maxTokens, jsonMode);
+    case 'requesty':
+    case 'openai-compatible': return callOpenAICompatible(prompt, config);
+    default: throw new Error('No LLM provider configured');
+  }
+}
 
 async function callGemini(prompt: string, apiKey: string, model?: string, maxTokens: number = 200, jsonMode: boolean = false): Promise<string> {
   const modelId = model || DEFAULT_GEMINI_MODEL;
@@ -610,6 +689,85 @@ async function callAnthropic(prompt: string, apiKey: string, model?: string, max
     : '';
   if (!text) throw new Error('Anthropic returned an empty response.');
   return text;
+}
+
+/** POST JSON to a user-configurable endpoint and return the parsed reply. */
+async function postJson(name: string, url: string, body: unknown, apiKey?: string, unreachableHint = ''): Promise<any> {
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(apiKey?.trim() ? { 'Authorization': `Bearer ${apiKey.trim()}` } : {}),
+      },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    // Browsers report a stopped server and a CORS rejection identically.
+    throw new Error(`Could not reach ${name} at ${new URL(url).origin}. ${unreachableHint}`.trim());
+  }
+
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    const detail = data?.error?.message ?? data?.error;
+    throw new Error(`${name} API error: ${res.status} — ${typeof detail === 'string' ? detail : res.statusText || 'Request failed'}`);
+  }
+  return data;
+}
+
+/**
+ * Chat completions for Requesty and other OpenAI-compatible servers. Token limits,
+ * temperature and JSON mode are omitted because support differs between servers and models.
+ */
+async function callOpenAICompatible(prompt: string, config: LLMConfig): Promise<string> {
+  const info = providerInfo(config)!;
+  const name = config.provider === 'requesty' ? info.label : 'The endpoint';
+  const data = await postJson(name, `${resolveBaseUrl(config)}/chat/completions`, {
+    model: config.model?.trim() || info.defaultModel,
+    messages: [{ role: 'user', content: prompt }],
+  }, config.apiKey, 'Check the URL and that the server allows browser requests (CORS) from this site.');
+
+  const choice = data?.choices?.[0];
+  if (choice?.finish_reason === 'length') {
+    throw new Error('The model reached its response limit. Try a more focused question.');
+  }
+  const text = typeof choice?.message?.content === 'string' ? choice.message.content.trim() : '';
+  if (!text) throw new Error(`${name} returned an empty response.`);
+  return text;
+}
+
+/**
+ * Ollama's native API, because its OpenAI-compatible one cannot set the context size.
+ * The default can be as small as 4,096 tokens and longer prompts are cut without an error.
+ */
+async function callOllama(prompt: string, config: LLMConfig, maxTokens: number, jsonMode: boolean): Promise<string> {
+  const estimatedTokens = Math.ceil(prompt.length / 3) + maxTokens;
+  const data = await postJson('Ollama', `${resolveBaseUrl(config)}/api/chat`, {
+    model: config.model?.trim(),
+    messages: [{ role: 'user', content: prompt }],
+    stream: false,
+    think: false,
+    // Report a graph that does not fit instead of answering from part of it.
+    truncate: false,
+    options: {
+      num_ctx: Math.max(4096, 2 ** Math.ceil(Math.log2(estimatedTokens))),
+      num_predict: maxTokens,
+    },
+    ...(jsonMode ? { format: 'json' } : {}),
+  }, undefined, `Check that it is running and allows this site: ${ollamaOriginsCommand()}`);
+
+  if (data?.done_reason === 'length') {
+    throw new Error('The model reached its response limit. Try a more focused question.');
+  }
+  const text = typeof data?.message?.content === 'string' ? data.message.content.trim() : '';
+  if (!text) throw new Error('Ollama returned an empty response.');
+  return text;
+}
+
+/** Command that starts Ollama with this site allowed to call it. */
+export function ollamaOriginsCommand(): string {
+  return `OLLAMA_ORIGINS=${globalThis.location?.origin ?? 'https://cgc.codes'} ollama serve`;
 }
 
 // ─── Domain Clustering ───────────────────────────────────────────────────────

@@ -9,18 +9,23 @@ from typing import Any, Dict, List, Optional, Tuple
 from ....cli.config_manager import get_config_value
 from ...type_utils import strip_type_modifiers
 from ...languages.js_reexports import binding_imports
+from ...languages.js_scopes import BUILTIN_METHODS as JS_BUILTIN_METHODS
+from ...languages.python_scopes import BUILTIN_METHODS as PYTHON_BUILTIN_METHODS
 from ....utils.debug_log import info_logger
+from .commonjs_targets import CommonjsTargets
+from .java_targets import JavaTargets
+from .js_targets import JsTargets
 from .js_runtime_globals import JS_RUNTIME_GLOBALS, js_module_bound_names
 # the path helpers live in the Python import-target layer (standard library only)
 from .python_import_targets import (
     UNBOUND,
-    External,
     Found,
     Module,
     PythonImportTargets,
     _repo_relative_posix,
     _resolved_posix,
 )
+from .python_receiver_types import NO_SUCH_MEMBER, Member, PythonReceiverTypes
 
 
 def import_path_in_candidate(import_name: str, candidate_path: str, repo_root: Optional[str] = None) -> bool:
@@ -47,6 +52,10 @@ def import_path_in_candidate(import_name: str, candidate_path: str, repo_root: O
     needle = import_name.replace(".", "/")
     return needle in _repo_relative_posix(candidate_path, repo_root)
 
+
+_BUILTIN_METHODS = {
+    "python": PYTHON_BUILTIN_METHODS, "javascript": JS_BUILTIN_METHODS, "typescript": JS_BUILTIN_METHODS,
+}
 
 # Confidence score for each resolution tier.
 # Higher = more certain the edge points to the correct target.
@@ -149,6 +158,7 @@ def resolve_function_call(
     diagnostics: Optional[List[Dict[str, Any]]] = None,
     repo_root: Optional[str] = None,
     python_import_target: Any = None,
+    python_member: Optional[Member] = None,
 ) -> Optional[Dict[str, Any]]:
     """Resolve a single function call to its target. Returns call params dict or None if skipped.
 
@@ -160,10 +170,13 @@ def resolve_function_call(
     in scope, what that import names (``_python_import_call_target``): a ``Found``
     function or class is the target; anything else (the in-repository module
     defines no such name, or several) makes no edge rather than a namesake.
+
+    *python_member*: the method a Python ``receiver.method()`` call reaches, when the
+    receiver's type is known (``python_receiver_types``).
     """
     caller_lang = detect_lang_from_path(caller_file_path)
     called_name = call["name"]
-    if called_name in __builtins__:
+    if called_name in __builtins__ and python_member is None:
         return None
 
     resolved_called_name = called_name
@@ -257,7 +270,13 @@ def resolve_function_call(
             **details,
         })
 
-    if python_import_target is not None:
+    if python_member is not None:
+        resolved_path = python_member.path
+        resolved_called_name = python_member.name
+        resolved_called_line_number = python_member.line
+        resolved_called_context = python_member.owner
+        resolution_tier = python_member.tier
+    elif python_import_target is not None:
         if isinstance(python_import_target, Found) and python_import_target.label in ("Function", "Class"):
             resolved_path = python_import_target.path
             resolved_called_name = python_import_target.name
@@ -1606,6 +1625,11 @@ def resolve_function_call(
             else:
                 pass
     if not resolved_path:
+        # From here on the name is all there is to go by.
+        if called_name in _BUILTIN_METHODS.get(caller_lang, ()) \
+                and not _calls_the_name_itself(full_call, called_name):
+            record_skip("builtin_method_name")
+            return None
         if called_name in local_names:
             resolved_path = caller_file_path
             is_unresolved_external = False
@@ -1781,8 +1805,8 @@ def _python_import_call_target(
     *name* in scope (``Found`` / ``Unresolved``; a ``name = deco(name)`` rebind there
     reaches the def / class it wraps), or the def / class the file's ``from m import *``
     imports supply (``Found``), else None: not a bare call, no import binds the name
-    there, the file rebinds it, or the module is outside the repository — those keep
-    the general resolution."""
+    there, or the file rebinds it — those keep the general resolution. A name imported
+    from outside the repository (``External``) is no function of it."""
     name = call.get("name")
     if not name or (call.get("full_name") or name) != name or call.get("inferred_obj_type"):
         return None
@@ -1804,9 +1828,7 @@ def _python_import_call_target(
     if _python_name_rebound(file_data, name, line):
         return None
     got = targets.resolve(file_data, name, line)
-    if got is UNBOUND or isinstance(got, (External, Module)):
-        return None
-    return got
+    return None if got is UNBOUND or isinstance(got, Module) else got
 
 
 def build_function_call_groups(
@@ -2354,6 +2376,10 @@ def build_function_call_groups(
     # Python from-import bindings resolve through the imported module's file; built
     # on the first Python file, over every file of the run.
     py_targets: Optional[PythonImportTargets] = None
+    py_receivers: Optional[PythonReceiverTypes] = None
+    java_targets = JavaTargets(all_file_data)
+    js_targets = JsTargets(all_file_data)
+    commonjs_targets: Optional[CommonjsTargets] = None
 
     for idx, file_data in enumerate(all_file_data):
         caller_file_path = _resolved_posix(file_data["path"])
@@ -2914,6 +2940,23 @@ def build_function_call_groups(
             return matches[0] if len(matches) == 1 else None
 
         for call in file_data.get("function_calls", []):
+            if caller_lang == "java" and "java_scopes" in file_data and "java_call" in call:
+                java_edges = java_targets.edges(file_data["path"], call, diagnostics)
+                if java_edges is not None:
+                    resolved_calls.extend(java_edges)
+                    continue
+            if "js_call" in call and "js_scopes" in file_data:
+                js_edges = js_targets.edges(file_data, call)
+                if js_edges is not None:
+                    resolved_calls.extend(js_edges)
+                    continue
+            if "require_target" in call:
+                if commonjs_targets is None:
+                    commonjs_targets = CommonjsTargets(all_file_data)
+                required_edge = commonjs_targets.edge(file_data, call)
+                if required_edge is not None:
+                    resolved_calls.append(required_edge)
+                    continue
             call_to_resolve = (
                 {**call, "package": caller_package}
                 if caller_package and not call.get("package")
@@ -2930,6 +2973,26 @@ def build_function_call_groups(
                     **call_to_resolve,
                     "enclosing_class": class_context[0],
                 }
+            python_member = None
+            if caller_lang == "python" and (call.get("receiver") or "name_scope" in call):
+                if py_targets is None:
+                    py_targets = PythonImportTargets(all_file_data)
+                if py_receivers is None:
+                    py_receivers = PythonReceiverTypes(all_file_data, py_targets)
+                python_member = py_receivers.member_target(file_data, call)
+                if python_member is NO_SUCH_MEMBER:
+                    # The receiver's class is known and has no such method: a same-named
+                    # function elsewhere is not what this calls.
+                    if diagnostics is not None:
+                        diagnostics.append({
+                            "reason": "python_member_not_found",
+                            "caller_name": (call.get("context") or (None,))[0],
+                            "caller_file_path": caller_file_path,
+                            "line_number": call.get("line_number"),
+                            "full_call_name": call.get("full_name"),
+                            "call_kind": call.get("call_kind", "call"),
+                        })
+                    continue
             enclosing_fn = enclosing_function_for_call(call_to_resolve)
             if enclosing_fn and not call_to_resolve.get("enclosing_class"):
                 fn_class_context = enclosing_fn.get("class_context")
@@ -2946,7 +3009,7 @@ def build_function_call_groups(
             if enclosing_fn:
                 param_names = enclosing_fn.get("args") or enclosing_fn.get("parameters") or []
                 called_name = call_to_resolve.get("name")
-                if called_name and called_name in param_names:
+                if called_name and called_name in param_names and python_member is None:
                     if not _calls_the_name_itself(call_to_resolve.get("full_name"), called_name):
                         # `Math.min(…)` inside `function clamp(value, min, max)`, or
                         # `obj.message()` inside `function send(message)`: a member call
@@ -3199,6 +3262,20 @@ def build_function_call_groups(
                         })
                     continue
 
+            if call_to_resolve.get("calls_local_value") and python_member is None:
+                # `run = fn; run()`: whatever the local holds, it is not the import or the
+                # function elsewhere that shares its name (#2061).
+                if diagnostics is not None:
+                    diagnostics.append({
+                        "reason": "local_value",
+                        "caller_name": context_name,
+                        "caller_file_path": caller_file_path,
+                        "line_number": call_line,
+                        "full_call_name": call_to_resolve.get("full_name"),
+                        "call_kind": call_to_resolve.get("call_kind", "call"),
+                    })
+                continue
+
             python_import_target = None
             if caller_lang == "python":
                 if py_targets is None:
@@ -3226,6 +3303,7 @@ def build_function_call_groups(
                 diagnostics=diagnostics,
                 repo_root=file_data.get("repo_path"),
                 python_import_target=python_import_target,
+                python_member=python_member,
             )
             if not resolved:
                 continue
@@ -3330,7 +3408,7 @@ def build_function_call_groups(
             edge["called_file_path"] = _resolved_posix(called_fp)
         called_path = _resolved_posix(edge.get("called_file_path", ""))
         called_name = edge.get("called_name")
-        target_label = file_symbol_labels.get(called_path, {}).get(called_name)
+        target_label = edge.get("target_label") or file_symbol_labels.get(called_path, {}).get(called_name)
 
         if edge.get("type") == "parameter":
             fn_to_param.append(edge)

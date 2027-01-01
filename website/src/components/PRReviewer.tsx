@@ -13,6 +13,8 @@ import {
   Download, UploadCloud, Menu, MessageSquare, Copy,
   Flame, AlertTriangle, Ghost, Sparkles, GitPullRequest, ShieldAlert, Target, Lightbulb
 } from "lucide-react";
+import { diagramName } from "../lib/pr-traces";
+import { fetchPRSource } from "../lib/pr-github";
 import { computePRInsights } from "../lib/pr-insights";
 import { motion, AnimatePresence } from "framer-motion";
 import { useTheme } from "next-themes";
@@ -333,6 +335,15 @@ function TreeItem({
 }
 
 // ─── Main Component ───────────────────────────────────────────────────────────
+// ForceGraph parses string tooltips as HTML, including user-controlled filenames.
+function nodeTooltip(node: { type: string; name: string }) {
+  const label = document.createElement("span");
+  label.textContent = `${node.type}: ${node.name}`;
+  return label.innerHTML;
+}
+
+const callColors = { Changed: '#ffbf75', Unchanged: '#94bcff', Test: '#56e4bc' };
+
 const MIN_SIDEBAR_W = 180;
 const MAX_SIDEBAR_W = 520;
 const DEFAULT_SIDEBAR_W = 300;
@@ -365,11 +376,17 @@ export default function PRReviewer({ data: rawData, onClose }: { data: any, onCl
       ...node,
       name: getNodeDisplayName(node),
     })),
-    links: rawData?.links || [],
+    // The force simulation replaces endpoint IDs with node references.
+    links: (rawData?.links || []).map(link => ({ ...link })),
+    metadata: { ...rawData.metadata, branch: rawData.metadata.sourceBranch },
     files: rawData?.files || [],
   }), [rawData]);
 
   const fgRef = useRef<any>();
+  const callGraph = !!data.metadata.callGraph;
+  const returnText = callGraph ? "Back to blast radius" : "Back to change map";
+  const fitPending = useRef(true);
+  const placedLabels = useRef<{ x: number; y: number; halfWidth: number }[]>([]);
   const [dimensions, setDimensions] = useState({ width: window.innerWidth, height: window.innerHeight });
   const [hoverNode, setHoverNode] = useState<any>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -385,6 +402,7 @@ export default function PRReviewer({ data: rawData, onClose }: { data: any, onCl
   const [prComments, setPrComments] = useState<Record<string, { author: string; time: string; text: string }[]>>({});
   const [newCommentText, setNewCommentText] = useState("");
 
+  const notesFor = (nodeId: string, notes = prComments) => Array.isArray(notes[nodeId]) ? notes[nodeId] : [];
   const handleAddComment = (nodeId: string) => {
     if (!newCommentText.trim()) return;
     const comment = {
@@ -394,7 +412,7 @@ export default function PRReviewer({ data: rawData, onClose }: { data: any, onCl
     };
     setPrComments(prev => ({
       ...prev,
-      [nodeId]: [...(prev[nodeId] || []), comment]
+      [nodeId]: [...notesFor(nodeId, prev), comment]
     }));
     setNewCommentText("");
     toast.success("Review note saved locally");
@@ -514,8 +532,8 @@ export default function PRReviewer({ data: rawData, onClose }: { data: any, onCl
   // Legend collapsible state
   const [legendCollapsed, setLegendCollapsed] = useState(() => window.innerWidth < 1024);
 
-  const fileContents: Record<string, string> = data.fileContents || {};
-  const prInsights = useMemo(() => computePRInsights(data), [data]);
+  const prInsights = useMemo(() => data.metadata.callGraph || data.nodes.every(n => n.type === "File")
+    ? null : computePRInsights(data), [data]);
 
   // LEGEND & CONFIG STATE
   const [nodeColors, setNodeColors] = useState(DEFAULT_NODE_COLORS);
@@ -526,7 +544,7 @@ export default function PRReviewer({ data: rawData, onClose }: { data: any, onCl
     all.delete('Parameter');
     return all;
   });
-  const [lineWidth, setLineWidth] = useState(0.24);
+  const [lineWidth, setLineWidth] = useState(callGraph ? 1.25 : 0.24);
   const [nodeSize, setNodeSize] = useState(3.0);
   const [graphMode, setGraphMode] = useState<VisualizationMode>('classic');
   const [showModeMenu, setShowModeMenu] = useState(false);
@@ -650,7 +668,9 @@ export default function PRReviewer({ data: rawData, onClose }: { data: any, onCl
     
     // Determine base color based on PR properties
     let baseColor = nodeColors[node.type] || nodeColors.Other;
-    if (node.isOrphan) {
+    if (callGraph) {
+      baseColor = node.isTest ? callColors.Test : node.prZone === 'direct' ? callColors.Changed : callColors.Unchanged;
+    } else if (node.isOrphan) {
       baseColor = '#6b7280'; // grey/muted
     } else if (node.prZone === 'direct') {
       baseColor = node.status === 'added' ? '#22c55e' : '#ef4444'; // green or red/orange
@@ -818,6 +838,30 @@ export default function PRReviewer({ data: rawData, onClose }: { data: any, onCl
       ctx.restore();
     }
 
+    // In the overview, prioritize edits and hubs. Keep names legible in screen pixels.
+    if (callGraph && isFocused && graphMode === 'classic') {
+      const prominent = node.prZone === 'direct' || (degreeMap.get(node.id) || 0) >= 4;
+      if (!isHovered && globalScale < 1.3 && (!prominent || placedLabels.current.length >= 10)) return;
+      const rawName = diagramName(node.name);
+      const text = rawName.length > 24 ? rawName.slice(0, 21) + '…' : rawName;
+      const x = node.x * globalScale, y = (node.y + radius) * globalScale + 13;
+      ctx.save();
+      ctx.scale(1 / globalScale, 1 / globalScale);
+      ctx.font = '600 11px monospace';
+      const halfWidth = ctx.measureText(text).width / 2 + 5;
+      const overlaps = placedLabels.current.some(p => Math.abs(p.y-y) < 21 && Math.abs(p.x-x) < halfWidth + p.halfWidth);
+      if (isHovered || (!overlaps && placedLabels.current.length < 80)) {
+        placedLabels.current.push({ x, y, halfWidth });
+        ctx.fillStyle = isDark ? '#0b1220ee' : '#ffffffee';
+        ctx.fillRect(x-halfWidth, y-9, halfWidth*2, 18);
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = isDark ? baseColor : '#0f172a';
+        ctx.fillText(text, x, y);
+      }
+      ctx.restore();
+      return;
+    }
     const showLabel = isHovered || (isFocused && globalScale > (isMassive ? 5.0 : 2.0));
 
     if (showLabel) {
@@ -833,7 +877,7 @@ export default function PRReviewer({ data: rawData, onClose }: { data: any, onCl
       ctx.fillText(node.name || 'Unknown', node.x, labelY);
       if (isFocused && !isMassive) ctx.shadowBlur = 0;
     }
-  }, [filteredData.nodes.length, focusSet, graphAwareNodeScale, hoverNode, nodeColors, nodeSize, selectedFile, visibleNodeTypes, graphMode, degreeMap, pal, isDark]);
+  }, [callGraph, filteredData.nodes.length, focusSet, graphAwareNodeScale, hoverNode, nodeColors, nodeSize, selectedFile, visibleNodeTypes, graphMode, degreeMap, pal, isDark]);
 
   const cityNodeThreeObject = useCallback((node: any) => {
     if (!visibleNodeTypes.has(node.type)) return new THREE.Object3D();
@@ -1137,18 +1181,20 @@ export default function PRReviewer({ data: rawData, onClose }: { data: any, onCl
     return { nodes: fixedNodes, links: [] as any[] };
   }, [graphMode, filteredData, fileTree, degreeMap, nodeSize, edgeColors, isDark]);
 
-  const loadFileCode = useCallback((path: string) => {
-    const content = fileContents[path];
-    if (content != null) {
-      setCodeContent(content);
-      setCodeError(null);
-      setCodePanelTab('code');
-    } else {
-      setCodeContent(null);
-      setCodeError('Source not available');
-      setCodePanelTab('entities');
-    }
-  }, [fileContents]);
+  useEffect(() => {
+    const content = data.fileContents?.[selectedFile];
+    setCodeContent(typeof content === "string" ? content : null);
+    setCodeError(null);
+    if (!selectedFile || codePanelTab !== "code" || typeof content === "string" || data.metadata.source !== "github") return;
+    const controller = new AbortController();
+    setCodeError("Loading source…");
+    fetchPRSource(data, selectedFile, controller.signal).then(text => {
+      if (!controller.signal.aborted) setCodeContent(text);
+    }).catch(error => {
+      if (!controller.signal.aborted) setCodeError(error.message || "Source unavailable");
+    });
+    return () => controller.abort();
+  }, [data, selectedFile, codePanelTab]);
 
   const buildNodeFocus = useCallback((nodeId: any) => {
     const nodesInFocus = new Set<any>();
@@ -1172,17 +1218,16 @@ export default function PRReviewer({ data: rawData, onClose }: { data: any, onCl
     if (!node?.file) return;
     setSelectedNode(node);
     setSelectedFile(node.file);
-    setCodePanelTab("review");
+    setCodePanelTab(callGraph && !node.gitDiff ? "code" : "review");
     setHighlightLine(node.line_number ? Number(node.line_number) : null);
-    loadFileCode(node.file);
-  }, [loadFileCode]);
+  }, [callGraph]);
 
   const handleHighlightNode = useCallback((nodeId: string) => {
     const node = data.nodes.find((n: any) => n.id === nodeId);
     if (!node) return;
     openNodeInPanel(node);
     setFocusSet(buildNodeFocus(nodeId));
-    if (fgRef.current && typeof node.x === "number" && typeof node.y === "number") {
+    if (fgRef.current?.centerAt && typeof node.x === "number" && typeof node.y === "number") {
       fgRef.current.centerAt(node.x, node.y, 800);
       fgRef.current.zoom(2.5, 800);
     }
@@ -1261,7 +1306,9 @@ export default function PRReviewer({ data: rawData, onClose }: { data: any, onCl
 
     if (path !== selectedFile) {
       setSelectedFile(path);
-      loadFileCode(path);
+      const first = data.nodes.find(n => n.file === path && n.gitDiff);
+      setSelectedNode(first ?? data.nodes.find(n => n.file === path) ?? null);
+      setCodePanelTab(first || (data.metadata.source === "github" && !data.metadata.callGraph) ? "review" : "code");
     } else if (targetLine) {
       setCodePanelTab('code');
       setTimeout(() => {
@@ -1272,7 +1319,7 @@ export default function PRReviewer({ data: rawData, onClose }: { data: any, onCl
 
     const fileNode = data.nodes.find((n: any) => n.file === path && n.type === 'File');
     if (fileNode) {
-      if (fgRef.current) {
+      if (fgRef.current?.centerAt) {
         fgRef.current.centerAt(fileNode.x, fileNode.y, 800);
         fgRef.current.zoom(2.5, 800);
       }
@@ -1320,6 +1367,7 @@ export default function PRReviewer({ data: rawData, onClose }: { data: any, onCl
     const lineNum = node.line_number ?? node.properties?.line_number;
     onFileClick(filePath, lineNum ? Number(lineNum) : undefined);
     setSelectedNode(node);
+    if (callGraph && !node.gitDiff) setCodePanelTab("code");
     setFocusSet(buildNodeFocus(node.id));
   };
 
@@ -1439,6 +1487,10 @@ export default function PRReviewer({ data: rawData, onClose }: { data: any, onCl
       return '#d946ef'; // Flashing purple for architectural layer violations
     }
 
+    if (callGraph && graphMode === 'classic') {
+      if (!isFocused) return 'rgba(128,148,174,0.1)';
+      return isDark ? (link.inferred ? '#536985' : '#8ca8cd') : '#577394';
+    }
     const baseColor = edgeColors[link.type] || '#ffffff';
 
     if (graphMode === 'galaxy') {
@@ -1451,10 +1503,29 @@ export default function PRReviewer({ data: rawData, onClose }: { data: any, onCl
     }
     if (!isFocused) return 'rgba(255, 255, 255, 0.02)';
     return baseColor;
-  }, [focusSet, edgeColors, graphMode]);
+  }, [callGraph, focusSet, edgeColors, graphMode, isDark]);
 
   const effectiveSidebarW = (collapsed || dimensions.width < 768) ? 0 : sidebarWidth;
   const effectiveCodePanelW = (selectedFile === null || dimensions.width < 768) ? 0 : codePanelWidth;
+  const canvasWidth = Math.max(1, dimensions.width - effectiveSidebarW - effectiveCodePanelW);
+  const compactTools = canvasWidth < 940;
+  const fitGraph = useCallback(() => {
+    const fg = fgRef.current;
+    if (!fg?.zoomToFit) return;
+    if (!callGraph || !fg.centerAt) {
+      fg.zoomToFit(600, 100);
+      return;
+    }
+    fg.zoomToFit(0, Math.min(94, canvasWidth * .18, dimensions.height * .18));
+    // Small graphs can have only two nodes. Keep their labels at a useful scale.
+    if (fg.zoom() > 1.45) fg.zoom(1.45);
+  }, [callGraph, canvasWidth, dimensions.height]);
+  useEffect(() => { fitPending.current = true; }, [filteredData, graphMode]);
+  const fitOnSettle = useCallback(() => {
+    if (!callGraph || !fitPending.current || selectedFile) return;
+    fitPending.current = false;
+    fitGraph();
+  }, [callGraph, fitGraph, selectedFile]);
 
   return (
     <motion.div
@@ -1489,12 +1560,12 @@ export default function PRReviewer({ data: rawData, onClose }: { data: any, onCl
               {/* Header */}
               <div className="px-4 pt-4 pb-2 flex-shrink-0">
                 <Button
-                  onClick={() => window.location.href = "/"}
+                  onClick={onClose}
                   variant="ghost"
                   className={`w-full justify-start mb-4 rounded-xl transition-colors text-sm ${isDark ? 'text-gray-400 hover:text-white hover:bg-purple-500/10 border border-white/5' : 'text-gray-600 hover:text-black hover:bg-black/5 border border-black/10'}`}
                 >
-                  <X className="w-4 h-4 mr-2 text-red-400" />
-                  Exit to Homepage
+                  <ArrowLeft className="w-4 h-4 mr-2 text-violet-400" />
+                  {returnText}
                 </Button>
 
                 <div className="flex items-center justify-between mb-3">
@@ -1580,6 +1651,27 @@ export default function PRReviewer({ data: rawData, onClose }: { data: any, onCl
                       </div>
                     </div>
 
+                    {!prInsights ? (
+                      <div className="space-y-3 text-xs">
+                        <h3 className="font-semibold">{data.metadata.callGraph ? "PR call graph" : "File connections"}</h3>
+                        <p className="leading-relaxed text-slate-400">
+                          {data.metadata.callGraph ? <>
+                            {data.nodes.length} functions · {data.links.length} calls in the PR head impact graph.
+                            {" "}{data.links.filter(l => l.inferred).length} links are inferred. Select a function to inspect it.
+                          </> : <>
+                          {data.files.length} files · {data.links.length} import links in the {data.metadata.source === "github" ? "available diff" : "saved snapshot"}.
+                          Select a file to inspect its patch. Imports alone cannot establish caller impact.
+                          </>}
+                        </p>
+                        {data.nodes.slice(0, 12).map(node => (
+                          <button key={node.id} onClick={() => handleHighlightNode(node.id)}
+                            title={node.file} className="block w-full truncate rounded-md border border-white/10 p-2 text-left font-mono hover:bg-violet-400/10">
+                            {node.name}
+                          </button>
+                        ))}
+                        {data.nodes.length > 12 && <button onClick={() => setSidebarTab("tree")} className="text-violet-300">Browse all files</button>}
+                      </div>
+                    ) : <>
                     {/* Review Insights — decision-oriented summary */}
                     <div className="p-3 rounded-xl border border-purple-500/20 bg-purple-500/5">
                       <div className="flex items-center gap-2 mb-2">
@@ -1789,6 +1881,7 @@ export default function PRReviewer({ data: rawData, onClose }: { data: any, onCl
                         </div>
                       )}
                     </div>
+                    </>}
                   </motion.div>
                 )}
 
@@ -1978,7 +2071,7 @@ export default function PRReviewer({ data: rawData, onClose }: { data: any, onCl
           </button>
 
           {/* Desktop Top Right Badges */}
-          <div className="hidden md:flex items-center gap-3">
+          <div className={compactTools ? "hidden" : "flex items-center gap-3"}>
             {/* Export Button */}
             <button
               onClick={handleExport}
@@ -2077,7 +2170,7 @@ export default function PRReviewer({ data: rawData, onClose }: { data: any, onCl
           {/* Mobile Hamburger Menu Toggle */}
           <button
             onClick={() => setShowMobileMenu(prev => !prev)}
-            className={`md:hidden flex items-center justify-center w-9 h-9 rounded-full border backdrop-blur-md shadow-2xl transition-all ${isDark ? 'bg-black/40 hover:bg-purple-500/20 border-white/10 text-white' : 'bg-white/80 hover:bg-white border-black/10 text-gray-700'}`}
+            className={`${compactTools ? "flex" : "hidden"} items-center justify-center w-9 h-9 rounded-full border backdrop-blur-md shadow-2xl transition-all ${isDark ? 'bg-black/40 hover:bg-purple-500/20 border-white/10 text-white' : 'bg-white/80 hover:bg-white border-black/10 text-gray-700'}`}
             title="Toggle Menu"
           >
             {showMobileMenu ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
@@ -2173,10 +2266,14 @@ export default function PRReviewer({ data: rawData, onClose }: { data: any, onCl
 
         {/* Zoom Controls */}
         <div className="absolute top-6 left-6 z-[60] flex flex-col gap-4">
+          {collapsed && <button type="button" title={returnText} aria-label={returnText} onClick={onClose}
+            className="w-fit rounded-full border border-white/15 bg-black/70 p-3 text-white hover:bg-violet-800">
+            <ArrowLeft size={20} />
+          </button>}
           <div className={`flex flex-col border backdrop-blur-xl rounded-2xl overflow-hidden shadow-2xl ${isDark ? 'bg-black/60 border-white/10' : 'bg-white/80 border-black/10'}`}>
-            <button onClick={() => handleZoom(1.4)} className={`p-3 transition-colors ${isDark ? 'hover:bg-purple-500/20 text-gray-300 border-b border-white/5' : 'hover:bg-black/5 text-gray-600 border-b border-black/5'}`}><ZoomIn className="w-5 h-5" /></button>
-            <button onClick={() => fgRef.current?.zoomToFit(600, 100)} className={`p-3 transition-colors ${isDark ? 'hover:bg-purple-500/20 text-gray-300 border-b border-white/5' : 'hover:bg-black/5 text-gray-600 border-b border-black/5'}`}><Maximize className="w-5 h-5" /></button>
-            <button onClick={() => handleZoom(0.7)} className={`p-3 transition-colors ${isDark ? 'hover:bg-purple-500/20 text-gray-300' : 'hover:bg-black/5 text-gray-600'}`}><ZoomOut className="w-5 h-5" /></button>
+            <button aria-label="Zoom in" onClick={() => handleZoom(1.4)} className={`p-3 transition-colors ${isDark ? 'hover:bg-purple-500/20 text-gray-300 border-b border-white/5' : 'hover:bg-black/5 text-gray-600 border-b border-black/5'}`}><ZoomIn className="w-5 h-5" /></button>
+            <button aria-label="Fit graph" onClick={fitGraph} className={`p-3 transition-colors ${isDark ? 'hover:bg-purple-500/20 text-gray-300 border-b border-white/5' : 'hover:bg-black/5 text-gray-600 border-b border-black/5'}`}><Maximize className="w-5 h-5" /></button>
+            <button aria-label="Zoom out" onClick={() => handleZoom(0.7)} className={`p-3 transition-colors ${isDark ? 'hover:bg-purple-500/20 text-gray-300' : 'hover:bg-black/5 text-gray-600'}`}><ZoomOut className="w-5 h-5" /></button>
           </div>
 
           <AnimatePresence>
@@ -2199,12 +2296,12 @@ export default function PRReviewer({ data: rawData, onClose }: { data: any, onCl
             <ForceGraph3D
               ref={fgRef}
               graphData={city3dData}
-              width={dimensions.width - effectiveSidebarW - effectiveCodePanelW}
+              width={canvasWidth}
               height={dimensions.height}
               backgroundColor={pal.canvasBg}
               nodeThreeObject={cityNodeThreeObject}
               nodeThreeObjectExtend={false}
-              nodeLabel={(n: any) => `${n.type}: ${n.name}`}
+              nodeLabel={nodeTooltip}
               linkVisibility={false}
               onNodeClick={onGraphNodeClick}
               onBackgroundClick={() => onFileClick(null)}
@@ -2237,16 +2334,11 @@ export default function PRReviewer({ data: rawData, onClose }: { data: any, onCl
           <ForceGraph3D
             ref={fgRef}
             graphData={filteredData}
-            width={dimensions.width - effectiveSidebarW - effectiveCodePanelW}
+            width={canvasWidth}
             height={dimensions.height}
             backgroundColor={pal.canvasBg}
             nodeThreeObject={graph3dNodeThreeObject}
-            nodeLabel={(n: any) => {
-              let label = `${n.type}: ${n.name}`;
-              if (n.complexity) label += `\nComplexity: ${n.complexity}`;
-              if (n.docstring) label += `\n\n${n.docstring.slice(0, 100)}${n.docstring.length > 100 ? '...' : ''}`;
-              return label;
-            }}
+            nodeLabel={nodeTooltip}
             linkColor={graph3dLinkColor}
             linkWidth={lineWidth * 0.5}
             linkOpacity={0.4}
@@ -2263,7 +2355,7 @@ export default function PRReviewer({ data: rawData, onClose }: { data: any, onCl
         ) : graphMode === 'mermaid' ? (
           <FlowchartSVG
             data={filteredData}
-            width={dimensions.width - effectiveSidebarW - effectiveCodePanelW}
+            width={canvasWidth}
             height={dimensions.height}
             nodeColors={nodeColors}
             edgeColors={edgeColors}
@@ -2273,17 +2365,17 @@ export default function PRReviewer({ data: rawData, onClose }: { data: any, onCl
           <ForceGraph2D
             ref={fgRef}
             graphData={filteredData}
-            width={dimensions.width - effectiveSidebarW - effectiveCodePanelW}
+            width={canvasWidth}
             height={dimensions.height}
-            nodeLabel={(n: any) => {
-              let label = `${n.type}: ${n.name}`;
-              if (n.complexity) label += ` (Complexity: ${n.complexity})`;
-              if (n.decorators?.length) label += `\n@${n.decorators.join('\n@')}`;
-              if (n.docstring) label += `\n\n${n.docstring.slice(0, 150)}${n.docstring.length > 150 ? '...' : ''}`;
-              return label;
-            }}
+            nodeLabel={nodeTooltip}
             linkCurvature={graphMode === 'curvy' ? 0.25 : 0}
             linkColor={getLinkColor}
+            linkLineDash={callGraph ? (link) => link.inferred ? [7, 5] : null : undefined}
+            linkDirectionalArrowLength={callGraph ? 9 : 0}
+            linkDirectionalArrowRelPos={0.73}
+            onRenderFramePre={callGraph ? () => { placedLabels.current.length = 0; } : undefined}
+            onEngineStop={fitOnSettle}
+            warmupTicks={callGraph && filteredData.nodes.length < 1000 ? 28 : 0}
             linkWidth={
               graphMode === 'galaxy' ? 0.7
                 : graphMode === 'neon' ? lineWidth * 1.2
@@ -2291,6 +2383,7 @@ export default function PRReviewer({ data: rawData, onClose }: { data: any, onCl
             }
             linkDirectionalParticles={
               (l: any) => {
+                if (callGraph) return 0;
                 if (l.isViolation) return 4;
                 if (graphMode === 'galaxy') return 0;
                 return focusSet ? (focusSet.links.has(l) ? 2 : 0) : (filteredData.links.length > 500 ? 0 : 1);
@@ -2325,7 +2418,18 @@ export default function PRReviewer({ data: rawData, onClose }: { data: any, onCl
         )}
 
         {/* Floating Controls Overlay (Bottom Right) */}
-        {!showConfig && (
+        {callGraph && !showConfig && graphMode === 'classic' && !selectedFile && (
+          <div className="pointer-events-none absolute inset-x-3 bottom-5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs">
+            {Object.entries(callColors).map(([name, color]) =>
+              <span key={name} className="flex items-center gap-1.5" style={{ color: pal.text }}>
+                <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: color }} />{name}
+              </span>)}
+            <span className="flex items-center gap-1.5" style={{ color: pal.text }}>
+              <span className="w-5 border-t-2 border-dashed border-slate-500" />Inferred call
+            </span>
+          </div>
+        )}
+        {!showConfig && !(callGraph && graphMode === 'classic') && (
           <div
             className="absolute bottom-6 z-[60] flex flex-col gap-4 pointer-events-none items-end max-w-xs md:max-w-sm"
             style={{ right: (selectedFile && dimensions.width >= 768) ? codePanelWidth + 24 : 24 }}
@@ -2346,9 +2450,8 @@ export default function PRReviewer({ data: rawData, onClose }: { data: any, onCl
                     className="text-purple-400/50 text-[10px] font-bold uppercase tracking-widest cursor-pointer"
                     onClick={(e) => {
                       e.stopPropagation();
-                      setShowConfig(true);
+                      setSidebarTab("config");
                       setCollapsed(false);
-                      setIsPathMode(false);
                     }}
                   >
                     Filters
@@ -2513,22 +2616,22 @@ export default function PRReviewer({ data: rawData, onClose }: { data: any, onCl
                           </pre>
                         ) : (
                           <div className="text-center py-6 bg-white/5 border border-dashed border-white/10 rounded-xl text-gray-500 text-xs">
-                            No modifications recorded for this symbol in this PR.
+                            No patch available for this selection.
                           </div>
                         )}
                       </div>
 
-                      {/* PR Line Comments */}
+                      {/* Local notes */}
                       {selectedNode && (
                         <div className="border-t border-white/10 pt-4">
                           <h4 className="text-xs font-bold uppercase tracking-wider text-gray-400 mb-2 flex items-center gap-1.5">
                             <MessageSquare className="w-3.5 h-3.5 text-purple-400" />
-                            PR Line Comments
+                            Local notes
                           </h4>
                           
                           <div className="space-y-2 mb-3">
-                            {(prComments[selectedNode.id] || []).length > 0 ? (
-                              (prComments[selectedNode.id] || []).map((c, i) => (
+                            {notesFor(selectedNode.id).length > 0 ? (
+                              notesFor(selectedNode.id).map((c, i) => (
                                 <div key={i} className="bg-white/5 border border-white/10 rounded-xl p-3">
                                   <div className="flex justify-between text-[10px] text-gray-400 mb-1">
                                     <span className="font-bold text-white font-mono">@{c.author}</span>
@@ -2538,14 +2641,14 @@ export default function PRReviewer({ data: rawData, onClose }: { data: any, onCl
                                 </div>
                               ))
                             ) : (
-                              <p className="text-[11px] text-gray-500 italic">No comments posted yet. Start the discussion!</p>
+                              <p className="text-[11px] text-gray-500 italic">Notes stay here until you exit the graph.</p>
                             )}
                           </div>
 
                           <div className="flex gap-2">
                             <input
                               type="text"
-                              placeholder="Add a review comment..."
+                              placeholder="Add a private note…"
                               value={newCommentText}
                               onChange={(e) => setNewCommentText(e.target.value)}
                               className="flex-1 bg-black/45 border border-white/10 rounded-lg px-3 py-1.5 text-xs text-white placeholder-gray-500 focus:outline-none focus:ring-1 focus:ring-purple-500/50"
@@ -2560,7 +2663,7 @@ export default function PRReviewer({ data: rawData, onClose }: { data: any, onCl
                               className="bg-purple-600 hover:bg-purple-700 text-white text-xs px-3 rounded-lg"
                               onClick={() => handleAddComment(selectedNode.id)}
                             >
-                              Post
+                              Add note
                             </Button>
                           </div>
                         </div>

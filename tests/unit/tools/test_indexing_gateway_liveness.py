@@ -96,7 +96,7 @@ async def test_tree_sitter_health_during_blocking_phase(tmp_path, monkeypatch, s
     await assert_health_during(task, phase)
     assert jobs.get_job(job_id).status == JobStatus.COMPLETED
     assert summary["total_scanned_files"] == 1
-    writer.add_file_to_graph.assert_called_once()
+    writer.add_files_to_graph.assert_called_once()
 
 
 def fake_scip_module(source, phase=None):
@@ -136,7 +136,7 @@ async def test_scip_health_during_blocking_phase(tmp_path, monkeypatch, stage):
             return {"functions": [], "classes": []}
         parser.parse.side_effect = parse
     elif stage == "write":
-        writer.add_file_to_graph.side_effect = phase.run
+        writer.add_files_to_graph.side_effect = phase.run
     elif stage == "postprocess":
         writer.write_scip_call_edges.side_effect = phase.run
     jobs = JobManager()
@@ -163,7 +163,7 @@ async def test_cancelled_scip_worker_does_not_start_more_graph_writes(tmp_path, 
         def failed_write(*args, **kwargs):
             phase.run()
             raise OSError("write failed after cancellation")
-        writer.add_file_to_graph.side_effect = failed_write
+        writer.add_files_to_graph.side_effect = failed_write
     original = scip_pipeline._run_scip_index
 
     def worker(*args, **kwargs):
@@ -192,9 +192,9 @@ async def test_cancelled_scip_worker_does_not_start_more_graph_writes(tmp_path, 
             await task
     assert await asyncio.to_thread(stopped.wait, 3)
     if stage == "indexer":
-        writer.add_file_to_graph.assert_not_called()
+        writer.add_files_to_graph.assert_not_called()
     else:
-        writer.add_file_to_graph.assert_called_once()
+        writer.add_files_to_graph.assert_called_once()
     writer.add_minimal_file_node.assert_not_called()
     writer.write_scip_call_edges.assert_not_called()
     assert jobs.get_job(job_id).status == JobStatus.CANCELLED
@@ -231,7 +231,7 @@ async def test_failed_cold_grammar_keeps_health_live_and_fails_once(tmp_path, mo
     assert "grammar cache is read-only" in builder.job_manager.get_job(job_id).errors[0]
     prefetch.assert_called_once_with(["python"])
     loader.assert_not_called()
-    builder._writer.add_file_to_graph.assert_not_called()
+    builder._writer.add_files_to_graph.assert_not_called()
 
 
 def test_prefetch_uses_pack_alias_and_cached_language_is_not_downloaded_again(monkeypatch):

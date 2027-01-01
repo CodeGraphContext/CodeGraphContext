@@ -1,0 +1,25 @@
+.finding-path { container-type: inline-size; }
+
+/* Fit to the evidence panel itself, accounting for the desktop findings list.
+   Use vertical paths when there isn't room for every node on a single row. */
+@container (min-width: 425px) {
+  .finding-path ol[data-steps="2"] { --flow: row; --step: contents; --rotate: -90deg; --edge-caption: absolute; }
+}
+@container (min-width: 605px) {
+  .finding-path ol[data-steps="3"] { --flow: row; --step: contents; --rotate: -90deg; --edge-caption: absolute; }
+}
+@container (min-width: 766px) {
+  .finding-path ol[data-steps="4"] { --flow: row; --step: contents; --rotate: -90deg; --edge-caption: absolute; }
+}
+.finding-path ol { flex-direction: var(--flow, column); }
+.finding-path li { display: var(--step, flex); }
+.finding-path .call-arrow {
+  position: relative;
+  min-width: 44px;
+  align-self: center;
+  justify-content: center;
+  align-items: center;
+  padding: 0;
+}
+.finding-path .call-arrow svg { transform: rotate(var(--rotate, 0deg)); }
+.finding-path .call-arrow span { position: var(--edge-caption, static); top: calc(50% + 10px); }

@@ -4,9 +4,12 @@ from typing import Any, Dict, Optional, Tuple
 import re
 from codegraphcontext.utils.debug_log import debug_log, info_logger, error_logger, warning_logger
 from codegraphcontext.utils.tree_sitter_manager import execute_query
+from .js_commonjs import commonjs_facts
 from .js_dynamic_imports import extract_dynamic_import_call, extract_dynamic_import_record
 from .js_reexports import extract_reexports
 from .js_module_scope import module_scope_names
+from .js_scip import SCIP_OMITS_FUNCTIONS, scip_function_name  # noqa: F401 - read by the SCIP importer
+from .js_scopes import collect_scopes, function_name
 
 # --- Helpers to classify JS methods ---
 _GETTER_RE = re.compile(r"^\s*(?:static\s+)?get\b")
@@ -41,54 +44,12 @@ def _classify_method_kind(header: str) -> Optional[str]:
 
 JS_QUERIES = {
     "functions": """
-        (function_declaration 
-            name: (identifier) @name
-            parameters: (formal_parameters) @params
-        ) @function_node
-        
-        (variable_declarator 
-            name: (identifier) @name 
-            value: (function_expression 
-                parameters: (formal_parameters) @params
-            ) @function_node
-        )
-        
-        (variable_declarator 
-            name: (identifier) @name 
-            value: (arrow_function 
-                parameters: (formal_parameters) @params
-            ) @function_node
-        )
-        
-        (variable_declarator 
-            name: (identifier) @name 
-            value: (arrow_function 
-                parameter: (identifier) @single_param
-            ) @function_node
-        )
-        
-        (method_definition 
-            name: (property_identifier) @name
-            parameters: (formal_parameters) @params
-        ) @function_node
-        
-        (assignment_expression
-            left: (member_expression 
-                property: (property_identifier) @name
-            )
-            right: (function_expression
-                parameters: (formal_parameters) @params
-            ) @function_node
-        )
-        
-        (assignment_expression
-            left: (member_expression 
-                property: (property_identifier) @name
-            )
-            right: (arrow_function
-                parameters: (formal_parameters) @params
-            ) @function_node
-        )
+        (function_declaration) @function
+        (generator_function_declaration) @function
+        (function_expression) @function
+        (generator_function) @function
+        (arrow_function) @function
+        (method_definition) @function
     """,
     "classes": """
         (class_declaration) @class
@@ -104,7 +65,8 @@ JS_QUERIES = {
     "calls": """
         (call_expression function: (import)) @dynamic_import
         (call_expression function: (identifier) @name)
-        (call_expression function: (member_expression property: (property_identifier) @name))
+        (call_expression function: (member_expression
+            property: [(property_identifier) (private_property_identifier)] @name))
         (new_expression constructor: (identifier) @name)
         (new_expression constructor: (member_expression property: (property_identifier) @name))
     """,
@@ -163,7 +125,7 @@ class JavascriptTreeSitterParser:
                             return prop
         return class_node.child_by_field_name('name')
 
-    def _get_parent_context(self, node, types=('function_declaration', 'class_declaration', 'class', 'function_expression', 'method_definition', 'arrow_function')):
+    def _get_parent_context(self, node, types=('function_declaration', 'class_declaration', 'class', 'function_expression', 'method_definition', 'arrow_function', 'generator_function_declaration', 'generator_function')):
         # JS specific context types
         curr = node.parent
         while curr:
@@ -172,7 +134,7 @@ class JavascriptTreeSitterParser:
                     name_node = self._class_name_node(curr)
                 else:
                     name_node = curr.child_by_field_name('name')
-                if not name_node and curr.type in ('function_expression', 'arrow_function'):
+                if not name_node and curr.type in ('function_expression', 'arrow_function', 'generator_function'):
                     # Try to find name from variable declaration
                     if curr.parent and curr.parent.type == 'variable_declarator':
                         name_node = curr.parent.child_by_field_name('name')
@@ -255,9 +217,12 @@ class JavascriptTreeSitterParser:
             functions = self._find_functions(root_node)
             classes = self._find_classes(root_node)
             imports = self._find_imports(root_node)
-            function_calls = self._find_calls(root_node)
+            commonjs = commonjs_facts(self.language, root_node, source_code, functions, classes)
+            function_calls = self._find_calls(root_node, commonjs)
             variables = self._find_variables(root_node)
             components = self._find_react_components(root_node)
+
+            commonjs_exports = commonjs.exports() if commonjs else None
 
             return {
                 "path": str(path),
@@ -266,7 +231,9 @@ class JavascriptTreeSitterParser:
                 "variables": variables,
                 "imports": imports,
                 "function_calls": function_calls,
+                **({"commonjs_exports": commonjs_exports} if commonjs_exports else {}),
                 "module_scope_names": module_scope_names(root_node),
+                "js_scopes": collect_scopes(root_node, jsdoc=True),
                 "components": components,
                 "is_dependency": is_dependency,
                 "lang": self.language_name,
@@ -277,78 +244,14 @@ class JavascriptTreeSitterParser:
 
     def _find_functions(self, root_node):
         functions = []
-        query_str = JS_QUERIES['functions']
-
-        # Local helpers so we don't depend on class attrs being present
-        def _fn_for_name(name_node):
-            current = name_node.parent
-            while current:
-                if current.type in ('function_declaration', 'function', 'arrow_function', 'method_definition', 'function_expression'):
-                    return current
-                elif current.type in ('variable_declarator', 'assignment_expression'):
-                    for child in current.children:
-                        if child.type in ('function', 'arrow_function', 'function_expression'):
-                            return child
-                current = current.parent
-            return None
-
-        def _fn_for_params(params_node):
-            current = params_node.parent
-            while current:
-                if current.type in ('function_declaration', 'function', 'arrow_function', 'method_definition', 'function_expression'):
-                    return current
-                current = current.parent
-            return None
-        # stable keys so the same function only gets one bucket
-        def _key(n):  # start/end byte + type is stable across captures
-            return (n.start_byte, n.end_byte, n.type)
-
-        # Collect captures grouped by function node
-        captures_by_function = {}
-        def _bucket_for(node):
-            fid = _key(node)
-            return captures_by_function.setdefault(fid, {
-                'node': node, 'name': None, 'params': None, 'single_param': None
-            })
-
-        for node, capture_name in execute_query(self.language, query_str, root_node):
-            if capture_name == 'function_node':
-                _bucket_for(node)
-            elif capture_name == 'name':
-                fn = _fn_for_name(node)
-                if fn:
-                    b = _bucket_for(fn)
-                    b['name'] = self._get_node_text(node)
-            elif capture_name == 'params':
-                fn = _fn_for_params(node)
-                if fn:
-                    b = _bucket_for(fn)
-                    b['params'] = node
-            elif capture_name == 'single_param':
-                fn = _fn_for_params(node)
-                if fn:
-                    b = _bucket_for(fn)
-                    b['single_param'] = node
-
-        # Build Function entries
-        for _, data in captures_by_function.items():
-            func_node = data['node']
-
-            # Backfill name for method_definition if query didn't capture it
-            name = data.get('name')
-            if not name and func_node.type == 'method_definition':
-                nm = func_node.child_by_field_name('name')
-                if nm:
-                    name = self._get_node_text(nm)
-            if not name:
-                continue  # skip nameless functions
-
-            # Parameters
-            args = []
-            if data.get('params'):
-                args = self._extract_parameters(data['params'])
-            elif data.get('single_param'):
-                args = [self._get_node_text(data['single_param'])]
+        for func_node, _ in execute_query(self.language, JS_QUERIES['functions'], root_node):
+            name_node = function_name(func_node)
+            if name_node is None:
+                continue
+            name = self._get_node_text(name_node)
+            params, single_param = (func_node.child_by_field_name(field) for field in ('parameters', 'parameter'))
+            args = self._extract_parameters(params) if params else \
+                [self._get_node_text(single_param)] if single_param else []
 
             # Context & docstring
             context, context_type, context_line = self._get_parent_context(func_node)
@@ -640,7 +543,7 @@ class JavascriptTreeSitterParser:
         return imports
 
 
-    def _find_calls(self, root_node):
+    def _find_calls(self, root_node, commonjs=None):
         calls = []
         query_str = JS_QUERIES['calls']
         for node, capture_name in execute_query(self.language, query_str, root_node):
@@ -673,12 +576,33 @@ class JavascriptTreeSitterParser:
                     "line_number": node.start_point[0] + 1,
                     "args": args,
                     "inferred_obj_type": None,
+                    "js_call": node.start_byte,
                     "context": self._get_parent_context(node),
                     "class_context": self._call_class_context(node),
                     "lang": self.language_name,
                     "is_dependency": False,
                 }
                 calls.append(call_data)
+                if commonjs is None or not call_node:
+                    continue
+                callee = call_node.child_by_field_name('function') or call_node.child_by_field_name('constructor')
+                target = commonjs.require_target(callee)
+                if target:
+                    call_data["require_target"] = target
+                # `require('./routes')(app)` also calls what it loads.
+                target = commonjs.require_target(call_node) if name == 'require' else None
+                outer = call_node.parent
+                if target and outer.type == 'call_expression' and outer.child_by_field_name('function') == call_node:
+                    calls.append({
+                        **{key: value for key, value in call_data.items() if key != "js_call"},
+                        "full_name": self._get_node_text(outer),
+                        "args": [
+                            self._get_node_text(arg)
+                            for arg in outer.child_by_field_name('arguments').named_children
+                            if arg.type != 'comment'
+                        ],
+                        "require_target": target,
+                    })
         return calls
 
 

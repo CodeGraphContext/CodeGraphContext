@@ -10,7 +10,7 @@ const { outputText } = ts.transpileModule(source, {
 });
 const {
   executeClientAIQuery, generateLLMSummary, saveLLMConfig, loadLLMConfig,
-  clearLLMConfig, DEFAULT_ANTHROPIC_MODEL,
+  clearLLMConfig, DEFAULT_ANTHROPIC_MODEL, LLM_PROVIDERS, isLLMConfigured, resolveBaseUrl,
 } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`);
 
 const nodes = [
@@ -176,4 +176,117 @@ test('Anthropic configuration persists and can be cleared', (t) => {
   assert.deepEqual(loadLLMConfig(), saved);
   clearLLMConfig();
   assert.deepEqual(loadLLMConfig(), { provider: 'none', apiKey: '' });
+});
+
+const chatReply = (content, finish_reason = 'stop') => ({ choices: [{ finish_reason, message: { content } }] });
+const request = (fetch) => {
+  const [url, options] = fetch.mock.calls[0].arguments;
+  return { url, headers: options.headers, body: JSON.parse(options.body) };
+};
+
+test('Requesty uses the same endpoint and default model as the Python visualizer', async (t) => {
+  const server = await readFile(new URL('../../src/codegraphcontext/viz/server.py', import.meta.url), 'utf8');
+  const [, endpoint] = server.match(/REQUESTY_API_BASE"\)\s+base_url = \(base_url or "([^"]+)"/);
+  const [, model] = server.match(/REQUESTY_MODEL"\) or "([^"]+)"/);
+
+  const fetch = mockResponse(t, chatReply(JSON.stringify(answer)));
+  const result = await executeClientAIQuery('Explain', nodes, links, { provider: 'requesty', apiKey: ' rq-key ' });
+  assert.equal(result.success, true);
+  assert.deepEqual(result.nodes, [{ id: 1 }, { id: 'db' }]);
+  const { url, headers, body } = request(fetch);
+  assert.equal(url, `${endpoint}/chat/completions`);
+  assert.equal(headers.Authorization, 'Bearer rq-key');
+  assert.equal(body.model, model);
+  assert.deepEqual(Object.keys(body), ['model', 'messages']);
+});
+
+test('OpenAI-compatible endpoints accept a custom URL and work without a key', async (t) => {
+  const fetch = mockResponse(t, chatReply(JSON.stringify(answer)));
+  const result = await executeClientAIQuery('Explain', nodes, links, {
+    provider: 'openai-compatible', apiKey: '', model: 'local-model', baseUrl: ' http://localhost:1234/v1/ ',
+  });
+  assert.equal(result.success, true);
+  const { url, headers, body } = request(fetch);
+  assert.equal(url, 'http://localhost:1234/v1/chat/completions');
+  assert.equal(headers.Authorization, undefined);
+  assert.equal(body.model, 'local-model');
+});
+
+test('Ollama requests fit the whole graph in the context and refuse truncation', async (t) => {
+  const many = Array.from({ length: 1000 }, (_, id) => ({ id, name: `handler${id}`, type: 'Function', filePath: `src/${id}.ts` }));
+  const fetch = mockResponse(t, { done_reason: 'stop', message: { content: '{"explanation":"ok","nodeIds":["7",99999]}' } });
+  const result = await executeClientAIQuery('Explain', many, [], { provider: 'ollama', apiKey: '', model: 'llama3.2' });
+  assert.equal(result.success, true);
+  // String IDs map back to the graph's own IDs; unknown ones are dropped.
+  assert.deepEqual(result.nodes, [{ id: 7 }]);
+  const { url, headers, body } = request(fetch);
+  assert.equal(url, 'http://localhost:11434/api/chat');
+  assert.equal(headers.Authorization, undefined);
+  assert.equal(body.stream, false);
+  assert.equal(body.truncate, false);
+  assert.equal(body.format, 'json');
+  assert.ok(body.options.num_ctx >= body.messages[0].content.length / 3 + body.options.num_predict);
+});
+
+test('Ollama errors name the missing model or how to allow this site', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  const ollama = { provider: 'ollama', apiKey: '', model: 'nope' };
+  const mocked = mockResponse(t, { error: "model 'nope' not found" }, 404);
+  assert.equal((await executeClientAIQuery('Explain', nodes, links, ollama)).error, "Ollama API error: 404 — model 'nope' not found");
+  mocked.mock.mockImplementation(async () => { throw new TypeError('Failed to fetch'); });
+  assert.match((await executeClientAIQuery('Explain', nodes, links, ollama)).error,
+    /Could not reach Ollama at http:\/\/localhost:11434\..*OLLAMA_ORIGINS=\S+ ollama serve/);
+});
+
+for (const [provider, reply] of [
+  ['requesty', chatReply('{"explanation":', 'length')],
+  ['ollama', { done_reason: 'length', message: { content: '{"explanation":' } }],
+]) {
+  test(`${provider} reports a cut-off answer`, async (t) => {
+    t.mock.method(console, 'error', () => {});
+    mockResponse(t, reply);
+    const result = await executeClientAIQuery('Explain', nodes, links, { provider, apiKey: 'k', model: 'm' });
+    assert.match(result.error, /response limit/);
+  });
+}
+
+for (const wrap of [
+  json => '```json\n' + json + '\n```',
+  json => '```\n' + json + '\n```',
+  json => 'Here is the answer:\n' + json + '\nLet me know if you need more.',
+]) {
+  test(`parses JSON wrapped like ${JSON.stringify(wrap('{…}'))}`, async (t) => {
+    mockResponse(t, chatReply(wrap(JSON.stringify(answer))));
+    const result = await executeClientAIQuery('Explain', nodes, links, { provider: 'requesty', apiKey: 'k' });
+    assert.equal(result.explanation, answer.explanation);
+  });
+}
+
+test('each provider requires only the fields it needs', () => {
+  const ok = (config) => isLLMConfigured({ apiKey: '', ...config });
+  assert.equal(ok({ provider: 'none' }), false);
+  assert.equal(ok({ provider: 'removed-provider', apiKey: 'k' }), false);
+  for (const provider of ['gemini', 'mistral', 'anthropic', 'requesty']) {
+    assert.equal(ok({ provider, apiKey: '  ' }), false);
+    assert.equal(ok({ provider, apiKey: 'k' }), true);
+  }
+  assert.equal(ok({ provider: 'ollama' }), false);
+  assert.equal(ok({ provider: 'ollama', model: 'llama3.2' }), true);
+  assert.equal(ok({ provider: 'openai-compatible', model: 'm' }), false);
+  assert.equal(ok({ provider: 'openai-compatible', baseUrl: 'http://localhost:1234/v1' }), false);
+  assert.equal(ok({ provider: 'openai-compatible', model: 'm', baseUrl: 'http://localhost:1234/v1' }), true);
+  for (const info of Object.values(LLM_PROVIDERS)) assert.ok(info.defaultModel || info.modelLabel);
+});
+
+test('base URLs are normalized and limited to HTTP(S)', () => {
+  const url = (provider, baseUrl) => resolveBaseUrl({ provider, apiKey: '', baseUrl });
+  assert.equal(url('openai-compatible', 'https://host/v1/chat/completions'), 'https://host/v1');
+  assert.equal(url('ollama', 'http://localhost:11434/v1/'), 'http://localhost:11434');
+  assert.equal(url('ollama', ''), 'http://localhost:11434');
+  assert.equal(url('ollama', 'http://api/proxy/api/chat/'), 'http://api/proxy');
+  assert.equal(url('ollama', 'http://api'), 'http://api');
+  for (const bad of ['', 'localhost:1234', 'javascript:alert(1)', 'not a url',
+    'https://name:password@host/v1', 'http://host/v1?token=abc', 'http://host/v1#chat']) {
+    assert.equal(url('openai-compatible', bad), null);
+  }
 });

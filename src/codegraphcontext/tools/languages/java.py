@@ -4,6 +4,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import re
 from codegraphcontext.utils.debug_log import debug_log, info_logger, error_logger, warning_logger
 from codegraphcontext.utils.tree_sitter_manager import execute_query
+from .java_scopes import CALLS, call_id, collect_scopes
 
 # Spring stereotype annotations → canonical label written to the graph (#887)
 _SPRING_CLASS_STEREOTYPES: Dict[str, str] = {
@@ -29,6 +30,11 @@ _SPRING_HTTP_MAPPINGS: Dict[str, Optional[str]] = {
 
 # Annotations that indicate dependency injection (#887)
 _SPRING_INJECT_ANNOTATIONS = frozenset({"Autowired", "Inject", "Resource"})
+
+_JAVA_NON_CLASS_RETURN_TYPES = frozenset({
+    "void", "boolean", "byte", "short", "int", "long", "float", "double", "char",
+})
+
 
 # ── ORM / Datasource annotation constants (#843) ─────────────────────────────
 
@@ -159,6 +165,14 @@ JAVA_QUERIES = {
                 (generic_type)
             ] @name
         ) @call_node
+
+        (explicit_constructor_invocation
+            constructor: (_) @name
+        ) @call_node
+
+        (enum_constant
+            name: (identifier) @name
+        ) @call_node
     """,
 }
 
@@ -235,8 +249,13 @@ class JavaTreeSitterParser:
                 elif capture_name == "calls":
                     parsed_calls = self._parse_calls(results, source_code, var_type_map)
 
-            # Spring injection extraction (#887) — needs tree + all types
-            spring_injections = self._extract_spring_injections(tree, path, parsed_classes + parsed_interfaces)
+            # Spring injection & @Bean extraction (#887) — needs tree + all types
+            spring_injections = self._extract_spring_injections(
+                tree, path, package_name=package_name, imports=parsed_imports
+            )
+            spring_bean_provisions = self._extract_spring_bean_provisions(
+                tree, path, package_name=package_name, imports=parsed_imports
+            )
 
             # ORM / datasource mapping extraction (#843)
             orm_mappings = self._extract_orm_mappings(tree, path, parsed_classes + parsed_interfaces, parsed_functions)
@@ -250,7 +269,9 @@ class JavaTreeSitterParser:
                 "variables": parsed_variables,
                 "imports": parsed_imports,
                 "function_calls": parsed_calls,
+                "java_scopes": collect_scopes(tree.root_node, package_name),
                 "spring_injections": spring_injections,
+                "spring_bean_provisions": spring_bean_provisions,
                 "orm_mappings": orm_mappings,
                 "is_dependency": is_dependency,
                 "lang": self.language_name,
@@ -855,62 +876,147 @@ class JavaTreeSitterParser:
 
         return mappings
 
+    def _enclosing_type_declaration(self, node: Any) -> Any:
+        """Return the immediate enclosing class/interface/enum/record AST node."""
+        owner = node.parent
+        while owner and owner.type not in {
+            "class_declaration",
+            "interface_declaration",
+            "enum_declaration",
+            "record_declaration",
+        }:
+            owner = owner.parent
+        return owner
+
     def _extract_spring_injections(
         self,
         tree: Any,
         path: Path,
-        parsed_classes: List[Dict[str, Any]],
+        parsed_classes: Optional[List[Dict[str, Any]]] = None,
+        *,
+        package_name: Optional[str] = None,
+        imports: Optional[List[Dict[str, Any]]] = None,
     ) -> List[Dict[str, Any]]:
         """Walk field_declaration nodes and emit injection records for @Autowired/@Inject fields.
 
-        Returns a list of dicts with keys:
-            injector_class, injector_path, injected_class, field_name, inject_line
+        Uses the immediate enclosing AST type declaration so nested classes
+        do not inherit outer-class context.
         """
-        if not parsed_classes:
-            return []
-
-        # Build quick lookup: line range -> class name
-        class_ranges = []
-        for cls in parsed_classes:
-            class_ranges.append((cls["line_number"], cls.get("end_line", 999999), cls["name"]))
-
-        def _class_at_line(line: int) -> Optional[str]:
-            for start, end, name in class_ranges:
-                if start <= line <= end:
-                    return name
-            return None
-
+        import_names = [imp["name"] for imp in (imports or []) if imp.get("name")]
         injections: List[Dict[str, Any]] = []
 
         def _walk(node: Any) -> None:
             if node.type == "field_declaration":
                 annotations = self._get_node_annotations(node)
-                ann_names = {n for n, _ in annotations}
+                ann_names = {n.split(".")[-1] for n, _ in annotations}
                 if ann_names & _SPRING_INJECT_ANNOTATIONS:
-                    # Get declared type (the field type, e.g. UserService)
-                    type_node = node.child_by_field_name("type")
-                    if type_node:
-                        field_type = self._strip_generic(self._get_node_text(type_node))
-                        # Get field variable name
-                        for child in node.children:
-                            if child.type == "variable_declarator":
-                                name_node = child.child_by_field_name("name")
-                                if name_node:
-                                    field_line = node.start_point[0] + 1
-                                    injector_cls = _class_at_line(field_line)
-                                    if injector_cls:
+                    owner = self._enclosing_type_declaration(node)
+                    owner_name_node = owner.child_by_field_name("name") if owner else None
+                    if owner_name_node:
+                        injector_cls = self._get_node_text(owner_name_node)
+                        type_node = node.child_by_field_name("type")
+                        if type_node:
+                            raw_type = self._strip_generic(self._get_node_text(type_node))
+                            raw_type = raw_type.rstrip("[]").strip()
+                            simple_type = raw_type.split(".")[-1]
+                            for child in node.children:
+                                if child.type == "variable_declarator":
+                                    name_node = child.child_by_field_name("name")
+                                    if name_node and simple_type:
                                         injections.append({
                                             "injector_class": injector_cls,
                                             "injector_path": str(path),
-                                            "injected_class": field_type,
+                                            "injected_class": simple_type,
+                                            "injected_type": raw_type,
+                                            "source_package": package_name,
+                                            "imports": import_names,
                                             "field_name": self._get_node_text(name_node),
-                                            "inject_line": field_line,
+                                            "inject_line": node.start_point[0] + 1,
                                         })
             for child in node.children:
                 _walk(child)
 
         _walk(tree.root_node)
         return injections
+
+    def _bean_method_name(self, method: Any) -> Optional[str]:
+        """Read @Bean's first explicit name, falling back to its method name."""
+        modifiers = self._get_modifiers_node(method)
+        method_name = method.child_by_field_name("name")
+        if not modifiers or not method_name:
+            return None
+        for annotation in modifiers.named_children:
+            if annotation.type not in ("annotation", "marker_annotation"):
+                continue
+            name, _ = self._get_annotation_details(annotation)
+            if name.rsplit(".", 1)[-1] != "Bean":
+                continue
+            arguments = annotation.child_by_field_name("arguments")
+            for arg in arguments.named_children if arguments else ():
+                if arg.type == "element_value_pair":
+                    key = arg.child_by_field_name("key")
+                    if not key or self._get_node_text(key) not in ("name", "value"):
+                        continue  # e.g. initMethod and destroyMethod
+                    arg = arg.child_by_field_name("value")
+                if arg and arg.type == "element_value_array_initializer":
+                    arg = next((n for n in arg.named_children if n.type != "comment"), None)
+                if arg and arg.type == "string_literal":
+                    explicit = self._get_node_text(arg)[1:-1]
+                    if explicit:
+                        return explicit
+            return self._get_node_text(method_name)
+        return None
+
+    def _extract_spring_bean_provisions(
+        self,
+        tree: Any,
+        path: Path,
+        parsed_classes: Optional[List[Dict[str, Any]]] = None,
+        *,
+        package_name: Optional[str] = None,
+        imports: Optional[List[Dict[str, Any]]] = None,
+    ) -> List[Dict[str, Any]]:
+        """Emit PROVIDES_BEAN records for @Bean methods directly inside @Configuration classes."""
+        import_names = [imp["name"] for imp in (imports or []) if imp.get("name")]
+        provisions: List[Dict[str, Any]] = []
+
+        def _is_configuration_class(owner: Any) -> bool:
+            if not owner or owner.type != "class_declaration":
+                return False
+            return any(
+                ann_name == "Configuration" or ann_name.endswith(".Configuration")
+                for ann_name, _ in self._get_node_annotations(owner)
+            )
+
+        def _walk(node: Any) -> None:
+            if node.type == "method_declaration":
+                owner = self._enclosing_type_declaration(node)
+                if _is_configuration_class(owner):
+                    bean_name = self._bean_method_name(node)
+                    if bean_name is not None:
+                        name_node = node.child_by_field_name("name")
+                        type_node = node.child_by_field_name("type")
+                        if name_node and type_node:
+                            raw_type = self._strip_generic(self._get_node_text(type_node))
+                            raw_type = raw_type.rstrip("[]").strip()
+                            simple_type = raw_type.split(".")[-1]
+                            if simple_type and simple_type not in _JAVA_NON_CLASS_RETURN_TYPES:
+                                func_name = self._get_node_text(name_node)
+                                provisions.append({
+                                    "provider_func": func_name,
+                                    "provider_path": str(path),
+                                    "provider_line": node.start_point[0] + 1,
+                                    "bean_class": simple_type,
+                                    "bean_type": raw_type,
+                                    "source_package": package_name,
+                                    "imports": import_names,
+                                    "bean_name": bean_name,
+                                })
+            for child in node.children:
+                _walk(child)
+
+        _walk(tree.root_node)
+        return provisions
 
     def _parse_imports(self, captures: list, source_code: str) -> list[dict]:
         imports = []
@@ -928,6 +1034,7 @@ class JavaTreeSitterParser:
                             "full_import_name": import_path,
                             "line_number": node.start_point[0] + 1,
                             "alias": None,
+                            "is_static": re.match(r'import\s+static\s', import_text) is not None,
                             "context": (None, None),
                             "lang": self.language_name,
                             "is_dependency": False,
@@ -955,7 +1062,7 @@ class JavaTreeSitterParser:
 
                     # Ensure we identify the full call node
                     call_node = node.parent
-                    while call_node and call_node.type not in ("method_invocation", "object_creation_expression"):
+                    while call_node and call_node.type not in CALLS:
                         call_node = call_node.parent
 
                     if not call_node:
@@ -1018,6 +1125,8 @@ class JavaTreeSitterParser:
                         "lang": self.language_name,
                         "is_dependency": False,
                     }
+                    if call_node.type in CALLS:
+                        call_data["java_call"] = call_id(call_node)
                     calls.append(call_data)
                 except Exception as e:
                     error_logger(f"Error parsing call: {e}")
@@ -1172,6 +1281,16 @@ class JavaTreeSitterParser:
             type_name = self._strip_generic(type_name)
             types.append(primitive_types.get(type_name, type_name))
         return types
+
+
+def is_call_reference(text_after_name: str) -> bool:
+    """Whether a reference to a method or constructor that `(` does not follow is a call.
+
+    Hook for the SCIP parser. Always true: Java has no function values, so what is left is
+    `new Foo<>(…)`, a method reference (`Foo::bar`), or an enum constant without arguments,
+    which calls its constructor.
+    """
+    return True
 
 
 def pre_scan_java(files: list[Path], parser_wrapper) -> dict:

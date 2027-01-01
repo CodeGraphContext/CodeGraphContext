@@ -134,6 +134,8 @@ def test_write_scip_call_edges_queries_normalized_paths(tmp_path: Path) -> None:
     writer.write_scip_call_edges(
         {
             "reranker.py": {
+                "path": raw,
+                "functions": [{"name": "rank", "line_number": 1}, {"name": "score", "line_number": 4}],
                 "function_calls_scip": [edge],
                 "module_level_calls_scip": [{**edge, "caller_symbol": None, "caller_line": 0}],
             }
@@ -141,6 +143,7 @@ def test_write_scip_call_edges_queries_normalized_paths(tmp_path: Path) -> None:
         lambda symbol: "rank",
     )
 
-    assert driver.session_obj.calls
-    assert {row["caller_file"] for row in driver.session_obj.calls} == {stored}
-    assert {row["callee_file"] for row in driver.session_obj.calls} == {stored}
+    rows = [row for call in driver.session_obj.calls for row in call["batch"]]
+    assert len(rows) == 2
+    assert {row["caller_file"] for row in rows} == {stored}
+    assert {row["callee_file"] for row in rows} == {stored}

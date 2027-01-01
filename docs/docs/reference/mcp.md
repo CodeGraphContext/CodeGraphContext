@@ -14,6 +14,14 @@ arguments, defaults, enums and nested constraints. It replaces manually
 maintained tool counts and old version labels. The connected server remains
 authoritative for its installed version and `disabledTools` configuration.
 
+To hide tools from every client, list them under `disabledTools` in an `mcp.json`
+in the server's working directory. `cgc mcp setup` keeps this list when it
+rewrites the file:
+
+```json
+{"mcpServers": {"CodeGraphContext": {"tools": {"disabledTools": ["delete_repository"]}}}}
+```
+
 See [MCP setup](../getting-started/mcp-setup.md) for client configuration and
 [operating notes](mcp-operating-notes.md) for backend, memory, offline and
 lifecycle limitations.
@@ -70,7 +78,7 @@ be a class/module disambiguator. It is not a database-context switch.
 | Call chain | `start_function->end_function`; results contain ordered functions and call-site data. |
 | Class hierarchy/overrides | A class or method with its class context. |
 | Importers/module dependencies | A module name, with repository scope when needed. |
-| Argument/decorator lookup | Stored argument/decorator text; decorators use forms such as `@route`. Exact annotation membership differs from dead-code substring exclusions. |
+| Argument/decorator lookup | An argument name or type, or a decorator name such as `app.route`. The leading `@` is optional, and `app.route` also matches `@app.route("/users")`. Names match exactly, unlike dead-code exclusions, which match substrings. |
 | `who_modifies` | Legacy name for stored variable bindings and their containing scopes. It does not perform general write-site, alias or dataflow analysis. |
 | Complexity | Stored per-function scores and rankings; inspect the language's decision model. |
 | Dead code | A heuristic candidate list with confidence/reason, not permission to delete a function. Dynamic/framework/external uses can be missing. |
