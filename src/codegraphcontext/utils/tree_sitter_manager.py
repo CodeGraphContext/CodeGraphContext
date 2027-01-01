@@ -334,6 +334,10 @@ def create_parser(lang: str) -> Parser:
 # the query step is serialised, and it is a small fraction of per-file work.
 _QUERY_LOCK = threading.Lock()
 
+#: Compiled queries by (language, text); only touched while holding the lock.
+_QUERIES: dict = {}
+_MAX_QUERIES = 1024
+
 
 def execute_query(language: Language, query_string: str, node):
     """
@@ -460,16 +464,21 @@ def _ordered_captures(matches, capture_names=None):
 def _execute_query_locked(Query, language: Language, query_string: str, node):
     """Body of `execute_query`; callers must hold `_QUERY_LOCK`."""
 
-    # 1. Create the Query object
-    try:
-        # New API (0.22+)
-        query = Query(language, query_string)
-    except (TypeError, ValueError, AttributeError):
-        # Old API (< 0.22)
+    # 1. Create the Query object, once: compiling one takes far longer than running it
+    query = _QUERIES.get((language, query_string))
+    if query is None:
         try:
-            query = language.query(query_string)
-        except Exception as e:
-            raise Exception(f"Failed to create query: {e}")
+            # New API (0.22+)
+            query = Query(language, query_string)
+        except (TypeError, ValueError, AttributeError):
+            # Old API (< 0.22)
+            try:
+                query = language.query(query_string)
+            except Exception as e:
+                raise Exception(f"Failed to create query: {e}")
+        if len(_QUERIES) >= _MAX_QUERIES:  # queries built from the code being read
+            _QUERIES.clear()
+        _QUERIES[language, query_string] = query
 
     capture_names = _capture_names(query)
 

@@ -220,3 +220,29 @@ def test_the_scanner_catches_aliases_and_getattr():
     assert any("QC" in f for f in found)
     assert any("getattr" in f for f in found)
     assert any(".matches()" in f for f in found)
+
+
+def test_a_query_is_compiled_once(monkeypatch):
+    """Compiling a query takes far longer than running it, and the same few run on every file."""
+    import tree_sitter
+
+    from codegraphcontext.utils import tree_sitter_manager
+
+    monkeypatch.setattr(tree_sitter_manager, "_QUERIES", {})
+    compiled = []
+    real = tree_sitter.Query
+
+    def counting(language, text):
+        compiled.append(text)
+        return real(language, text)
+
+    monkeypatch.setattr(tree_sitter, "Query", counting)
+    manager = tree_sitter_manager.get_tree_sitter_manager()
+    language = manager.get_language_safe("c")
+    found = []
+    for source in (b"int a;", b"int b;"):
+        tree = manager.create_parser("c").parse(source)
+        found += [node.text for node, _ in tree_sitter_manager.execute_query(
+            language, "(declaration declarator: (identifier) @name)", tree.root_node)]
+    assert found == [b"a", b"b"]
+    assert len(compiled) == 1
