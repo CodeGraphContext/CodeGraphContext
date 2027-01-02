@@ -110,3 +110,22 @@ object Service {
     assert by_name["higherOrder"]["parameters"] == ["f", "x"]
     # 'args' mirrors 'parameters' for consumers that read either key.
     assert by_name["generic"]["args"] == ["m", "n"]
+
+
+@pytest.mark.parametrize(
+    "call, expected",
+    [
+        ("b.pick(1)", [("pick", "b.pick")]),
+        ("b.pick[Int](1)", [("pick", "b.pick")]),
+        ("pick[Int](1)", [("pick", "pick")]),
+        ("Tool.pick[Int](1)", [("pick", "Tool.pick")]),
+        ("b.pick[Box](b).other[Int](1)", [("other", "b.pick[Box](b).other"), ("pick", "b.pick")]),
+    ],
+)
+def test_call_with_type_arguments_is_named_after_the_method(parser, tmp_path, call, expected):
+    """`b.pick[Int](1)` calls `pick`, as `b.pick(1)` does."""
+    source = tmp_path / "Main.scala"
+    source.write_text(f"object Main {{\n  def run(b: Box) = {call}\n}}\n", encoding="utf-8")
+    calls = parser.parse(source)["function_calls"]
+    assert sorted((c["name"], c["full_name"]) for c in calls) == expected
+    assert all(c["inferred_obj_type"] is None for c in calls)
