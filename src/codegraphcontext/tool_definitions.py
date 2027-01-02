@@ -621,5 +621,29 @@ TOOLS = {
                 }
             }
         }
+    },
+
+    "get_code_owners": {
+        "name": "get_code_owners",
+        "description": (
+            "Resolve GitHub CODEOWNERS ownership for a repository-relative file or "
+            "directory path. Returns the owning handles, the matched pattern, the "
+            "CODEOWNERS source file, and the rule line. Reports owned=false when "
+            "no valid rule matches. Does not access the graph database."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "Repository-relative file or directory path to resolve ownership for."
+                },
+                "repo_path": {
+                    "type": "string",
+                    "description": "Optional repository root. Defaults to the server working directory."
+                }
+            },
+            "required": ["path"]
+        }
     }
 }

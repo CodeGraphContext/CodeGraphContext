@@ -39,6 +39,7 @@ NO_GRAPH_READ = {
     "discover_codegraph_contexts": "filesystem scan",
     "switch_context": "reconnects; a connection probe",
     "analyze_architectural_evolution": "reads git history first and returns before any graph read without it",
+    "get_code_owners": "filesystem CODEOWNERS lookup, no graph read",
 }
 
 ARGS = {
