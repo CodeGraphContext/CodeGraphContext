@@ -428,6 +428,34 @@ def test_consecutive_wildcard_edge_cases(tmp_path):
     assert resolve_code_owners(repo, "other/apps/x.md")["owned"] is False
 
 
+def test_consecutive_asterisk_edge_cases(tmp_path):
+    # foo**bar collapses to ordinary wildcard
+    repo = make_repo(tmp_path, "foo**bar @t\n")
+    assert resolve_code_owners(repo, "fooXXbar")["owned"] is True
+    assert resolve_code_owners(repo, "foo/bar")["owned"] is False
+
+    # three or more asterisks are ordinary wildcards, not recursive
+    repo = make_repo(tmp_path, "a/***/b @t\n")
+    assert resolve_code_owners(repo, "a/x/b")["owned"] is True
+    assert resolve_code_owners(repo, "a/x/y/b")["owned"] is False
+
+    # foo***bar / foo****bar behave as ordinary wildcards
+    repo = make_repo(tmp_path, "foo***bar @t\n")
+    assert resolve_code_owners(repo, "fooXXbar")["owned"] is True
+    assert resolve_code_owners(repo, "foo/bar")["owned"] is False
+
+    # standalone forms preserved
+    repo = make_repo(tmp_path, "**/foo @t\n")
+    assert resolve_code_owners(repo, "foo")["owned"] is True
+    assert resolve_code_owners(repo, "x/foo")["owned"] is True
+    repo = make_repo(tmp_path, "abc/** @t\n")
+    assert resolve_code_owners(repo, "abc/x")["owned"] is True
+    assert resolve_code_owners(repo, "abc/x/y")["owned"] is True
+    repo = make_repo(tmp_path, "a/**/b @t\n")
+    assert resolve_code_owners(repo, "a/b")["owned"] is True
+    assert resolve_code_owners(repo, "a/x/y/b")["owned"] is True
+
+
 def test_char_range_treated_literally(tmp_path):
     repo = make_repo(tmp_path, "src/[a-z]/*.py @t\n")
     # should not match src/foo/x.py via range; treated literally

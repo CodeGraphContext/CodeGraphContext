@@ -180,24 +180,28 @@ def _translate_segment(seg: str) -> str:
 
 
 def _normalize_double_stars(pat: str) -> str:
-    """Collapse non-standalone ``**`` into a single ``*``.
+    """Normalize consecutive-asterisk runs.
 
-    Gitignore only gives ``**`` recursive semantics in the leading ``**/``,
-    trailing ``/**`` and intermediate ``/**/`` forms. Any other consecutive
-    asterisks are ordinary wildcards, so ``foo**bar`` behaves like ``foo*bar``.
+    Only a run of exactly two asterisks that is a standalone path segment
+    (bounded by ``/`` or string boundaries) keeps recursive ``**`` semantics.
+    Every other run of asterisks collapses to a single ordinary ``*``.
     """
     result: list[str] = []
     i = 0
     n = len(pat)
     while i < n:
-        if pat.startswith("**", i):
+        if pat[i] == "*":
+            j = i
+            while j < n and pat[j] == "*":
+                j += 1
+            run_len = j - i
             prev_ok = i == 0 or pat[i - 1] == "/"
-            next_ok = i + 2 == n or pat[i + 2] == "/"
-            if prev_ok and next_ok:
+            next_ok = j == n or pat[j] == "/"
+            if run_len == 2 and prev_ok and next_ok:
                 result.append("**")
             else:
                 result.append("*")
-            i += 2
+            i = j
             continue
         result.append(pat[i])
         i += 1
