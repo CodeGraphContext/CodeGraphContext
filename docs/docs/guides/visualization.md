@@ -146,9 +146,28 @@ The default endpoint is `https://router.requesty.ai/v1` and the default model is
 `REQUESTY_MODEL=anthropic/claude-sonnet-5-5`. Set
 `REQUESTY_API_BASE=https://router.eu.requesty.ai/v1` to use the EU endpoint.
 
-All other provider keys keep their priority over Requesty, and an explicit
+All provider keys except Infron keep their priority over Requesty, and an explicit
 `LITELLM_MODEL` takes precedence over all of them. Use only the Requesty key and
 unset `LITELLM_MODEL` to select it.
+
+### Natural-language graph queries with Infron
+
+Set an [Infron inference key](https://infron.ai/dashboard/apiKeys) on the visualization
+server. Leave `LITELLM_MODEL` and the other graph query provider keys unset to use
+Infron. They all take precedence.
+
+```bash
+export INFRON_API_KEY="your-infron-key"
+cgc visualize
+```
+
+The server sends the question, graph schema and query results to the selected
+provider to generate a read-only Cypher query and explain its results. These calls
+can incur charges.
+
+The default model is `openai/gpt-4o-mini`. Keep the vendor prefix when setting
+`INFRON_MODEL`. The default API base is `https://llm.onerouter.pro/v1`. Only change
+`INFRON_API_BASE` for a trusted proxy since it receives your key and graph data.
 
 ---
 
