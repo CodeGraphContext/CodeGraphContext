@@ -36,7 +36,13 @@ RUST_QUERIES = {
             (scoped_identifier name: (identifier) @name)
         ]))
     """,
+    "macro_arguments": """
+        (macro_invocation (token_tree) @arguments)
+    """,
 }
+
+#: Tokens a path or a receiver in macro arguments can consist of.
+_PATH_TOKENS = ("identifier", "self", "super", "crate", "primitive_type", "metavariable")
 
 class RustTreeSitterParser:
     """A Rust-specific parser using tree-sitter."""
@@ -449,7 +455,91 @@ class RustTreeSitterParser:
                         "is_dependency": False,
                     }
                 )
+        for node, capture_name in execute_query(self.language, RUST_QUERIES["macro_arguments"], root_node):
+            if capture_name == "arguments":
+                calls.extend(self._find_macro_calls(node))
         return calls
+
+    def _find_macro_calls(self, token_tree: Any) -> list[Dict[str, Any]]:
+        """Finds the calls in macro arguments, e.g. `add` in `println!("{}", add(1, 2))`.
+
+        The grammar does not parse macro arguments: they are a flat list of tokens, in
+        which a call is a name followed by a token tree in parentheses.
+        """
+        calls = []
+        tokens = token_tree.children
+        for index, arguments in enumerate(tokens):
+            if arguments.type != "token_tree":
+                continue
+            calls.extend(self._find_macro_calls(arguments))
+
+            name_index = self._before_turbofish(tokens, index - 1)
+            if arguments.children[0].type != "(" or name_index < 0 or tokens[name_index].type != "identifier":
+                continue
+            start = self._callee_start(tokens, name_index)
+            if start > 0 and tokens[start - 1].type == "fn":
+                continue
+
+            inferred_obj_type = None
+            if name_index > 1 and tokens[name_index - 1].type == "::":
+                scope = self._before_turbofish(tokens, name_index - 2)
+                if scope >= 0 and tokens[scope].type in _PATH_TOKENS:
+                    inferred_obj_type = self._get_node_text(tokens[scope])
+
+            calls.append(
+                {
+                    "name": self._get_node_text(tokens[name_index]),
+                    "full_name": self._get_token_text(tokens[start : index + 1]),
+                    "line_number": tokens[name_index].start_point[0] + 1,
+                    "args": self._split_macro_call_args(arguments),
+                    "inferred_obj_type": inferred_obj_type,
+                    "context": self._get_parent_context(arguments),
+                    "lang": self.language_name,
+                    "is_dependency": False,
+                }
+            )
+        return calls
+
+    def _before_turbofish(self, tokens: list[Any], index: int) -> int:
+        """The index of the name in `name::<T>` if that ends at `index`, else `index`."""
+        depth = 0
+        for i in range(index, -1, -1):
+            depth += {">": 1, ">>": 2, "<": -1, "<<": -2}.get(tokens[i].type, 0)
+            if depth <= 0:
+                return i - 2 if i < index and i > 1 and tokens[i - 1].type == "::" else index
+        return index
+
+    def _callee_start(self, tokens: list[Any], index: int) -> int:
+        """The index at which the path or the receiver of the name at `index` starts."""
+        while index > 1 and tokens[index - 1].type in ("::", "."):
+            previous = self._before_turbofish(tokens, index - 2)
+            if tokens[index - 1].type == ".":
+                while previous >= 0 and tokens[previous].type in ("token_tree", "?"):
+                    previous = self._before_turbofish(tokens, previous - 1)
+                if previous >= 0 and tokens[previous].type.endswith("_literal"):
+                    return previous
+                if previous < 0 or tokens[previous].type not in _PATH_TOKENS:
+                    return previous + 1
+            elif previous < 0 or tokens[previous].type not in _PATH_TOKENS:
+                break
+            index = previous
+        return index
+
+    def _get_token_text(self, tokens: list[Any]) -> str:
+        """The source text from the first to the last of these sibling tokens."""
+        parent = tokens[0].parent
+        return parent.text[tokens[0].start_byte - parent.start_byte : tokens[-1].end_byte - parent.start_byte].decode("utf-8")
+
+    def _split_macro_call_args(self, arguments: Any) -> list[str]:
+        """The arguments of a call in a macro: its tokens, split at the commas."""
+        args, current = [], []
+        for token in arguments.children[1:]:
+            if token.type not in (",", ")"):
+                current.append(token)
+            elif current:
+                args.append(self._get_token_text(current))
+                current = []
+        return args
 
 def pre_scan_rust(files: list[Path], parser_wrapper) -> dict:
     """Scans Rust files to create a map of function/struct/enum/trait names to their file paths."""

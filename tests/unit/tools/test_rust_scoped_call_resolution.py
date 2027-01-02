@@ -72,3 +72,33 @@ def test_scoped_constructor_calls_resolve_to_their_own_impl(tmp_path: Path):
         assert len([e for e in edges if e[1] == "new"]) == 2
     finally:
         manager.close_driver()
+
+
+def test_calls_in_macro_arguments_are_linked(tmp_path: Path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "main.rs").write_text(
+        "fn add(a: i32, b: i32) -> i32 { a + b }\n"
+        "fn plain() -> i32 { add(1, 2) }\n"
+        'fn text() -> String { format!("{}", add(1, 2)) }\n'
+        "fn items() -> Vec<i32> { vec![add(1, 2), 4] }\n"
+        'fn main() { println!("{} {} {:?}", plain(), text(), items()); }\n'
+        "#[test]\n"
+        "fn adds() { assert_eq!(add(1, 2), 3); }\n",
+        encoding="utf-8",
+    )
+    manager = KuzuDBManager(str(tmp_path / "db"))
+    driver = manager.get_driver()
+    try:
+        gb = GraphBuilder(_DBM(driver), _JM(), asyncio.new_event_loop())
+        asyncio.new_event_loop().run_until_complete(
+            gb.build_graph_from_path_async(repo, is_dependency=False)
+        )
+        with driver.session() as s:
+            rows = s.run("MATCH (a:Function)-[:CALLS]->(b:Function) RETURN a.name AS caller, b.name AS callee").data()
+        assert {(r["caller"], r["callee"]) for r in rows} == {
+            ("plain", "add"), ("text", "add"), ("items", "add"), ("adds", "add"),
+            ("main", "plain"), ("main", "text"), ("main", "items"),
+        }
+    finally:
+        manager.close_driver()
