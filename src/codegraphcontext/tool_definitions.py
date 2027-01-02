@@ -52,6 +52,27 @@ TOOLS = {
         }
     },
 
+    "cancel_job": {
+        "name": "cancel_job",
+        "description": (
+            "Request cooperative cancellation of a background indexing job. "
+            "Cancellation stops later indexing phases; the current native or "
+            "subprocess phase may finish before cancellation becomes observable. "
+            "A retry may return cancelled=false with cancel_requested=true when "
+            "cancellation is already pending. Use check_job_status to observe the "
+            "final state."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "job_id": {
+                    "type": "string",
+                    "description": "Job ID returned by add_code_to_graph or add_package_to_graph.",
+                }
+            },
+            "required": ["job_id"],
+        },
+    },
     "find_code": {
         "name": "find_code",
         "description": "Find relevant code snippets related to a keyword (e.g., function name, class name, or content).",

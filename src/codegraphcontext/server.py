@@ -455,6 +455,9 @@ class MCPServer:
     def list_jobs_tool(self, **args: Any) -> Dict[str, Any]:
         return management_handlers.list_jobs(self.job_manager)
 
+    def cancel_job_tool(self, **args: Any) -> Dict[str, Any]:
+        return management_handlers.cancel_job(self.job_manager, **args)
+
     def list_watched_paths_tool(self, **args) -> Dict[str, Any]:
         return watcher_handlers.list_watched_paths(self.code_watcher, **args)
 
@@ -862,6 +865,7 @@ class MCPServer:
             "add_code_to_graph": self.add_code_to_graph_tool,
             "check_job_status": self.check_job_status_tool,
             "list_jobs": self.list_jobs_tool,
+            "cancel_job": self.cancel_job_tool,
             "calculate_cyclomatic_complexity": self.calculate_cyclomatic_complexity_tool,
             "find_most_complex_functions": self.find_most_complex_functions_tool,
             "list_indexed_repositories": self.list_indexed_repositories_tool,
