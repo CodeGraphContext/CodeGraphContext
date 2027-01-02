@@ -412,6 +412,8 @@ class ScalaTreeSitterParser:
                     if node.type == "call_expression":
                          # function (child 0) arguments (child 1)
                          func_node = node.child_by_field_name("function")
+                         if func_node and func_node.type == "generic_function": # pick[Int] or obj.pick[Int]
+                             func_node = func_node.child_by_field_name("function")
                          if func_node:
                              if func_node.type == "field_expression": # obj.method
                                  call_name = self._get_node_text(func_node.child_by_field_name("field")) # or name?
@@ -419,12 +421,6 @@ class ScalaTreeSitterParser:
                              elif func_node.type == "identifier":
                                  call_name = self._get_node_text(func_node)
                                  full_name = call_name
-                             elif func_node.type == "generic_function":
-                                 # generic_function -> function
-                                 inner = func_node.child_by_field_name("function")
-                                 if inner:
-                                     full_name = self._get_node_text(inner)
-                                     call_name = full_name # simplified
 
                     if call_name == "unknown":
                          # Falback to text if simple
