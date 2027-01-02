@@ -528,7 +528,7 @@ class SwiftTreeSitterParser:
                         elif first_child.type == "navigation_expression":
                             # obj.method() pattern
                             for child in first_child.children:
-                                if child.type == "simple_identifier":
+                                if child.type in ("simple_identifier", "super_expression"):
                                     if not base_obj:
                                         base_obj = self._get_node_text(child)
                                 elif child.type == "navigation_suffix":
