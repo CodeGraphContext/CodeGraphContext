@@ -179,6 +179,9 @@ class DartTreeSitterParser:
             idx = siblings.index(call_node)
         except ValueError:
             return None
+        # `super.method()`: `super` is a keyword, not an identifier
+        if idx >= 2 and siblings[idx - 2].type == "super":
+            return "super"
         for i in range(idx - 1, -1, -1):
             sibling = siblings[i]
             if sibling.type in _CALL_PUNCTUATION:
@@ -567,6 +570,7 @@ class DartTreeSitterParser:
             args = [self._get_node_text(arg) for arg in arguments.named_children] if arguments is not None else []
 
             context, context_type, context_line = self._get_parent_context(target_node)
+            class_name, _, class_line = self._get_parent_context(target_node, types=CONTAINER_TYPES)
 
             calls.append({
                 "name": name,
@@ -575,6 +579,7 @@ class DartTreeSitterParser:
                 "start_byte": target_node.start_byte,
                 "args": args,
                 "context": (context, context_type, context_line),
+                "class_context": (class_name, class_line) if class_name else None,
                 "base_obj": receiver_name,
                 "lang": self.language_name,
                 "is_dependency": False,

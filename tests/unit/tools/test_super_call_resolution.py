@@ -1,4 +1,4 @@
-"""Issues #1938 and #1939: ``super`` calls whose base chain yields no method.
+"""Issues #1938, #1939 and #2175: where a ``super`` call leads.
 
 A super call reaches a method of a base class. When the resolver cannot find
 that method (the base lives outside the repository, such as an npm package or
@@ -7,6 +7,9 @@ is the calling method itself: a self-loop CALLS edge at confidence 1.0.
 
 ``super(Cls, self).m()`` in Python is the same call as ``super().m()`` inside
 ``Cls`` and walks the same base chain.
+
+Swift and Dart lost the ``super`` receiver while parsing, so an override that
+calls the method it overrides was linked to itself.
 """
 
 from pathlib import Path
@@ -15,11 +18,13 @@ from unittest.mock import MagicMock
 import pytest
 
 from codegraphcontext.tools.indexing.resolution.calls import build_function_call_groups
+from codegraphcontext.tools.languages.dart import DartTreeSitterParser, pre_scan_dart
 from codegraphcontext.tools.languages.javascript import (
     JavascriptTreeSitterParser,
     pre_scan_javascript,
 )
 from codegraphcontext.tools.languages.python import PythonTreeSitterParser
+from codegraphcontext.tools.languages.swift import SwiftTreeSitterParser, pre_scan_swift
 from codegraphcontext.utils.tree_sitter_manager import get_tree_sitter_manager
 
 
@@ -68,6 +73,40 @@ class SavingsAccount(Account):
 class Wallet:
     def pay(self, amount):
         return super(Wallet, self).pay(amount)
+"""
+
+PLAYERS_SWIFT = """\
+class Player {
+    func play() -> String { return "player" }
+    func stop() {}
+}
+
+class LoudPlayer: Player {
+    override func play() -> String { return super.play() }
+    override func stop() { super.stop() }
+    func replay() { self.play() }
+}
+
+class PlayerScreen: UIViewController {
+    override func viewDidLoad() { super.viewDidLoad() }
+}
+"""
+
+PLAYERS_DART = """\
+class Player {
+  String play() { return "player"; }
+  void stop() {}
+}
+
+class LoudPlayer extends Player {
+  String play() { return super.play(); }
+  void stop() { super.stop(); }
+  void replay() { this.play(); }
+}
+
+class PlayerScreen extends ChangeNotifier {
+  void dispose() { super.dispose(); }
+}
 """
 
 
@@ -157,3 +196,26 @@ def test_python_super_with_explicit_class_walks_its_bases(py_index):
     assert close_targets[19] == ("Account", 10)
     # Wallet has no base that defines pay: no pay -> pay self-loop
     assert 24 not in _edges_by_line(edges, "pay")
+
+
+@pytest.mark.parametrize(
+    "lang, parser, pre_scan, source",
+    [
+        ("swift", SwiftTreeSitterParser, pre_scan_swift, PLAYERS_SWIFT),
+        ("dart", DartTreeSitterParser, pre_scan_dart, PLAYERS_DART),
+    ],
+)
+def test_swift_and_dart_super_calls_reach_the_base_method(tmp_path, lang, parser, pre_scan, source):
+    wrapper = _wrapper(lang)
+    path = tmp_path / f"players.{lang}"
+    path.write_text(source)
+    files = [_file_data(parser(wrapper).parse(path), path, lang)]
+    diagnostics = []
+    edges = _calls(files, pre_scan([path], wrapper), diagnostics)
+
+    # `super` leads to Player, `this`/`self` stays in LoudPlayer
+    assert _edges_by_line(edges, "play") == {7: ("Player", 2), 9: ("LoudPlayer", 7)}
+    assert _edges_by_line(edges, "stop") == {8: ("Player", 3)}
+    # the base of PlayerScreen is not in the repository: no self-loop
+    assert len(edges) == 3
+    assert [d["reason"] for d in diagnostics] == ["super_base_unresolved"]
