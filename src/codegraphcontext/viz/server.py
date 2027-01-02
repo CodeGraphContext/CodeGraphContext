@@ -311,6 +311,7 @@ def call_llm(system_prompt: str, user_prompt: str) -> str:
     runcrate_key = os.getenv("RUNCRATE_API_KEY")
     worldrouter_key = os.getenv("WORLDROUTER_API_KEY")
     requesty_key = os.getenv("REQUESTY_API_KEY")
+    martllm_key = os.getenv("MARTLLM_API_KEY")
     
     # An explicit model choice wins over whichever provider key happens to be
     # exported in the environment.
@@ -318,11 +319,12 @@ def call_llm(system_prompt: str, user_prompt: str) -> str:
         return _call_litellm(litellm_model, system_prompt, user_prompt)
 
     if not gemini_key and not openai_key and not atlascloud_key and not cheaperinference_key and not api_route_key \
-            and not standardcompute_key and not runcrate_key and not worldrouter_key and not requesty_key:
+            and not standardcompute_key and not runcrate_key and not worldrouter_key and not requesty_key \
+            and not martllm_key:
         raise ValueError(
             "LITELLM_MODEL, GEMINI_API_KEY, OPENAI_API_KEY, ATLASCLOUD_API_KEY, CHEAPER_INFERENCE_API_KEY, "
             "API_ROUTE_API_KEY, STANDARDCOMPUTE_API_KEY, RUNCRATE_API_KEY, WORLDROUTER_API_KEY, "
-            "or REQUESTY_API_KEY environment variable is required."
+            "REQUESTY_API_KEY, or MARTLLM_API_KEY environment variable is required."
         )
     
     if gemini_key:
@@ -392,13 +394,20 @@ def call_llm(system_prompt: str, user_prompt: str) -> str:
             base_url = (base_url or "https://inference-api.worldrouter.ai/v1").rstrip("/")
             url = f"{base_url}/chat/completions"
             model = os.getenv("WORLDROUTER_MODEL") or "deepseek-v4-flash"
-        else:
+        elif requesty_key:
             provider_name = "Requesty"
             api_key = requesty_key
             base_url = os.getenv("REQUESTY_API_BASE")
             base_url = (base_url or "https://router.requesty.ai/v1").rstrip("/")
             url = f"{base_url}/chat/completions"
             model = os.getenv("REQUESTY_MODEL") or "openai/gpt-4o-mini"
+        else:
+            provider_name = "MartLLM"
+            api_key = martllm_key
+            base_url = os.getenv("MARTLLM_API_BASE")
+            base_url = (base_url or "https://api.martllm.com/v1").rstrip("/")
+            url = f"{base_url}/chat/completions"
+            model = os.getenv("MARTLLM_MODEL") or "deepseek/deepseek-v4-flash"
 
         headers = {
             "Content-Type": "application/json",
@@ -580,16 +589,18 @@ async def ai_query(request: AIQueryRequest):
     runcrate_key = os.getenv("RUNCRATE_API_KEY")
     worldrouter_key = os.getenv("WORLDROUTER_API_KEY")
     requesty_key = os.getenv("REQUESTY_API_KEY")
+    martllm_key = os.getenv("MARTLLM_API_KEY")
     
     if not litellm_model and not gemini_key and not openai_key and not atlascloud_key \
             and not cheaperinference_key and not api_route_key and not standardcompute_key and not runcrate_key \
-            and not worldrouter_key and not requesty_key:
+            and not worldrouter_key and not requesty_key \
+            and not martllm_key:
         raise HTTPException(
             status_code=400,
             detail=(
                 "AI querying requires LITELLM_MODEL, GEMINI_API_KEY, OPENAI_API_KEY, ATLASCLOUD_API_KEY, "
                 "CHEAPER_INFERENCE_API_KEY, API_ROUTE_API_KEY, STANDARDCOMPUTE_API_KEY, RUNCRATE_API_KEY, "
-                "WORLDROUTER_API_KEY, or REQUESTY_API_KEY. "
+                "WORLDROUTER_API_KEY, REQUESTY_API_KEY, or MARTLLM_API_KEY. "
                 "Please set one in your configuration or .env."
             )
         )
