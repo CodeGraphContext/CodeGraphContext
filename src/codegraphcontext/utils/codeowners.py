@@ -12,7 +12,7 @@ https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-f
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -41,18 +41,6 @@ class CodeownersRule:
     compile_error: Optional[str] = None
 
 
-@dataclass
-class CodeownersResolution:
-    path: str
-    owned: bool = False
-    owners: List[str] = field(default_factory=list)
-    matched_pattern: Optional[str] = None
-    source_file: Optional[str] = None
-    rule_line: Optional[int] = None
-    file_exists: bool = False
-    diagnostics: List[Dict[str, Any]] = field(default_factory=list)
-
-
 class CodeownersError(ValueError):
     """Raised for invalid inputs such as repository-root traversal."""
 
@@ -79,12 +67,23 @@ def find_repo_root(start: Path) -> Optional[Path]:
 
 
 def discover_codeowners(repo_root: Path) -> Optional[Path]:
-    """Return the first CODEOWNERS file in GitHub's precedence order."""
+    """Return the first CODEOWNERS file in GitHub's precedence order.
+
+    A candidate that is a symlink resolving outside *repo_root* is skipped, so
+    an external file cannot be read through CODEOWNERS discovery.
+    """
     root = Path(repo_root).resolve()
     for loc in _CODEOWNERS_LOCATIONS:
         candidate = root / loc
-        if candidate.is_file():
-            return candidate
+        if not candidate.is_file():
+            continue
+        try:
+            resolved = candidate.resolve()
+            resolved.relative_to(root)
+        except (ValueError, OSError):
+            # External symlink (or unreadable): skip this location.
+            continue
+        return candidate
     return None
 
 
@@ -217,8 +216,21 @@ def _compile_pattern(pattern: str) -> Tuple[Optional[re.Pattern], Optional[str]]
     else:
         regex_str = r"(?:\A|.*/)" + regex_str
 
-    # Allow the pattern to also match contents when it names a directory.
-    regex_str = regex_str + r"(?:/.*)?\Z"
+    # Directory-content implication: only explicit directory patterns (trailing
+    # slash) and patterns whose final segment is a literal (no wildcard) may
+    # also match everything beneath them. A trailing wildcard such as `*` or `?`
+    # matches a single path segment and must NOT cross into nested directories
+    # (e.g. `docs/*` matches `docs/x.md` but not `docs/a/b.md`).
+    stripped = pat.rstrip("/")
+    last_segment = stripped.rsplit("/", 1)[-1] if "/" in stripped else stripped
+    has_wildcard = any(ch in last_segment for ch in "*?") or "[" in last_segment
+    is_explicit_dir = pattern.endswith("/")
+    has_double_star = "**" in pattern
+
+    if is_explicit_dir or (not has_wildcard and not has_double_star):
+        regex_str = regex_str + r"(/.*)?\Z"
+    else:
+        regex_str = regex_str + r"\Z"
 
     try:
         return re.compile(regex_str), None
@@ -252,7 +264,10 @@ def parse_codeowners(path: Path) -> Tuple[List[CodeownersRule], List[CodeownersD
         stripped = raw_line.strip()
         if not stripped:
             continue
-        if stripped.startswith("#") or stripped.startswith("\\#"):
+        if stripped.startswith("#"):
+            continue
+        if stripped.startswith("\\#"):
+            diagnostics.append(CodeownersDiagnostic(line_number, "escaped leading hash patterns are not supported", raw_line))
             continue
         # inline comment
         code_part = _strip_inline_comment(raw_line)
@@ -270,10 +285,12 @@ def parse_codeowners(path: Path) -> Tuple[List[CodeownersRule], List[CodeownersD
             diagnostics.append(
                 CodeownersDiagnostic(
                     line_number,
-                    f"invalid owner(s): {', '.join(invalid_owners)}",
+                    f"invalid owner(s): {', '.join(invalid_owners)}; rule skipped",
                     raw_line,
                 )
             )
+            # skip the entire rule when any owner token is invalid
+            continue
 
         if not pattern:
             diagnostics.append(CodeownersDiagnostic(line_number, "missing pattern", raw_line))
@@ -289,25 +306,8 @@ def parse_codeowners(path: Path) -> Tuple[List[CodeownersRule], List[CodeownersD
             )
             continue
 
-        if not valid_owners and owner_tokens:
-            diagnostics.append(
-                CodeownersDiagnostic(
-                    line_number,
-                    "rule has no valid owners; skipped",
-                    raw_line,
-                )
-            )
-            continue
-        if not owner_tokens:
-            # ownerless rule: invalid, skip with diagnostic
-            diagnostics.append(
-                CodeownersDiagnostic(
-                    line_number,
-                    "rule has no owners; skipped",
-                    raw_line,
-                )
-            )
-            continue
+        # An ownerless rule is valid: it explicitly removes inherited ownership.
+        # owners=[] is intentional and participates in last-match-wins.
 
         compiled, err = _compile_pattern(pattern)
         if err:
@@ -364,25 +364,64 @@ def resolve_code_owners(
     except (TypeError, ValueError) as exc:
         return {"path": str(target_path), "error": f"invalid target path: {exc}"}
 
-    # Reject absolute paths that escape.
+    # Logical (requested) relative path used for matching. Reject traversal
+    # components without resolving symlinks, so the requested path is preserved.
     try:
-        resolved_target = _resolve_under_root(root, raw_target)
+        if raw_target.is_absolute():
+            try:
+                logical = raw_target.relative_to(root)
+            except ValueError:
+                raise CodeownersError("path escapes repository root")
+        else:
+            logical = raw_target
+        parts = [p for p in logical.parts if p not in ("", ".")]
+        if any(p == ".." for p in parts):
+            raise CodeownersError("path traversal is not allowed")
+        logical = Path(*parts) if parts else Path(".")
     except CodeownersError as exc:
         return {"path": str(target_path), "error": str(exc)}
 
-    try:
-        rel = resolved_target.relative_to(root).as_posix()
-    except ValueError:
-        return {"path": str(target_path), "error": "path escapes repository root"}
-
-    # Normalize empty (root itself) to "."? Use "" -> "." not; keep ""? Use "." for root.
-    if rel == "":
+    rel = logical.as_posix()
+    if rel in ("", "."):
         rel = "."
 
-    file_exists = resolved_target.exists()
+    # Physical containment check (follows symlinks) to reject external traversal.
+    try:
+        physical = (root / logical).resolve() if not raw_target.is_absolute() else raw_target.resolve()
+        physical.relative_to(root.resolve())
+    except (ValueError, OSError):
+        return {"path": str(target_path), "error": "path escapes repository root"}
+
+    file_exists = physical.exists()
+
+    # Detect an external CODEOWNERS symlink for a clear diagnostic.
+    external_symlink_loc = None
+    for loc in _CODEOWNERS_LOCATIONS:
+        cand = root / loc
+        if cand.is_file() or cand.is_symlink():
+            try:
+                if cand.is_symlink():
+                    resolved = cand.resolve()
+                    try:
+                        resolved.relative_to(root)
+                    except ValueError:
+                        external_symlink_loc = loc
+                        break
+            except OSError:
+                external_symlink_loc = loc
+                break
 
     source = discover_codeowners(root)
     if source is None:
+        diags = []
+        if external_symlink_loc is not None:
+            diags.append(
+                {
+                    "line": None,
+                    "message": f"CODEOWNERS at {external_symlink_loc} resolves outside repository root; ignored",
+                    "raw": "",
+                }
+            )
         return {
             "path": rel,
             "owned": False,
@@ -391,7 +430,7 @@ def resolve_code_owners(
             "source_file": None,
             "rule_line": None,
             "file_exists": file_exists,
-            "diagnostics": [],
+            "diagnostics": diags,
         }
 
     source_rel = source.relative_to(root).as_posix()
@@ -418,9 +457,10 @@ def resolve_code_owners(
             "diagnostics": diag_list,
         }
 
+    is_owned = bool(winning.owners)
     return {
         "path": rel,
-        "owned": True,
+        "owned": is_owned,
         "owners": list(winning.owners),
         "matched_pattern": winning.pattern,
         "source_file": source_rel,

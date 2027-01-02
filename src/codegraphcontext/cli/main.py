@@ -1878,7 +1878,7 @@ def stats(
 
 @app.command("owners")
 def owners_command(
-    path: Optional[str] = typer.Argument(".", help="Repository-relative file or directory path. Defaults to the current directory."),
+    path: Optional[str] = typer.Argument(None, help="Repository-relative file or directory path. Defaults to the current directory relative to the repository root."),
     repo: Optional[str] = typer.Option(None, "--repo", "-r", help="Repository root. Defaults to the nearest parent containing a CODEOWNERS file or .git."),
     output_format: str = typer.Option("text", "--format", "-F", help="Output format: text or json."),
 ):
@@ -1908,6 +1908,14 @@ def owners_command(
             console.print("[bold red]Error:[/bold red] could not determine repository root; use --repo.")
             raise typer.Exit(code=1)
         repo_root = found
+
+    if path is None:
+        try:
+            path = Path.cwd().resolve().relative_to(repo_root).as_posix()
+            if path == ".":
+                path = "."
+        except ValueError:
+            path = "."
 
     try:
         result = resolve_code_owners(repo_root, path)

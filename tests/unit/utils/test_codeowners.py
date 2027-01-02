@@ -16,7 +16,7 @@ from codegraphcontext.utils.codeowners import (
 
 def make_repo(tmp_path: Path, codeowners_text: str, location: str = ".github/CODEOWNERS") -> Path:
     repo = tmp_path / "repo"
-    repo.mkdir()
+    repo.mkdir(exist_ok=True)
     target = repo / location
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(codeowners_text, encoding="utf-8")
@@ -79,11 +79,11 @@ def test_inline_comment(tmp_path):
 
 
 def test_multiple_owners(tmp_path):
-    repo = make_repo(tmp_path, "*.py @a @b team/c\n")
-    rules, _ = parse_codeowners(discover_codeowners(repo))
-    assert rules[0].owners == ["@a", "@b", "team/c"] if False else rules[0].owners == ["@a", "@b"]
-    # team/c is not a valid owner (no @), so only @a @b
-    assert rules[0].owners == ["@a", "@b"]
+    repo = make_repo(tmp_path, "*.py @a @b @c\n")
+    rules, diags = parse_codeowners(discover_codeowners(repo))
+    assert len(rules) == 1
+    assert rules[0].owners == ["@a", "@b", "@c"]
+    assert diags == []
 
 
 def test_email_owner(tmp_path):
@@ -106,17 +106,19 @@ def test_escaped_space(tmp_path):
     assert diags == []
 
 
-def test_ownerless_rule_skipped(tmp_path):
+def test_ownerless_rule_is_valid(tmp_path):
     repo = make_repo(tmp_path, "*.py\n")
     rules, diags = parse_codeowners(discover_codeowners(repo))
-    assert rules == []
-    assert any("no owners" in d["message"] for d in [x.to_dict() for x in diags])
+    assert len(rules) == 1
+    assert rules[0].pattern == "*.py"
+    assert rules[0].owners == []
+    assert diags == []
 
 
 def test_invalid_owner_diagnostic(tmp_path):
     repo = make_repo(tmp_path, "*.py @valid @bad!\n")
     rules, diags = parse_codeowners(discover_codeowners(repo))
-    assert rules[0].owners == ["@valid"]
+    assert rules == []
     dd = [d.to_dict() for d in diags]
     assert any("invalid owner" in d["message"] for d in dd)
 
@@ -284,8 +286,7 @@ def test_symlink_escape_rejected(tmp_path):
     except (OSError, NotImplementedError):
         pytest.skip("symlinks not supported")
     r = resolve_code_owners(repo, "link.py")
-    # resolved symlink points outside -> should be rejected
-    assert "error" in r or r.get("owned") is False
+    assert "error" in r, r
 
 
 def test_root_path(tmp_path):
@@ -297,8 +298,93 @@ def test_root_path(tmp_path):
 def test_diagnostics_returned(tmp_path):
     repo = make_repo(tmp_path, "*.py\n*.js @a @bad!\n")
     r = resolve_code_owners(repo, "x.js")
-    assert r["owned"] is True
+    # invalid rule skipped; no valid rule matches x.js -> unowned
+    assert r["owned"] is False
     assert any("invalid owner" in d["message"] for d in r["diagnostics"])
+
+
+def test_ownerless_rule_overrides(tmp_path):
+    repo = make_repo(tmp_path, "/apps/ @platform-team\n/apps/internal\n")
+    r = resolve_code_owners(repo, "apps/internal/x.py")
+    assert r["owned"] is False
+    assert r["owners"] == []
+    assert r["matched_pattern"] == "/apps/internal"
+    assert r["rule_line"] == 2
+    assert r["source_file"] == ".github/CODEOWNERS"
+
+
+def test_ownerless_does_not_affect_other_paths(tmp_path):
+    repo = make_repo(tmp_path, "/apps/ @platform-team\n/apps/internal\n")
+    r = resolve_code_owners(repo, "apps/other/x.py")
+    assert r["owned"] is True
+    assert r["owners"] == ["@platform-team"]
+
+
+def test_later_valid_rule_reassigns_after_ownerless(tmp_path):
+    repo = make_repo(tmp_path, "/apps/ @platform-team\n/apps/internal\n/apps/internal/special @special-team\n")
+    r = resolve_code_owners(repo, "apps/internal/special/x.py")
+    assert r["owned"] is True
+    assert r["owners"] == ["@special-team"]
+    r2 = resolve_code_owners(repo, "apps/internal/other/x.py")
+    assert r2["owned"] is False
+
+
+def test_invalid_owner_skips_entire_rule(tmp_path):
+    repo = make_repo(tmp_path, "*.py @first\n*.py @valid @bad!\n*.py @second\n")
+    # middle rule invalid -> skipped; last valid rule wins for .py
+    r = resolve_code_owners(repo, "foo.py")
+    assert r["owned"] is True
+    assert r["owners"] == ["@second"]
+    # earlier valid rule still applicable where later doesn't match
+    repo2 = make_repo(tmp_path, "*.py @first\n*.md @valid @bad!\n")
+    r2 = resolve_code_owners(repo2, "foo.py")
+    assert r2["owned"] is True
+    assert r2["owners"] == ["@first"]
+
+
+def test_ownerless_distinguished_from_no_match(tmp_path):
+    repo = make_repo(tmp_path, "/apps/ @platform-team\n/apps/internal\n")
+    r = resolve_code_owners(repo, "apps/internal/x.py")
+    assert r["matched_pattern"] == "/apps/internal"  # not None
+    r2 = resolve_code_owners(repo, "unrelated/x.py")
+    assert r2["matched_pattern"] is None
+
+
+def test_docs_star_direct_child_only(tmp_path):
+    repo = make_repo(tmp_path, "docs/* @docs-team\n")
+    assert resolve_code_owners(repo, "docs/getting-started.md")["owned"] is True
+    assert resolve_code_owners(repo, "docs/build-app/troubleshooting.md")["owned"] is False
+
+
+def test_recursive_double_star(tmp_path):
+    repo = make_repo(tmp_path, "docs/** @docs-team\n")
+    assert resolve_code_owners(repo, "docs/getting-started.md")["owned"] is True
+    assert resolve_code_owners(repo, "docs/build-app/troubleshooting.md")["owned"] is True
+
+
+def test_escaped_leading_hash_diagnostic(tmp_path):
+    repo = make_repo(tmp_path, "\\#foo @team\n")
+    rules, diags = parse_codeowners(discover_codeowners(repo))
+    assert rules == []
+    assert any("escaped leading hash" in d["message"] for d in [x.to_dict() for x in diags])
+
+
+def test_external_symlink_codeowners_rejected(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / ".github").mkdir()
+    external = tmp_path / "external_codeowners"
+    external.write_text("*.py @evil\n")
+    link = repo / ".github" / "CODEOWNERS"
+    try:
+        link.symlink_to(external)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks not supported")
+    r = resolve_code_owners(repo, "foo.py")
+    assert r["owned"] is False
+    assert r["owners"] == []
+    assert r["source_file"] is None
+    assert any("resolves outside" in d["message"] for d in r["diagnostics"])
 
 
 def test_char_range_treated_literally(tmp_path):
