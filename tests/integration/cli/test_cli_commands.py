@@ -520,6 +520,7 @@ def test_all_canonical_cli_commands_run_with_kuzudb(kuzudb_env, cli_test_stubs, 
         ["export", bundle_export],
         ["load", bundle_file],
         ["report"],
+        ["owners", ".", "--repo", str(tmp_path)],
     ]
 
     source_inventory = _inventory_from_main_source()
