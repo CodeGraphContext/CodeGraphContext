@@ -80,10 +80,19 @@ GO_QUERIES = {
             )
         )
     """,
+    # As with imports, the specs of a grouped `var ( … )` block are nested, inside
+    # a `var_spec_list`.
     "variables": """
         (var_declaration
             (var_spec
                 name: (identifier) @name
+            )
+        )
+        (var_declaration
+            (var_spec_list
+                (var_spec
+                    name: (identifier) @name
+                )
             )
         )
         (short_var_declaration

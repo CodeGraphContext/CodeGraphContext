@@ -1,3 +1,8 @@
+{"from": {"offset": 4, "table": 1}, "to": {"offset": 186, "table": 6}, "type": "CONTAINS", "properties": {}}
+{"from": {"offset": 4, "table": 1}, "to": {"offset": 187, "table": 6}, "type": "CONTAINS", "properties": {}}
+{"from": {"offset": 4, "table": 1}, "to": {"offset": 188, "table": 6}, "type": "CONTAINS", "properties": {}}
+{"from": {"offset": 10, "table": 1}, "to": {"offset": 189, "table": 6}, "type": "CONTAINS", "properties": {}}
+{"from": {"offset": 10, "table": 1}, "to": {"offset": 190, "table": 6}, "type": "CONTAINS", "properties": {}}
 {"from": {"offset": 3, "table": 8}, "to": {"offset": 2, "table": 8}, "type": "INHERITS", "properties": {"confidence_label": "EXTRACTED"}}
 {"from": {"offset": 3, "table": 8}, "to": {"offset": 1, "table": 8}, "type": "INHERITS", "properties": {"confidence_label": "EXTRACTED"}}
 {"from": {"offset": 6, "table": 8}, "to": {"offset": 5, "table": 8}, "type": "INHERITS", "properties": {"confidence_label": "EXTRACTED"}}
