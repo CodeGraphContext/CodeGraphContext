@@ -179,6 +179,31 @@ def _translate_segment(seg: str) -> str:
     return res
 
 
+def _normalize_double_stars(pat: str) -> str:
+    """Collapse non-standalone ``**`` into a single ``*``.
+
+    Gitignore only gives ``**`` recursive semantics in the leading ``**/``,
+    trailing ``/**`` and intermediate ``/**/`` forms. Any other consecutive
+    asterisks are ordinary wildcards, so ``foo**bar`` behaves like ``foo*bar``.
+    """
+    result: list[str] = []
+    i = 0
+    n = len(pat)
+    while i < n:
+        if pat.startswith("**", i):
+            prev_ok = i == 0 or pat[i - 1] == "/"
+            next_ok = i + 2 == n or pat[i + 2] == "/"
+            if prev_ok and next_ok:
+                result.append("**")
+            else:
+                result.append("*")
+            i += 2
+            continue
+        result.append(pat[i])
+        i += 1
+    return "".join(result)
+
+
 def _compile_pattern(pattern: str) -> Tuple[Optional[re.Pattern], Optional[str]]:
     """Compile a CODEOWNERS pattern into a regex. Returns (regex, error)."""
     if not pattern:
@@ -195,6 +220,9 @@ def _compile_pattern(pattern: str) -> Tuple[Optional[re.Pattern], Optional[str]]
     # A slash anywhere (other than a stripped trailing one) anchors the pattern.
     if "/" in pat:
         anchored = True
+
+    # Only standalone ** keeps recursive semantics; collapse the rest.
+    pat = _normalize_double_stars(pat)
 
     raw_segments = pat.split("**")
     segments = [s.strip("/") for s in raw_segments]

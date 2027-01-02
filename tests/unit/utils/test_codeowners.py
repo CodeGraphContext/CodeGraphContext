@@ -6,7 +6,6 @@ import pytest
 
 from codegraphcontext.utils.codeowners import (
     MAX_CODEOWNERS_BYTES,
-    CodeownersError,
     discover_codeowners,
     find_repo_root,
     parse_codeowners,
@@ -385,6 +384,48 @@ def test_external_symlink_codeowners_rejected(tmp_path):
     assert r["owners"] == []
     assert r["source_file"] is None
     assert any("resolves outside" in d["message"] for d in r["diagnostics"])
+
+
+def test_consecutive_wildcard_edge_cases(tmp_path):
+    # foo**bar: non-standalone ** collapses to *, single segment
+    repo = make_repo(tmp_path, "foo**bar @t\n")
+    assert resolve_code_owners(repo, "fooXXbar")["owned"] is True
+    assert resolve_code_owners(repo, "foo/bar")["owned"] is False
+
+    # **/foo leading recursive
+    repo = make_repo(tmp_path, "**/foo @t\n")
+    assert resolve_code_owners(repo, "foo")["owned"] is True
+    assert resolve_code_owners(repo, "x/foo")["owned"] is True
+
+    # abc/** trailing recursive
+    repo = make_repo(tmp_path, "abc/** @t\n")
+    assert resolve_code_owners(repo, "abc/x")["owned"] is True
+    assert resolve_code_owners(repo, "abc/x/y")["owned"] is True
+
+    # a/**/b intermediate recursive
+    repo = make_repo(tmp_path, "a/**/b @t\n")
+    assert resolve_code_owners(repo, "a/b")["owned"] is True
+    assert resolve_code_owners(repo, "a/x/b")["owned"] is True
+
+    # docs/* direct child only
+    repo = make_repo(tmp_path, "docs/* @docs\n")
+    assert resolve_code_owners(repo, "docs/getting-started.md")["owned"] is True
+    assert resolve_code_owners(repo, "docs/build-app/troubleshooting.md")["owned"] is False
+
+    # docs/** recursive
+    repo = make_repo(tmp_path, "docs/** @docs\n")
+    assert resolve_code_owners(repo, "docs/getting-started.md")["owned"] is True
+    assert resolve_code_owners(repo, "docs/build-app/troubleshooting.md")["owned"] is True
+
+    # apps/ directory ownership
+    repo = make_repo(tmp_path, "apps/ @apps\n")
+    assert resolve_code_owners(repo, "apps/x.md")["owned"] is True
+    assert resolve_code_owners(repo, "apps/sub/y.md")["owned"] is True
+
+    # /apps/ anchored
+    repo = make_repo(tmp_path, "/apps/ @rootapps\n")
+    assert resolve_code_owners(repo, "apps/x.md")["owned"] is True
+    assert resolve_code_owners(repo, "other/apps/x.md")["owned"] is False
 
 
 def test_char_range_treated_literally(tmp_path):

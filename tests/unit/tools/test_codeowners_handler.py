@@ -1,9 +1,5 @@
 """Unit tests for the CODEOWNERS MCP handler."""
 
-from pathlib import Path
-
-import pytest
-
 from codegraphcontext.tools.handlers.codeowners_handlers import get_code_owners
 
 
