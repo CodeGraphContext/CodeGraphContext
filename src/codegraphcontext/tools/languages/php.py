@@ -63,6 +63,13 @@ PHP_QUERIES = {
             ]
         ) @call_node
         
+        (nullsafe_member_call_expression
+            name: [
+                (name) @name
+                (variable_name) @dynamic_method
+            ]
+        ) @call_node
+
         (scoped_call_expression
             name: (name) @name
         ) @call_node
@@ -559,7 +566,7 @@ class PhpTreeSitterParser:
                     
                     # Ensure we identify the full call node
                     call_node = node.parent
-                    while call_node and call_node.type not in ("function_call_expression", "member_call_expression", "scoped_call_expression"):
+                    while call_node and call_node.type not in ("function_call_expression", "member_call_expression", "nullsafe_member_call_expression", "scoped_call_expression"):
                         call_node = call_node.parent
                     
                     if not call_node:
@@ -583,8 +590,8 @@ class PhpTreeSitterParser:
                     inferred_obj_type = None
                     ctx_name, ctx_type, ctx_line = self._get_parent_context(node)
 
-                    if call_node.type == 'member_call_expression':
-                        # $obj->method()
+                    if call_node.type in ('member_call_expression', 'nullsafe_member_call_expression'):
+                        # $obj->method() or $obj?->method()
                         obj_node = call_node.child_by_field_name('object')
                         if obj_node:
                              receiver = self._get_node_text(obj_node)

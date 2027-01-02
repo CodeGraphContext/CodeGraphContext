@@ -102,3 +102,31 @@ def test_promoted_and_variadic_parameters(parser, tmp_path):
         "__construct": ["$dsn"],
         "all": ["$filters"],
     }
+
+
+class TestPhpNullsafeCalls:
+    """`$obj?->method()` is its own node type, `nullsafe_member_call_expression`."""
+
+    def _calls(self, parser, tmp_path, code):
+        f = tmp_path / "sample.php"
+        f.write_text(code, encoding="utf-8")
+        return parser.parse(str(f))["function_calls"]
+
+    def test_nullsafe_call_is_recorded_like_a_plain_one(self, parser, tmp_path):
+        code = "<?php\nfunction f(Node $n) {{ return $n{}run(1, $x); }}\n"
+        plain = self._calls(parser, tmp_path, code.format("->"))
+        nullsafe = self._calls(parser, tmp_path, code.format("?->"))
+        assert [(c["name"], c["full_name"], c["args"]) for c in nullsafe] == [("run", "$n.run", ["1", "$x"])]
+        assert nullsafe == plain
+
+    def test_receiver_type_comes_from_a_nullable_parameter(self, parser, tmp_path):
+        calls = self._calls(parser, tmp_path, "<?php\nfunction f(?Node $n) { return $n?->run(); }\n")
+        assert [c["inferred_obj_type"] for c in calls] == ["Node"]
+
+    def test_every_call_of_a_chain_is_recorded(self, parser, tmp_path):
+        calls = self._calls(parser, tmp_path, "<?php\n$a?->first()->second()?->third();\n")
+        assert sorted(c["name"] for c in calls) == ["first", "second", "third"]
+
+    def test_dynamic_nullsafe_call(self, parser, tmp_path):
+        calls = self._calls(parser, tmp_path, "<?php\n$a?->$method();\n")
+        assert [(c["name"], c["call_kind"]) for c in calls] == [("method", "dynamic_member")]
