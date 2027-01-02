@@ -25,6 +25,15 @@ CASES = [('receiver',
    ('has', 'structs', 'Service'),
    ('has', 'function_calls', 'helper'),
    ('attr', 'functions', 'Run', 'class_context', 'Service')]),
+ ('generic_types',
+  'package demo\n'
+  'type Box[T any] struct { value T }\n'
+  'func (b *Box[T]) Get() T { return b.value }\n'
+  'type Named struct { Box[string]; *Pair[int, string] }\n'
+  'type Both interface { Reader[int] }\n',
+  [('attr', 'functions', 'Get', 'class_context', 'Box'),
+   ('attr', 'structs', 'Named', 'bases', ['Box', 'Pair']),
+   ('attr', 'interfaces', 'Both', 'bases', ['Reader'])]),
  ('imports_aliases',
   'package demo\nimport (\n alias "example.com/one"\n "fmt"\n)\n',
   [('has', 'imports', 'one'), ('has', 'imports', 'fmt'), ('attr', 'imports', 'one', 'alias', 'alias')]),

@@ -407,9 +407,23 @@ class GoTreeSitterParser:
             param = receiver_node.named_child(0)
             type_node = param.child_by_field_name('type')
             if type_node:
-                type_text = self._get_node_text(type_node)
-                return type_text.strip('*')
+                return self._base_type_name(type_node)
         return None
+
+    def _base_type_name(self, type_node):
+        """The name a type is declared under: ``*Stack[T]`` and ``(Stack[T])`` are ``Stack``.
+
+        Struct nodes are stored under that name, so a method or an embedded field that
+        keeps the type arguments matches none of them.
+        """
+        while type_node.type in ('pointer_type', 'parenthesized_type', 'generic_type'):
+            inner = type_node.child_by_field_name('type') or type_node.named_child(0)
+            if inner is None:
+                break
+            type_node = inner
+        if type_node.type == 'qualified_type':
+            type_node = type_node.child_by_field_name('name') or type_node
+        return self._get_node_text(type_node)
 
     def _find_structs(self, root_node):
         structs = []
@@ -456,21 +470,12 @@ class GoTreeSitterParser:
                                             # It's an embedded field. Find the type node.
                                             type_node = None
                                             for fchild in field.children:
-                                                if fchild.type in ('type_identifier', 'pointer_type', 'qualified_type'):
+                                                if fchild.type in ('type_identifier', 'pointer_type', 'qualified_type', 'generic_type'):
                                                     type_node = fchild
                                                     break
                                             
                                             if type_node:
-                                                if type_node.type == 'pointer_type':
-                                                    inner = type_node.child_by_field_name('content') or type_node.named_child(0)
-                                                    type_text = self._get_node_text(inner) if inner else self._get_node_text(type_node).strip('*')
-                                                elif type_node.type == 'qualified_type':
-                                                    name_child = type_node.child_by_field_name('name')
-                                                    type_text = self._get_node_text(name_child) if name_child else self._get_node_text(type_node).split('.')[-1]
-                                                else:
-                                                    type_text = self._get_node_text(type_node)
-                                                
-                                                bases.append(type_text)
+                                                bases.append(self._base_type_name(type_node))
 
 
 
@@ -506,8 +511,8 @@ class GoTreeSitterParser:
                     methods.append(self._get_node_text(name_node))
             elif child.type == "type_elem":
                 for sub in child.children:
-                    if sub.type == "type_identifier":
-                        embedded.append(self._get_node_text(sub))
+                    if sub.type in ("type_identifier", "generic_type"):
+                        embedded.append(self._base_type_name(sub))
         return methods, embedded
 
     def _find_interfaces(self, root_node):

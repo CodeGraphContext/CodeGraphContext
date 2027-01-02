@@ -886,3 +886,18 @@
 {"from": {"offset": 220, "table": 4}, "to": {"offset": 170, "table": 17}, "type": "HAS_PARAMETER", "properties": {}}
 {"from": {"offset": 220, "table": 4}, "to": {"offset": 171, "table": 17}, "type": "HAS_PARAMETER", "properties": {}}
 {"from": {"offset": 41, "table": 10}, "to": {"offset": 42, "table": 10}, "type": "EMBEDS", "properties": {"line_number": 60}}
+{"from": {"offset": 22, "table": 10}, "to": {"offset": 94, "table": 4}, "type": "CONTAINS", "properties": {}}
+{"from": {"offset": 23, "table": 10}, "to": {"offset": 97, "table": 4}, "type": "CONTAINS", "properties": {}}
+{"from": {"offset": 24, "table": 10}, "to": {"offset": 100, "table": 4}, "type": "CONTAINS", "properties": {}}
+{"from": {"offset": 22, "table": 10}, "to": {"offset": 103, "table": 4}, "type": "CONTAINS", "properties": {}}
+{"from": {"offset": 26, "table": 10}, "to": {"offset": 104, "table": 4}, "type": "CONTAINS", "properties": {}}
+{"from": {"offset": 24, "table": 10}, "to": {"offset": 108, "table": 4}, "type": "CONTAINS", "properties": {}}
+{"from": {"offset": 24, "table": 10}, "to": {"offset": 109, "table": 4}, "type": "CONTAINS", "properties": {}}
+{"from": {"offset": 22, "table": 10}, "to": {"offset": 111, "table": 4}, "type": "CONTAINS", "properties": {}}
+{"from": {"offset": 26, "table": 10}, "to": {"offset": 113, "table": 4}, "type": "CONTAINS", "properties": {}}
+{"from": {"offset": 23, "table": 10}, "to": {"offset": 114, "table": 4}, "type": "CONTAINS", "properties": {}}
+{"from": {"offset": 24, "table": 10}, "to": {"offset": 115, "table": 4}, "type": "CONTAINS", "properties": {}}
+{"from": {"offset": 22, "table": 10}, "to": {"offset": 117, "table": 4}, "type": "CONTAINS", "properties": {}}
+{"from": {"offset": 22, "table": 10}, "to": {"offset": 118, "table": 4}, "type": "CONTAINS", "properties": {}}
+{"from": {"offset": 23, "table": 10}, "to": {"offset": 120, "table": 4}, "type": "CONTAINS", "properties": {}}
+{"from": {"offset": 25, "table": 10}, "to": {"offset": 121, "table": 4}, "type": "CONTAINS", "properties": {}}

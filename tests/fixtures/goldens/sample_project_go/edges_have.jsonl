@@ -879,3 +879,18 @@
 {"from": {"offset": 12, "table": 1}, "to": {"offset": 15, "table": 3}, "type": "IMPORTS", "properties": {"line_number": 79, "alias": "", "full_import_name": "unsafe", "imported_name": "unsafe", "lang": "go"}}
 {"from": {"offset": 13, "table": 1}, "to": {"offset": 0, "table": 3}, "type": "IMPORTS", "properties": {"line_number": 5, "alias": "", "full_import_name": "fmt", "imported_name": "fmt", "lang": "go"}}
 {"from": {"offset": 13, "table": 1}, "to": {"offset": 14, "table": 3}, "type": "IMPORTS", "properties": {"line_number": 6, "alias": "", "full_import_name": "strings", "imported_name": "strings", "lang": "go"}}
+{"from": {"offset": 22, "table": 10}, "to": {"offset": 96, "table": 4}, "type": "CONTAINS", "properties": {}}
+{"from": {"offset": 27, "table": 10}, "to": {"offset": 98, "table": 4}, "type": "CONTAINS", "properties": {}}
+{"from": {"offset": 27, "table": 10}, "to": {"offset": 99, "table": 4}, "type": "CONTAINS", "properties": {}}
+{"from": {"offset": 23, "table": 10}, "to": {"offset": 100, "table": 4}, "type": "CONTAINS", "properties": {}}
+{"from": {"offset": 23, "table": 10}, "to": {"offset": 101, "table": 4}, "type": "CONTAINS", "properties": {}}
+{"from": {"offset": 23, "table": 10}, "to": {"offset": 102, "table": 4}, "type": "CONTAINS", "properties": {}}
+{"from": {"offset": 24, "table": 10}, "to": {"offset": 105, "table": 4}, "type": "CONTAINS", "properties": {}}
+{"from": {"offset": 22, "table": 10}, "to": {"offset": 108, "table": 4}, "type": "CONTAINS", "properties": {}}
+{"from": {"offset": 27, "table": 10}, "to": {"offset": 109, "table": 4}, "type": "CONTAINS", "properties": {}}
+{"from": {"offset": 23, "table": 10}, "to": {"offset": 111, "table": 4}, "type": "CONTAINS", "properties": {}}
+{"from": {"offset": 23, "table": 10}, "to": {"offset": 112, "table": 4}, "type": "CONTAINS", "properties": {}}
+{"from": {"offset": 25, "table": 10}, "to": {"offset": 113, "table": 4}, "type": "CONTAINS", "properties": {}}
+{"from": {"offset": 25, "table": 10}, "to": {"offset": 118, "table": 4}, "type": "CONTAINS", "properties": {}}
+{"from": {"offset": 22, "table": 10}, "to": {"offset": 120, "table": 4}, "type": "CONTAINS", "properties": {}}
+{"from": {"offset": 27, "table": 10}, "to": {"offset": 122, "table": 4}, "type": "CONTAINS", "properties": {}}
