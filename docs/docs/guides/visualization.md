@@ -150,6 +150,27 @@ All other provider keys keep their priority over Requesty, and an explicit
 `LITELLM_MODEL` takes precedence over all of them. Use only the Requesty key and
 unset `LITELLM_MODEL` to select it.
 
+### Natural-language graph queries with Voight
+
+The AI query feature can also use [Voight](https://voight.xyz), an OpenAI-compatible
+API for Qwen, GLM, gpt-oss and other models. Create a key at
+[dashboard.voight.xyz/keys](https://dashboard.voight.xyz/keys) and set it before
+starting the server:
+
+```bash
+export VOIGHT_API_KEY="your-voight-key"
+cgc visualize
+```
+
+The default endpoint is `https://gateway.voight.xyz/v1` and the default model is
+`qwen/qwen4-35b-a3b`. Set `VOIGHT_MODEL` to another ID from the
+[model list](https://voight.xyz/models), for example
+`VOIGHT_MODEL=qwen/qwen3.8-27b`, and `VOIGHT_API_BASE` to override the endpoint.
+
+All other provider keys keep their priority over Voight, and an explicit
+`LITELLM_MODEL` takes precedence over all of them. Use only the Voight key and
+unset `LITELLM_MODEL` to select it.
+
 ---
 
 ## 3. Neo4j Browser Visualizations (Neo4j Backend Only)
