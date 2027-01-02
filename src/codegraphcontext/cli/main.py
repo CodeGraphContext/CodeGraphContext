@@ -1876,6 +1876,78 @@ def stats(
     stats_helper(path, context)
 
 
+@app.command("owners")
+def owners_command(
+    path: Optional[str] = typer.Argument(".", help="Repository-relative file or directory path. Defaults to the current directory."),
+    repo: Optional[str] = typer.Option(None, "--repo", "-r", help="Repository root. Defaults to the nearest parent containing a CODEOWNERS file or .git."),
+    output_format: str = typer.Option("text", "--format", "-F", help="Output format: text or json."),
+):
+    """
+    Resolve GitHub CODEOWNERS ownership for a file or directory.
+
+    Examples:
+        cgc owners src/auth/service.py
+        cgc owners . --format json
+        cgc owners src/ --repo /path/to/repo
+    """
+    fmt = (output_format or "text").strip().lower()
+    if fmt not in {"json", "text"}:
+        console.print("[bold red]Error:[/bold red] --format must be 'json' or 'text'.")
+        raise typer.Exit(code=1)
+
+    from codegraphcontext.utils.codeowners import find_repo_root, resolve_code_owners
+
+    if repo:
+        repo_root = Path(repo).resolve()
+        if not repo_root.is_dir():
+            console.print(f"[bold red]Error:[/bold red] repository root does not exist: {repo_root}")
+            raise typer.Exit(code=1)
+    else:
+        found = find_repo_root(Path.cwd())
+        if found is None:
+            console.print("[bold red]Error:[/bold red] could not determine repository root; use --repo.")
+            raise typer.Exit(code=1)
+        repo_root = found
+
+    try:
+        result = resolve_code_owners(repo_root, path)
+    except Exception as exc:
+        console.print(f"[bold red]Error:[/bold red] {escape(str(exc))}")
+        raise typer.Exit(code=1)
+
+    if isinstance(result, dict) and result.get("error"):
+        console.print(f"[bold red]Error:[/bold red] {escape(str(result['error']))}")
+        raise typer.Exit(code=1)
+
+    if fmt == "json":
+        import json as _json
+        typer.echo(_json.dumps(result, indent=2, ensure_ascii=False))
+        return
+
+    # Text output
+    console.print(f"[bold cyan]Path:[/bold cyan] {escape(str(result.get('path')))}")
+    owned = bool(result.get("owned"))
+    if owned:
+        console.print("[bold green]Status:[/bold green] owned")
+        owners = result.get("owners") or []
+        console.print(f"[bold]Owners:[/bold] {', '.join(escape(str(o)) for o in owners)}")
+    else:
+        console.print("[bold yellow]Status:[/bold yellow] unowned")
+    if result.get("matched_pattern"):
+        console.print(f"[bold]Matched pattern:[/bold] {escape(str(result['matched_pattern']))}")
+    if result.get("source_file"):
+        console.print(f"[bold]Source:[/bold] {escape(str(result['source_file']))}")
+    if result.get("rule_line") is not None:
+        console.print(f"[bold]Rule line:[/bold] {result['rule_line']}")
+    console.print(f"[bold]File exists:[/bold] {result.get('file_exists')}")
+    diags = result.get("diagnostics") or []
+    if diags:
+        console.print("[bold yellow]Diagnostics:[/bold yellow]")
+        for d in diags:
+            line = d.get("line")
+            prefix = f"line {line}: " if line is not None else ""
+            console.print(f"  - {escape(prefix + str(d.get('message', '')))}")
+
 @app.command("map")
 def map_command(
     path: Optional[str] = typer.Argument(None, help="Repository path or indexed name. Defaults to the current directory."),

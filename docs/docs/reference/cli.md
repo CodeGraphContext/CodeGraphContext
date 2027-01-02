@@ -57,6 +57,24 @@ in a later release.
 
 ---
 
+## Code Ownership (`owners`)
+
+Resolve GitHub CODEOWNERS ownership for a file or directory. Database-independent.
+
+| Command | Usage | Notes |
+| :--- | :--- | :--- |
+| **`owners`** | `cgc owners [PATH] [--repo ROOT] [--format text\|json]` | Reports owners, matched pattern, source CODEOWNERS file, and rule line. Unowned paths are reported explicitly. |
+
+Examples:
+
+```bash
+cgc owners src/auth/service.py
+cgc owners . --format json
+cgc owners src/ --repo /path/to/repo
+```
+
+Ownership is derived from the repository's local CODEOWNERS file (`.github/CODEOWNERS`, `CODEOWNERS`, or `docs/CODEOWNERS`). It is not remotely verified.
+
 ## Search (`find`)
 
 ```bash

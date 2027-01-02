@@ -114,6 +114,14 @@ be a class/module disambiguator. It is not a database-context switch.
   `context` argument in older versions. Evolution requires a real Git history;
   commit counts do not establish merge/churn semantics for every workflow.
 
+## Code ownership
+
+- **`get_code_owners`**: resolves GitHub CODEOWNERS ownership for a
+  repository-relative path. Returns owning handles, the matched pattern, the
+  CODEOWNERS source file, and the rule line. Reports `owned: false` when no
+  valid rule matches. Database-independent; ownership is derived from the local
+  CODEOWNERS file and is not remotely verified.
+
 ## Errors and output size
 
 Current input schemas are the client contract. Missing required fields,

@@ -43,6 +43,7 @@ from .tool_definitions import TOOLS
 from jsonschema import Draft202012Validator
 from .tools.handlers import (
     analysis_handlers,
+    codeowners_handlers,
     indexing_handlers,
     management_handlers,
     query_handlers,
@@ -497,6 +498,9 @@ class MCPServer:
     def get_repository_stats_tool(self, **args) -> Dict[str, Any]:
         return management_handlers.get_repository_stats(self.code_finder, **args)
 
+    def get_code_owners_tool(self, **args) -> Dict[str, Any]:
+        return codeowners_handlers.get_code_owners(**args)
+
     def list_graphs_tool(self, **args) -> Dict[str, Any]:
         return management_handlers.list_graphs(self.db_manager, **args)
 
@@ -834,7 +838,7 @@ class MCPServer:
             # `repo_path` is a separate repo-prefix filter. Aliasing either way
             # collapses the two meanings (#1532: path → repo_path made
             # calculate_cyclomatic_complexity return null).
-            path_means_file = tool_name in ("calculate_cyclomatic_complexity",)
+            path_means_file = tool_name in ("calculate_cyclomatic_complexity", "get_code_owners")
             if "repo_path" in args and "path" not in args and not path_means_file:
                 args["path"] = args["repo_path"]
             elif "path" in args and "repo_path" not in args and not path_means_file:
@@ -882,6 +886,7 @@ class MCPServer:
             "simulate_metrics": self.simulate_metrics_tool,
             "simulate_architectural_change": self.simulate_architectural_change_tool,
             "analyze_architectural_evolution": self.analyze_architectural_evolution_tool,
+            "get_code_owners": self.get_code_owners_tool,
         }
         handler = tool_map.get(tool_name)
         if handler:
