@@ -277,9 +277,7 @@ def parse_codeowners(path: Path) -> Tuple[List[CodeownersRule], List[CodeownersD
         diagnostics.append(CodeownersDiagnostic(None, f"cannot stat file: {exc}", ""))
         return rules, diagnostics
     if size > MAX_CODEOWNERS_BYTES:
-        diagnostics.append(
-            CodeownersDiagnostic(None, f"CODEOWNERS file exceeds {MAX_CODEOWNERS_BYTES} bytes", "")
-        )
+        diagnostics.append(CodeownersDiagnostic(None, f"CODEOWNERS file exceeds {MAX_CODEOWNERS_BYTES} bytes", ""))
         return rules, diagnostics
 
     try:
@@ -295,7 +293,9 @@ def parse_codeowners(path: Path) -> Tuple[List[CodeownersRule], List[CodeownersD
         if stripped.startswith("#"):
             continue
         if stripped.startswith("\\#"):
-            diagnostics.append(CodeownersDiagnostic(line_number, "escaped leading hash patterns are not supported", raw_line))
+            diagnostics.append(
+                CodeownersDiagnostic(line_number, "escaped leading hash patterns are not supported", raw_line)
+            )
             continue
         # inline comment
         code_part = _strip_inline_comment(raw_line)
@@ -374,9 +374,7 @@ def _resolve_under_root(repo_root: Path, target: Path) -> Path:
     return resolved
 
 
-def resolve_code_owners(
-    repo_root: Any, target_path: Any
-) -> Dict[str, Any]:
+def resolve_code_owners(repo_root: Any, target_path: Any) -> Dict[str, Any]:
     """Resolve CODEOWNERS ownership for *target_path* within *repo_root*."""
     try:
         root = Path(repo_root).resolve()
