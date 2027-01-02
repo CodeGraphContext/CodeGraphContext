@@ -39,7 +39,26 @@ CASES = [('generic_calls',
   [('has', 'function_calls', 'build'),
    ('has', 'function_calls', 'send'),
    ('count', 'function_calls', 'build', 1),
-   ('count', 'function_calls', 'send', 1)])]
+   ('count', 'function_calls', 'send', 1)]),
+ ('macro_arguments',
+  'fn run() {\n println!("{} {}", plain(1, inner("π", 2)), Worker::new());\n'
+  ' vec![list.len(), generic::<Vec<u8>>(3), (a + b).max(c), self.pool.get(4)?.stop()];\n}\n',
+  [('count', 'function_calls', 'plain', 1),
+   ('attr', 'function_calls', 'plain', 'full_name', 'plain(1, inner("π", 2))'),
+   ('attr', 'function_calls', 'plain', 'args.1', 'inner("π", 2)'),
+   ('attr', 'function_calls', 'plain', 'context.0', 'run'),
+   ('count', 'function_calls', 'inner', 1),
+   ('attr', 'function_calls', 'new', 'inferred_obj_type', 'Worker'),
+   ('attr', 'function_calls', 'len', 'full_name', 'list.len()'),
+   ('attr', 'function_calls', 'generic', 'full_name', 'generic::<Vec<u8>>(3)'),
+   ('attr', 'function_calls', 'max', 'full_name', '(a + b).max(c)'),
+   ('attr', 'function_calls', 'stop', 'full_name', 'self.pool.get(4)?.stop()')]),
+ ('macro_tokens_without_calls',
+  'macro_rules! twice { ($x:expr) => { double($x) } }\n'
+  'fn run() { define! { fn made(a: i32) {} if (a) {} other!(a) } }\n',
+  [('count', 'function_calls', 'double', 0),
+   ('count', 'function_calls', 'made', 0),
+   ('count', 'function_calls', 'other', 0)])]
 
 @pytest.mark.parametrize("case_name,source,checks", CASES, ids=[c[0] for c in CASES])
 @pytest.mark.parametrize("variant", ["plain", "crlf", "padded", "dependency_source", "reuse"])
